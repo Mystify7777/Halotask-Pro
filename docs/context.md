@@ -1986,6 +1986,37 @@ Builds on the server contract above (62A). Decisions D1-D11 of `claude/audit-iss
 
 **Evidence.** `conflicts.test.ts` (pure rules), `queueActions.base.test.ts` (merge rules), `conflicts.realdb.test.ts` (real idb layer, real processor and settle: base capture, D11 sequences incl. a randomised property, reload persistence, what is sent, conflict settle, late edit during the answer, completion waiting, residual bases incl. the server-normalised title and an answer without a task, Keep mine), `useDashboardSync.conflicts.test.ts`, `SyncIndicator.test.tsx`. Client suite 104 files / 2069 tests, `tsc -b` clean. Mutation checks: later-base-wins, unchanged fields getting a base, residual base order, a conflict dropping late edits, adopting over a waiting completion, no base captured, base not sent, residual base taken from the sent payload instead of the server task: each caught (the equivalent mutant "a create gets a base" is covered by the no-base merge rule). 62A real-MongoDB gate (`taskConflict.realmongo.test.ts`): PASS in CI. Not covered: a real browser's IndexedDB and multi-tab timing, `vite build` (needs the production API URL).
 
+## Projects and Membership Foundation (Issue #70, Team/Projects P2)
+
+The server-side security boundary for Projects. Spec: `claude/audit-team-projects.md` (D1-D18, locked). Off by default.
+
+**Flag.** `PROJECTS_ENABLED`; only the exact string `true` enables it. Off: nothing is mounted (every `/api/projects` path gets the standard unknown-route 404), the project modules are never loaded and the project models are never registered, so Mongoose creates no collection or index for them. The routes are loaded lazily in `app.ts`; the `require()` fallback there is for `npm run dev`, where ts-node-dev cannot resolve the `.js` import to the `.ts` source. (The `/mcp` lazy load has no such fallback, so it does not load under `npm run dev`; not changed here.)
+
+**Models** (new collections only). `Project`: `name` (1-80, trimmed), `description` (optional, up to 1000), `status` `active`/`archived`, `archivedAt`, `createdBy` (attribution only: it grants nothing). `ProjectMember`: `projectId`, `userId`, `role` `owner`/`member`, `status` `active`/`left`/`removed`, `joinedAt`; unique `(projectId, userId)`, so a returning member must reuse the row; index `(userId, status)`.
+
+**Routes** (all behind `requireAuth`; the JWT is unchanged and carries no role):
+
+| Route | Action checked | Notes |
+|---|---|---|
+| `GET /api/projects` | (caller's own) | Active memberships, newest first; `?includeArchived=true` (exactly) adds archived |
+| `POST /api/projects` | (any signed-in user) | `{name, description?}`, 201; creator becomes owner |
+| `GET /api/projects/:projectId` | `project.read` | |
+| `PATCH /api/projects/:projectId` | `project.update` | `name` and/or `description` (null or blank clears) |
+| `POST .../archive`, `.../unarchive` | `project.archive` | Idempotent; the first `archivedAt` is kept |
+| `GET .../members` | `project.read` | Active members: `userId`, `name`, `role`, `joinedAt`; never an e-mail |
+
+Bodies are strict: any field other than `name` and `description` is a 400.
+
+**Authorization.** `requireProjectAccess(action)` reads the caller's ACTIVE membership and then the project on every request, so a removal or role change applies to the next one. Not a member, left, removed, no such project, malformed or undecodable id: the same `404 {message: "Project not found"}`; body validation comes after, so it reveals nothing. `can(actor, action, project)` (`utils/projectPermissions.ts`) is the only rule set, over the whole D4 action list even though P2 uses three actions. Owner: everything. Member: read, activity, and the task actions; NOT `project.update`, `project.archive`, `member.remove` (of others) or `member.invite` (D4 calls it "optional by setting"; there is no setting yet, so it is refused until P3). Archived: only `project.read`, `activity.read` and `project.archive` (unarchive). A role that may never do it gets `403 FORBIDDEN`; one that could, were the project active, gets `409 PROJECT_ARCHIVED`. The PATCH write also filters on `status: active`, so an archive that lands after the check is not written over. Per-task rules (D5) are P5's, on top of `can()`. A new route with `:projectId` must start with `requireProjectAccess` and be added to the matrix in `tests/projects.routes.test.ts`, which reads the router and fails otherwise.
+
+**Creation.** Two writes without a transaction, project first: if the membership write fails, the project left behind is unreachable and unlisted, and does not count toward the limit. It is not deleted (nothing is purged, D12). Limit: 10 owned ACTIVE projects (`409 PROJECT_LIMIT_REACHED`), counted through active owner memberships. It is an abuse bound, not an invariant: simultaneous creates can overshoot it, and it is checked at creation only, so archive -> create -> unarchive can take an owner past it. Rate limit: 20 creation attempts per user per hour, successful or not (process-local, see Rate Limiting).
+
+**Boundary with personal data.** No personal model, route, cache or response changed; no project file imports task, history, Growth, reminder, push or MCP code (`tests/projects.structure.test.ts`).
+
+**Not built.** Invitations, leave/remove/owner transfer, the 25-member limit (P3); client UI and exposing the flag to it (P4); project tasks and assignments (P5); activity and outbox (P6: P2 records no activity, acceptable only while the feature is dark, D17); My Work (P7); notifications (P8); MCP project tools; offline project writes; any hard delete. Keep the flag off in production.
+
+**Tests.** `projects.routes.test.ts` (route-by-route isolation matrix against strict in-memory doubles), `projectPermissions.test.ts` (every role x action x status), `projects.flag.test.ts`, `projects.structure.test.ts`. `projects.realmongo.test.ts` is the gate for what doubles cannot show: the unique index (incl. concurrent inserts), isolation with real casting and filters, concurrent archives and the conditional update. It needs a MongoDB binary.
+
 ## Documentation System
 
 The main documentation index is:

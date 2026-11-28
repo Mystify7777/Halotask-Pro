@@ -1,0 +1,512 @@
+import jwt from 'jsonwebtoken';
+import request from 'supertest';
+import type { Express, RequestHandler } from 'express';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addMember, addProject, addUser, nextId, ProjectDouble, ProjectMemberDouble, resetStore, store, UserDouble, type Row } from './helpers/projectDoubles';
+import { TEST_JWT_SECRET as SECRET } from './testConfig';
+
+// Issue #70: /api/projects against the REAL app (flag on, requireAuth, limiter, middleware, controller, service) with
+// strict in-memory models. Database behaviour is NOT covered here: see tests/projects.realmongo.test.ts.
+
+const ORIGINAL_FLAG = process.env.PROJECTS_ENABLED;
+
+let app: Express;
+let projectRouter: { stack: Array<{ route?: { path: string; methods: Record<string, boolean>; stack: unknown[] }; handle: unknown }> };
+let requireAuth: RequestHandler;
+let resetAllRateLimiters: () => void;
+let createAuthToken: (userId: string, email: string, name: string, tokenVersion: number) => string;
+let MAX_OWNED: number;
+
+beforeAll(async () => {
+  vi.resetModules();
+  process.env.JWT_SECRET = SECRET;
+  process.env.CLIENT_ORIGIN = 'http://localhost:5173';
+  process.env.PROJECTS_ENABLED = 'true';
+  delete process.env.TRUST_PROXY_HOPS;
+  delete process.env.MCP_ENABLED;
+  vi.doMock('../src/models/Project.model', () => ({ default: ProjectDouble }));
+  vi.doMock('../src/models/ProjectMember.model', () => ({ default: ProjectMemberDouble }));
+  vi.doMock('../src/models/User.model', () => ({ default: UserDouble }));
+  for (const model of ['Task', 'CompletionRecord', 'DayHistory']) vi.doMock(`../src/models/${model}.model`, () => ({ default: {} }));
+  app = ((await import('../src/app.js')) as unknown as { default: Express }).default;
+  projectRouter = (await import('../src/routes/project.routes.js')).projectRouter as unknown as typeof projectRouter;
+  requireAuth = (await import('../src/middleware/auth.middleware.js')).requireAuth as unknown as RequestHandler;
+  resetAllRateLimiters = (await import('../src/middleware/rateLimit.js')).resetAllRateLimiters;
+  createAuthToken = (await import('../src/controllers/auth.controller.js')).createAuthToken as typeof createAuthToken;
+  MAX_OWNED = (await import('../src/config/projectLimits.js')).MAX_OWNED_ACTIVE_PROJECTS;
+});
+
+afterAll(() => {
+  vi.resetModules();
+  if (ORIGINAL_FLAG === undefined) delete process.env.PROJECTS_ENABLED;
+  else process.env.PROJECTS_ENABLED = ORIGINAL_FLAG;
+});
+
+beforeEach(() => {
+  resetStore();
+  resetAllRateLimiters();
+});
+afterEach(() => vi.restoreAllMocks());
+
+const sign = (user: Row, extra: Row = {}) =>
+  jwt.sign({ userId: user._id, email: user.email, name: user.name, tv: user.tokenVersion, ...extra }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+const as = (user: Row) => ({ Authorization: `Bearer ${sign(user)}` });
+
+type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
+const call = (method: Method, url: string, user?: Row, body?: object) => {
+  let test = request(app)[method](url);
+  if (user) test = test.set(as(user));
+  return body === undefined ? test : test.send(body);
+};
+
+const NOT_FOUND = { message: 'Project not found' };
+const WRITE_CALLS = ['Project.create', 'Project.findOneAndUpdate', 'ProjectMember.create'];
+const writes = () => store.calls.filter((entry) => WRITE_CALLS.includes(entry));
+const snapshot = () => JSON.stringify([store.projects, store.members]);
+
+// ── The isolation matrix ────────────────────────────────────────────────────────────────────────
+// Every route on the router must be listed in exactly one of the two tables (checked by introspection below).
+
+/** Routes about the caller, not about one project: authentication is their whole access rule. */
+const COLLECTION_ROUTES: Array<{ method: Method; path: string; body?: object }> = [
+  { method: 'get', path: '/' },
+  { method: 'post', path: '/', body: { name: 'New' } },
+];
+
+type Expected = { active: number; archived: number };
+const PROJECT_ROUTES: Array<{ method: Method; path: string; body?: object; owner: Expected; member: Expected }> = [
+  { method: 'get', path: '/:projectId', owner: { active: 200, archived: 200 }, member: { active: 200, archived: 200 } },
+  { method: 'patch', path: '/:projectId', body: { name: 'Renamed' }, owner: { active: 200, archived: 409 }, member: { active: 403, archived: 403 } },
+  { method: 'post', path: '/:projectId/archive', owner: { active: 200, archived: 200 }, member: { active: 403, archived: 403 } },
+  { method: 'post', path: '/:projectId/unarchive', owner: { active: 200, archived: 200 }, member: { active: 403, archived: 403 } },
+  { method: 'get', path: '/:projectId/members', owner: { active: 200, archived: 200 }, member: { active: 200, archived: 200 } },
+];
+
+const urlFor = (path: string, id: string) => `/api/projects${path.replace(':projectId', id)}`;
+
+describe('the matrix covers the whole router', () => {
+  it('every mounted route is listed, and nothing but requireAuth is mounted outside a route', () => {
+    const mounted = projectRouter.stack.flatMap((layer) =>
+      layer.route ? Object.keys(layer.route.methods).map((method) => `${method} ${layer.route!.path}`) : [],
+    );
+    const listed = [...COLLECTION_ROUTES, ...PROJECT_ROUTES].map((r) => `${r.method} ${r.path}`);
+    expect([...mounted].sort()).toEqual([...listed].sort());
+
+    // A nested router or a router.use() handler would be invisible to the list above, so there must be none.
+    const outside = projectRouter.stack.filter((layer) => !layer.route);
+    expect(outside).toHaveLength(1);
+    expect(outside[0].handle).toBe(requireAuth);
+    expect(projectRouter.stack[0].handle).toBe(requireAuth);
+  });
+
+  it('a route with a path parameter cannot be filed as a collection route', () => {
+    expect(COLLECTION_ROUTES.filter((r) => r.path.includes(':'))).toEqual([]);
+    expect(PROJECT_ROUTES.filter((r) => !r.path.startsWith('/:projectId'))).toEqual([]);
+  });
+});
+
+describe.each([...COLLECTION_ROUTES, ...PROJECT_ROUTES])('anonymous: $method $path', ({ method, path, body }) => {
+  it('401 without a token, with a bad token and with a revoked session; no project model is read', async () => {
+    const owner = addUser('Owner');
+    const target = addProject(owner);
+    const url = urlFor(path, target._id);
+    const stale = as(owner);
+    owner.tokenVersion = 1;
+
+    expect((await call(method, url, undefined, body)).status).toBe(401);
+    expect((await call(method, url, undefined, body).set('Authorization', 'Bearer nonsense')).status).toBe(401);
+    expect((await call(method, url, undefined, body).set(stale)).status).toBe(401);
+    expect(store.calls.filter((entry) => !entry.startsWith('User.'))).toEqual([]);
+  });
+});
+
+describe.each(PROJECT_ROUTES)('isolation: $method $path', ({ method, path, body, owner: ownerWants, member: memberWants }) => {
+  const world = (status: 'active' | 'archived') => {
+    const owner = addUser('Owner');
+    const target = addProject(owner, { status });
+    const member = addUser('Member');
+    addMember(target, member, 'member');
+    return { owner, member, target, url: urlFor(path, target._id) };
+  };
+
+  const expectHidden = async (user: Row, url: string) => {
+    const before = snapshot();
+    const res = await call(method, url, user, body);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual(NOT_FOUND);
+    expect(writes()).toEqual([]);
+    expect(snapshot()).toBe(before);
+  };
+
+  it.each(['active', 'archived'] as const)('non-member of a %s project: 404, even when they own another project', async (status) => {
+    const { url } = world(status);
+    const stranger = addUser('Stranger');
+    addProject(stranger);
+    await expectHidden(stranger, url);
+  });
+
+  it.each(['removed', 'left'] as const)('%s member (either role): 404', async (gone) => {
+    const { target, url } = world('active');
+    for (const role of ['member', 'owner'] as const) {
+      const former = addUser('Former');
+      addMember(target, former, role, gone);
+      await expectHidden(former, url);
+    }
+  });
+
+  it('nonexistent project: the same 404', async () => {
+    const { owner } = world('active');
+    await expectHidden(owner, urlFor(path, nextId()));
+  });
+
+  it.each(['abc', '123456789012', 'zzzzzzzzzzzzzzzzzzzzzzzz', `${'a'.repeat(25)}`, '%20', 'null'])('malformed id %j: the same 404, without a membership query', async (id) => {
+    const { owner } = world('active');
+    await expectHidden(owner, urlFor(path, id));
+    expect(store.calls).toEqual(['User.findById']);
+  });
+
+  it.each(['%', '%ff', '%zz', '%E0%A4%A'])('undecodable id %j: the same 404 once signed in, 401 before, and nothing is logged', async (id) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { owner } = world('active');
+    await expectHidden(owner, urlFor(path, id));
+    expect((await call(method, urlFor(path, id), undefined, body)).status).toBe(401);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('a stranger gets the same answer whatever the body is (nothing is validated before authorization)', async () => {
+    const { url } = world('active');
+    const res = await call(method, url, addUser('Stranger'), { status: 'nonsense', name: 7 });
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual(NOT_FOUND);
+  });
+
+  it.each([
+    ['owner', 'active', ownerWants.active],
+    ['owner', 'archived', ownerWants.archived],
+    ['member', 'active', memberWants.active],
+    ['member', 'archived', memberWants.archived],
+  ] as const)('%s on a %s project: %i', async (role, status, expected) => {
+    const w = world(status);
+    const before = snapshot();
+    const res = await call(method, w.url, w[role], body);
+    expect(res.status).toBe(expected);
+    if (expected === 403) expect(res.body.code).toBe('FORBIDDEN');
+    if (expected === 409) expect(res.body.code).toBe('PROJECT_ARCHIVED');
+    if (expected >= 400) {
+      expect(writes()).toEqual([]);
+      expect(snapshot()).toBe(before);
+    }
+  });
+});
+
+describe('membership is read on every request, never from the token', () => {
+  it('removal takes effect on the next request with the same token', async () => {
+    const owner = addUser('Owner');
+    const target = addProject(owner);
+    const member = addUser('Member');
+    const row = addMember(target, member, 'member');
+    const auth = as(member);
+
+    expect((await request(app).get(`/api/projects/${target._id}`).set(auth)).status).toBe(200);
+    row.status = 'removed';
+    expect((await request(app).get(`/api/projects/${target._id}`).set(auth)).status).toBe(404);
+    expect((await request(app).get('/api/projects').set(auth)).body).toEqual({ projects: [] });
+  });
+
+  it('a role change takes effect on the next request, both ways', async () => {
+    const owner = addUser('Owner');
+    const target = addProject(owner);
+    const member = addUser('Member');
+    const row = addMember(target, member, 'member');
+    const auth = as(member);
+    const rename = () => request(app).patch(`/api/projects/${target._id}`).set(auth).send({ name: 'X' });
+
+    expect((await rename()).status).toBe(403);
+    row.role = 'owner';
+    expect((await rename()).status).toBe(200);
+    row.role = 'member';
+    expect((await rename()).status).toBe(403);
+  });
+
+  it('claims added to a validly signed token grant nothing', async () => {
+    const owner = addUser('Owner');
+    const target = addProject(owner);
+    const stranger = addUser('Stranger');
+    const forged = sign(stranger, { role: 'owner', projectId: target._id, projects: { [target._id]: 'owner' } });
+    const res = await request(app).get(`/api/projects/${target._id}`).set('Authorization', `Bearer ${forged}`);
+    expect(res.status).toBe(404);
+  });
+
+  it('the login token carries exactly the same claims as before: no project or role', () => {
+    const user = addUser('Owner');
+    const token = createAuthToken(user._id, user.email, user.name, 0);
+    expect(Object.keys(jwt.decode(token) as object).sort()).toEqual(['email', 'exp', 'iat', 'name', 'tv', 'userId']);
+  });
+
+  it('a failed membership lookup fails closed with 500', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const owner = addUser('Owner');
+    const target = addProject(owner);
+    store.fault.memberRead = true;
+    const res = await call('patch', `/api/projects/${target._id}`, owner, { name: 'X' });
+    expect(res.status).toBe(500);
+    expect(writes()).toEqual([]);
+  });
+});
+
+describe('POST /api/projects', () => {
+  it('creates an active project and the creator as its active owner, from the token identity', async () => {
+    const user = addUser('Owner');
+    const res = await call('post', '/api/projects', user, { name: '  Apollo  ', description: '  Moon  ' });
+
+    expect(res.status).toBe(201);
+    expect(res.body.project).toMatchObject({ name: 'Apollo', description: 'Moon', status: 'active', archivedAt: null, createdBy: user._id, role: 'owner' });
+    expect(store.members).toHaveLength(1);
+    expect(store.members[0]).toMatchObject({ projectId: res.body.project.id, userId: user._id, role: 'owner', status: 'active' });
+    expect(writes()).toEqual(['Project.create', 'ProjectMember.create']); // project first: see services/projects.ts
+  });
+
+  it('two identical creates are two distinct projects, with no error', async () => {
+    const user = addUser('Owner');
+    const first = await call('post', '/api/projects', user, { name: 'Same' });
+    const second = await call('post', '/api/projects', user, { name: 'Same' });
+    expect([first.status, second.status]).toEqual([201, 201]);
+    expect(first.body.project.id).not.toBe(second.body.project.id);
+  });
+
+  it('if the membership write fails, the project left behind is unreachable and unlisted, and does not use up the limit', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const user = addUser('Owner');
+    store.fault.memberCreate = true;
+    expect((await call('post', '/api/projects', user, { name: 'Orphan' })).status).toBe(500);
+    store.fault.memberCreate = false;
+
+    expect(store.projects).toHaveLength(1);
+    expect((await call('get', `/api/projects/${store.projects[0]._id}`, user)).status).toBe(404);
+    expect((await call('get', '/api/projects?includeArchived=true', user)).body).toEqual({ projects: [] });
+    for (let i = 0; i < MAX_OWNED; i += 1) expect((await call('post', '/api/projects', user, { name: `P${i}` })).status).toBe(201);
+  });
+
+  it.each([
+    ['no body', undefined],
+    ['an array', []],
+    ['no name', {}],
+    ['a blank name', { name: '   ' }],
+    ['a non-string name', { name: 5 }],
+    ['a name of 81 characters', { name: 'a'.repeat(81) }],
+    ['a non-string description', { name: 'A', description: 5 }],
+    ['a description of 1001 characters', { name: 'A', description: 'a'.repeat(1001) }],
+    ['a status', { name: 'A', status: 'archived' }],
+    ['createdBy', { name: 'A', createdBy: 'f'.repeat(24) }],
+    ['an unknown field', { name: 'A', nme: 'B' }],
+  ])('400 for %s, writing nothing', async (_label, body) => {
+    const res = await call('post', '/api/projects', addUser('Owner'), body as object | undefined);
+    expect(res.status).toBe(400);
+    expect(writes()).toEqual([]);
+  });
+
+  it('accepts a name of exactly 80 characters (after trimming) and a description of exactly 1000', async () => {
+    const res = await call('post', '/api/projects', addUser('Owner'), { name: ` ${'a'.repeat(80)} `, description: 'd'.repeat(1000) });
+    expect(res.status).toBe(201);
+  });
+
+  it.each([null, '', '   '])('description %j stores no description', async (description) => {
+    const res = await call('post', '/api/projects', addUser('Owner'), { name: 'A', description });
+    expect(res.status).toBe(201);
+    expect(res.body.project.description).toBeNull();
+    expect('description' in store.projects[0]).toBe(false);
+  });
+});
+
+describe('the ownership limit', () => {
+  const own = (user: Row, count: number, extra: Row = {}) => Array.from({ length: count }, () => addProject(user, extra));
+  const create = (user: Row) => call('post', '/api/projects', user, { name: 'One more' });
+
+  it('is 10', () => expect(MAX_OWNED).toBe(10));
+
+  it('allows the 10th owned active project and refuses the 11th with a clear error', async () => {
+    const user = addUser('Owner');
+    own(user, 9);
+    expect((await create(user)).status).toBe(201);
+    const res = await create(user);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ code: 'PROJECT_LIMIT_REACHED', message: 'You can own at most 10 active projects. Archive one to create another.' });
+    expect(store.projects).toHaveLength(10);
+  });
+
+  it('does not count archived projects, member-only projects, ownerships that ended, or other users', async () => {
+    const user = addUser('Owner');
+    const other = addUser('Other');
+    own(user, 9);
+    own(user, 5, { status: 'archived' });
+    for (const target of own(other, 10)) addMember(target, user, 'member');
+    addMember(addProject(other), user, 'owner', 'left');
+    addMember(addProject(other), user, 'owner', 'removed');
+    expect((await create(user)).status).toBe(201);
+    expect((await create(user)).status).toBe(409);
+  });
+
+  it('archiving frees a slot; unarchive is NOT checked (the limit is enforced at creation only)', async () => {
+    const user = addUser('Owner');
+    const [first] = own(user, 10);
+    expect((await call('post', `/api/projects/${first._id}/archive`, user)).status).toBe(200);
+    expect((await create(user)).status).toBe(201);
+    expect((await call('post', `/api/projects/${first._id}/unarchive`, user)).status).toBe(200);
+    expect(store.projects.filter((p) => p.status === 'active')).toHaveLength(11);
+    expect((await create(user)).status).toBe(409);
+  });
+});
+
+describe('the creation rate limit', () => {
+  it('allows 20 attempts per user per hour, then 429; other users and other project routes are unaffected', async () => {
+    const user = addUser('Owner');
+    const other = addUser('Other');
+    for (let i = 0; i < 20; i += 1) expect((await call('post', '/api/projects', user, {})).status).toBe(400);
+
+    const limited = await call('post', '/api/projects', user, { name: 'A' });
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+    expect(writes()).toEqual([]);
+    expect((await call('get', '/api/projects', user)).status).toBe(200);
+    expect((await call('post', '/api/projects', other, { name: 'A' })).status).toBe(201);
+  });
+
+  it('successful creates count too (nothing is refunded)', async () => {
+    const user = addUser('Owner');
+    for (let i = 0; i < 20; i += 1) {
+      const res = await call('post', '/api/projects', user, { name: 'A' });
+      expect(res.status).toBe(i < 10 ? 201 : 409);
+    }
+    expect((await call('post', '/api/projects', user, { name: 'A' })).status).toBe(429);
+  });
+
+  it('unauthenticated requests never reach the limiter', async () => {
+    for (let i = 0; i < 25; i += 1) expect((await call('post', '/api/projects', undefined, { name: 'A' })).status).toBe(401);
+  });
+});
+
+describe('GET /api/projects', () => {
+  it("returns only the caller's active memberships, newest first, with the caller's role", async () => {
+    const user = addUser('User');
+    const other = addUser('Other');
+    const older = addProject(user, { name: 'older' });
+    const joined = addProject(other, { name: 'joined' });
+    addMember(joined, user, 'member');
+    addProject(other, { name: 'not mine' });
+    addMember(addProject(other, { name: 'left' }), user, 'member', 'left');
+    addMember(addProject(other, { name: 'removed' }), user, 'member', 'removed');
+    addProject(user, { name: 'archived', status: 'archived' });
+
+    const res = await call('get', '/api/projects', user);
+    expect(res.status).toBe(200);
+    expect(res.body.projects.map((p: Row) => [p.id, p.name, p.role])).toEqual([
+      [joined._id, 'joined', 'member'],
+      [older._id, 'older', 'owner'],
+    ]);
+  });
+
+  it('includes archived projects only for exactly includeArchived=true, and still only the caller\'s', async () => {
+    const user = addUser('User');
+    addProject(user, { name: 'live' });
+    addProject(user, { name: 'old', status: 'archived' });
+    addProject(addUser('Other'), { name: 'theirs', status: 'archived' });
+    const names = async (qs: string) => (await call('get', `/api/projects${qs}`, user)).body.projects.map((p: Row) => p.name);
+
+    expect(await names('?includeArchived=true')).toEqual(['old', 'live']);
+    for (const qs of ['', '?includeArchived=false', '?includeArchived=1', '?includeArchived=TRUE', '?includeArchived=true&includeArchived=true']) {
+      expect(await names(qs)).toEqual(['live']);
+    }
+  });
+
+  it('a userId in the query or body changes nothing', async () => {
+    const owner = addUser('Owner');
+    addProject(owner);
+    const res = await call('get', `/api/projects?userId=${owner._id}`, addUser('Stranger'));
+    expect(res.body).toEqual({ projects: [] });
+  });
+});
+
+describe('PATCH /api/projects/:projectId', () => {
+  const setup = (extra: Row = {}) => {
+    const owner = addUser('Owner');
+    const target = addProject(owner, { description: 'before', ...extra });
+    const patch = (body: object) => call('patch', `/api/projects/${target._id}`, owner, body);
+    return { owner, target, patch };
+  };
+
+  it('changes only what was sent', async () => {
+    const { target, patch } = setup();
+    expect((await patch({ name: ' New ' })).body.project).toMatchObject({ name: 'New', description: 'before' });
+    expect((await patch({ description: 'after' })).body.project).toMatchObject({ name: 'New', description: 'after' });
+    expect(target.status).toBe('active');
+  });
+
+  it.each([null, '', '  '])('description %j clears it', async (description) => {
+    const { target, patch } = setup();
+    const res = await patch({ description });
+    expect(res.status).toBe(200);
+    expect(res.body.project.description).toBeNull();
+    expect('description' in target).toBe(false);
+  });
+
+  it.each([{}, { name: '' }, { name: null }, { status: 'archived' }, { archivedAt: null }, { createdBy: 'x' }, { name: 'ok', role: 'owner' }])('400 for %j', async (body) => {
+    const { patch } = setup();
+    expect((await patch(body)).status).toBe(400);
+    expect(writes()).toEqual([]);
+  });
+
+  it('an archive that lands between the permission check and the write is not written over: 409', async () => {
+    const { target, patch } = setup();
+    store.hooks.beforeProjectUpdate = () => {
+      target.status = 'archived';
+    };
+    const res = await patch({ name: 'Too late' });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('PROJECT_ARCHIVED');
+    expect(target.name).toBe('Apollo');
+  });
+});
+
+describe('archive and unarchive', () => {
+  it('archiving twice keeps the first archivedAt; unarchiving twice stays active; the project is never removed', async () => {
+    const owner = addUser('Owner');
+    const target = addProject(owner);
+    const post = (action: string) => call('post', `/api/projects/${target._id}/${action}`, owner);
+
+    const first = await post('archive');
+    expect(first.body.project).toMatchObject({ status: 'archived' });
+    expect(first.body.project.archivedAt).toEqual(expect.any(String));
+    const again = await post('archive');
+    expect(again.status).toBe(200);
+    expect(again.body.project).toEqual(first.body.project);
+
+    for (let i = 0; i < 2; i += 1) {
+      const res = await post('unarchive');
+      expect(res.status).toBe(200);
+      expect(res.body.project).toMatchObject({ status: 'active', archivedAt: null });
+    }
+    expect(store.projects).toHaveLength(1);
+    expect('archivedAt' in target).toBe(false);
+  });
+});
+
+describe('GET /api/projects/:projectId/members', () => {
+  it('lists active members oldest first with exactly userId, name, role and joinedAt: no e-mail', async () => {
+    const owner = addUser('Owner');
+    const target = addProject(owner);
+    const member = addUser('Member');
+    addMember(target, member, 'member');
+    addMember(target, addUser('Gone'), 'member', 'removed');
+    addMember(target, addUser('Quit'), 'member', 'left');
+    addProject(addUser('Elsewhere'));
+
+    const res = await call('get', `/api/projects/${target._id}/members`, member);
+    expect(res.status).toBe(200);
+    expect(res.body.members.map((m: Row) => [m.userId, m.name, m.role])).toEqual([
+      [owner._id, 'Owner', 'owner'],
+      [member._id, 'Member', 'member'],
+    ]);
+    for (const entry of res.body.members) expect(Object.keys(entry).sort()).toEqual(['joinedAt', 'name', 'role', 'userId']);
+    expect(JSON.stringify(res.body)).not.toMatch(/@|secret-hash|tokenVersion/);
+  });
+});

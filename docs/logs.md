@@ -1327,6 +1327,12 @@ No TypeScript errors or warnings.
 
 ### November 2026
 
+#### Projects and membership foundation behind PROJECTS_ENABLED (Issue #70)
+
+**2026-11-28 · Feature · completed · Priority: high**
+
+Issue #70 (Team/Projects P2). Server only, off by default: only PROJECTS_ENABLED=true mounts /api/projects; otherwise the routes answer the standard 404 and the project models are never registered. New Project and ProjectMember collections (unique projectId + userId), create/list/read/update/archive/unarchive and a member list without e-mail addresses. One pure can() covers the D4 action set for Owner and Member; membership is read from the database on every request; non-members, left or removed members and nonexistent, malformed or undecodable ids get the same 404. Members are refused member.invite until an invitation setting exists. Archived projects are read only. Limit of 10 owned active projects, checked at creation only (simultaneous creates or unarchiving can exceed it), and 20 creation attempts per user per hour. No personal model, route or client file changed. Not built: invitations, project UI, tasks, activity, My Work, notifications, MCP project tools, offline writes. Tested locally: server suite 3031 passed, 232 skipped, 0 failed (86 files: 71 ran, 15 api.routes and real-MongoDB files could not start because the MongoDB download is blocked); 252 new tests; server typechecks and build clean; client 107 files / 2134 tests and build clean; 32 mutation checks all caught. Not run here: tests/projects.realmongo.test.ts (12 tests, typechecked only), which is the CI gate for the unique index, isolation and concurrent writes.
+
 #### MCP Phase 1: opt-in read-only Model Context Protocol endpoint (Issue #66, PR #67)
 
 **2026-11-27 · Backend · completed · Priority: high**

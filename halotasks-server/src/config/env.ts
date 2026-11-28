@@ -220,3 +220,11 @@ export function getEmailReminderDailyCap(env: NodeJS.ProcessEnv = process.env): 
 export function isMcpEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.MCP_ENABLED === 'true';
 }
+
+/**
+ * Whether the project routes (Issue #70) are mounted. Opt-in: only the exact string "true" enables them. Off by default
+ * until the Team/Projects MVP is complete (D17).
+ */
+export function isProjectsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.PROJECTS_ENABLED === 'true';
+}

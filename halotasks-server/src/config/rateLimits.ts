@@ -53,6 +53,10 @@ export const RATE_LIMITS = {
   // write. The client sends one batch per drain (a drain is triggered by a local change, a reconnect or a manual retry), so one
   // request a second on average is far above real use and well below a loop.
   taskSyncUser: { windowMs: MINUTE, max: 60 },
+  // Creating a project (Issue #70). Per user, every attempt counted: it bounds write volume, including the unreachable
+  // projects a failed create can leave behind. The ownership limit (config/projectLimits.ts) is a separate bound.
+  projectCreateUser: { windowMs: 60 * MINUTE, max: 20 },
+
   // MCP (Issue #66): an AI client can call tools in tight loops. Per user and per IP, counted per request.
   mcpUser: { windowMs: MINUTE, max: 120 },
   mcpIp: { windowMs: MINUTE, max: 300 },

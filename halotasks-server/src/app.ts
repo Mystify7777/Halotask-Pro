@@ -11,7 +11,7 @@ import historyRoutes from './routes/history.routes';
 import internalRoutes from './routes/internal.routes';
 import completionEventRoutes from './routes/completionEvent.routes';
 import { resolveOrigin } from './config/cors';
-import { getTrustProxyHops, isMcpEnabled } from './config/env';
+import { getTrustProxyHops, isMcpEnabled, isProjectsEnabled } from './config/env';
 import { securityHeaders } from './middleware/securityHeaders';
 import { isMalformedJsonBodyError, isPayloadTooLargeError } from './utils/httpErrors';
 
@@ -64,6 +64,27 @@ if (isMcpEnabled()) {
   });
   app.use('/mcp', (req, res, next) => {
     loadMcp.then((router) => router(req, res, next), next);
+  });
+}
+
+// Team/Projects foundation (Issue #70), OPT-IN (PROJECTS_ENABLED=true). Off: nothing is mounted, so /api/projects gets the
+// standard 404 below. Loaded lazily so that with the flag off the project models are never even registered (Mongoose would
+// otherwise create their collections and indexes).
+if (isProjectsEnabled()) {
+  // The require() fallback is for `npm run dev`: ts-node-dev cannot resolve the ".js" name to the .ts source through
+  // import(), but its require hook can. The compiled build and the tests use the import().
+  const loadProjects = import('./routes/project.routes.js')
+    .catch((error: NodeJS.ErrnoException): typeof import('./routes/project.routes.js') => {
+      if (error.code !== 'ERR_MODULE_NOT_FOUND' && error.code !== 'MODULE_NOT_FOUND') throw error;
+      return require('./routes/project.routes');
+    })
+    .then((module) => module.projectsHandler);
+  loadProjects.catch((error: unknown) => {
+    // Visible at startup; every /api/projects request then fails closed with the generic 500, and the rest of the API is unaffected.
+    console.error('[Projects] The project routes could not be loaded:', error instanceof Error ? error.message : error);
+  });
+  app.use('/api/projects', (req, res, next) => {
+    loadProjects.then((handler) => handler(req, res, next), next);
   });
 }
 
