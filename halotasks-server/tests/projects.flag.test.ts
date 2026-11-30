@@ -27,7 +27,7 @@ async function appWithFlag(value: string | undefined): Promise<Express> {
   if (value === undefined) delete process.env.PROJECTS_ENABLED;
   else process.env.PROJECTS_ENABLED = value;
 
-  for (const name of ['Project', 'ProjectMember']) {
+  for (const name of ['Project', 'ProjectMember', 'ProjectInvite']) {
     vi.doMock(`../src/models/${name}.model`, () => {
       loaded.push(name);
       return { default: {} };
@@ -80,10 +80,18 @@ const PATHS: Array<['get' | 'post' | 'patch' | 'put' | 'delete', string]> = [
   ['post', `/api/projects/${ID}/unarchive`],
   ['get', `/api/projects/${ID}/members`],
   ['get', '/api/projects/not-an-id/anything/else'],
+  ['post', `/api/projects/${ID}/invitations`],
+  ['get', `/api/projects/${ID}/invitations`],
+  ['delete', `/api/projects/${ID}/invitations/${ID}`],
+  ['post', `/api/projects/${ID}/leave`],
+  ['delete', `/api/projects/${ID}/members/${ID}`],
+  ['post', `/api/projects/${ID}/transfer-ownership`],
+  ['post', '/api/invitations/accept'],
+  ['get', '/api/invitations'],
 ];
 
 describe.each([undefined, '', 'false', 'TRUE', '1', 'yes', ' true', 'true '])('PROJECTS_ENABLED=%j', (value) => {
-  it('every /api/projects path is the standard unknown-route 404, signed in or not, and no project code is loaded', async () => {
+  it('every project and invitation path is the standard unknown-route 404, signed in or not, and no project code is loaded', async () => {
     const app = await appWithFlag(value);
     const token = jwt.sign({ userId: ID, email: 'a@x.test', name: 'A', tv: 0 }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
 
@@ -108,7 +116,8 @@ describe('PROJECTS_ENABLED="true"', () => {
     const app = await appWithFlag('true');
     const res = await request(app).get('/api/projects');
     expect(res.status).toBe(401);
-    expect(loaded.sort()).toEqual(['Project', 'ProjectMember', 'service']);
+    expect((await request(app).post('/api/invitations/accept').send({ token: 'x' })).status).toBe(401);
+    expect(loaded.sort()).toEqual(['Project', 'ProjectInvite', 'ProjectMember', 'service']);
   });
 
   it('an unknown path under /api/projects still ends in the standard 404 for a signed-in user', async () => {

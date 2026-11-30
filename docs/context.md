@@ -2007,15 +2007,57 @@ The server-side security boundary for Projects. Spec: `claude/audit-team-project
 
 Bodies are strict: any field other than `name` and `description` is a 400.
 
-**Authorization.** `requireProjectAccess(action)` reads the caller's ACTIVE membership and then the project on every request, so a removal or role change applies to the next one. Not a member, left, removed, no such project, malformed or undecodable id: the same `404 {message: "Project not found"}`; body validation comes after, so it reveals nothing. `can(actor, action, project)` (`utils/projectPermissions.ts`) is the only rule set, over the whole D4 action list even though P2 uses three actions. Owner: everything. Member: read, activity, and the task actions; NOT `project.update`, `project.archive`, `member.remove` (of others) or `member.invite` (D4 calls it "optional by setting"; there is no setting yet, so it is refused until P3). Archived: only `project.read`, `activity.read` and `project.archive` (unarchive). A role that may never do it gets `403 FORBIDDEN`; one that could, were the project active, gets `409 PROJECT_ARCHIVED`. The PATCH write also filters on `status: active`, so an archive that lands after the check is not written over. Per-task rules (D5) are P5's, on top of `can()`. A new route with `:projectId` must start with `requireProjectAccess` and be added to the matrix in `tests/projects.routes.test.ts`, which reads the router and fails otherwise.
+**Authorization.** `requireProjectAccess(action)` reads the caller's ACTIVE membership and then the project on every request, so a removal or role change applies to the next one. Not a member, left, removed, no such project, malformed or undecodable id: the same `404 {message: "Project not found"}`; body validation comes after, so it reveals nothing. `can(actor, action, project)` (`utils/projectPermissions.ts`) is the only rule set, over the whole D4 action list even though only some actions have routes yet. Owner: everything. Member: read, activity, and the task actions; NOT `project.update`, `project.archive`, `member.remove` (of others) or `member.invite` (D4 calls it "optional by setting"; there is no setting: owner only, locked in P3). Archived: only `project.read`, `activity.read` and `project.archive` (unarchive). A role that may never do it gets `403 FORBIDDEN`; one that could, were the project active, gets `409 PROJECT_ARCHIVED`. The PATCH write also filters on `status: active`, so an archive that lands after the check is not written over. Per-task rules (D5) are P5's, on top of `can()`. A new route with `:projectId` must start with `requireProjectAccess` and be added to the matrix in `tests/projects.routes.test.ts`, which reads the router and fails otherwise.
 
 **Creation.** Two writes without a transaction, project first: if the membership write fails, the project left behind is unreachable and unlisted, and does not count toward the limit. It is not deleted (nothing is purged, D12). Limit: 10 owned ACTIVE projects (`409 PROJECT_LIMIT_REACHED`), counted through active owner memberships. It is an abuse bound, not an invariant: simultaneous creates can overshoot it, and it is checked at creation only, so archive -> create -> unarchive can take an owner past it. Rate limit: 20 creation attempts per user per hour, successful or not (process-local, see Rate Limiting).
 
 **Boundary with personal data.** No personal model, route, cache or response changed; no project file imports task, history, Growth, reminder, push or MCP code (`tests/projects.structure.test.ts`).
 
-**Not built.** Invitations, leave/remove/owner transfer, the 25-member limit (P3); client UI and exposing the flag to it (P4); project tasks and assignments (P5); activity and outbox (P6: P2 records no activity, acceptable only while the feature is dark, D17); My Work (P7); notifications (P8); MCP project tools; offline project writes; any hard delete. Keep the flag off in production.
+**Not built.** Client UI and exposing the flag to it, including the invitation accept page (P4 or P4b); project tasks and assignments (P5); activity and outbox (P6: P2 and P3 record no activity, acceptable only while the feature is dark, D17); My Work (P7); notifications (P8); MCP project tools; offline project writes; any hard delete. Invitations and membership changes are the next section. Keep the flag off in production.
 
 **Tests.** `projects.routes.test.ts` (route-by-route isolation matrix against strict in-memory doubles), `projectPermissions.test.ts` (every role x action x status), `projects.flag.test.ts`, `projects.structure.test.ts`. `projects.realmongo.test.ts` is the gate for what doubles cannot show: the unique index (incl. concurrent inserts), isolation with real casting and filters, concurrent archives and the conditional update. It needs a MongoDB binary.
+
+## Invitations and Membership (Team/Projects P3)
+
+Server only, behind the same `PROJECTS_ENABLED` flag. Spec: D11-D13 of `claude/audit-team-projects.md`.
+
+**Deployment requirement.** Sending, revoking and accepting an invitation, leaving, removing a member and ownership transfer are MongoDB transactions, so `MONGO_URI` must point at a replica set. Every Atlas cluster, Free included, is one. A standalone `mongod` (the usual local install) answers these six with `503 TRANSACTIONS_UNAVAILABLE`, logs why and writes nothing; the other project routes work on it. Local development needs a replica set (a development Atlas database, or `mongod --replSet`).
+
+**Routes** (all behind `requireAuth`):
+
+| Route | Action checked | Result |
+|---|---|---|
+| `POST /api/projects/:projectId/invitations` `{email}` | `member.invite` | 201 `{invitation, delivery}`, `delivery` = `sent`, `failed` or `unknown` |
+| `GET .../invitations` | `member.invite` | Pending ones, expired included and marked |
+| `DELETE .../invitations/:inviteId` | `member.invite` | 204, also if already revoked; 409 if accepted; 404 if not this project's |
+| `POST .../leave` | `project.read`, then role must be member | 204; owner: `409 OWNER_CANNOT_LEAVE`; allowed when archived |
+| `DELETE .../members/:userId` | `member.remove` | 204, also if already removed or left (revokes pending invitations to them); self: 409; never a member: 404 |
+| `POST .../transfer-ownership` `{userId}` | `member.remove` | 204; target must be an active member |
+| `POST /api/invitations/accept` `{token}` | the token plus the account | 200 `{project, alreadyMember}` |
+
+D4 has no action for listing, revoking, transfer or leaving, so the existing ones are used. There is no preview route.
+
+**Tokens.** 32 random bytes; only the SHA-256 is stored. The token goes into the e-mail (`APP_BASE_URL/invitations/accept#token=...`, in the fragment) and the accept body, and is never returned or logged. The client page for that link does not exist yet. A link works once, for 7 days.
+
+**Who can accept.** Only the account whose stored e-mail equals the invited address. This is a later decision that replaces D11's "the accepting account's email is NOT required to equal the invited address". Limit of that protection: registration does not verify e-mail, so for an address with no account yet, someone holding the link could register that address and accept.
+
+**Accept errors.** Unknown, malformed, expired, revoked, used by someone else, addressed to another account, or issued before this person last left or was removed: one `400 INVITATION_INVALID`. With a live invitation of their own: `409 PROJECT_ARCHIVED` or `409 MEMBER_LIMIT_REACHED`, neither consuming it. An active member gets 200, keeps their role, and a pending invitation stays unused, so repeating an accept is harmless.
+
+**Leaving and removal** stamp `endedAt`, and in the same transaction revoke the pending invitations to that account's address. Accept also refuses an invitation issued at or before `endedAt`. A later invitation reactivates the same row, always as `member`. Removing someone who has already left or been removed revokes the invitations to them sent since, and leaves their status and `endedAt` as they were. Someone who never was a member cannot be "removed": revoke their invitation by id.
+
+**The project lock** (`services/membershipTransaction.ts`). Sending (a new invitation or a resend), revoking, accepting, leaving, removing and transferring each run in a transaction that first increments `Project.membershipRevision` (without touching `updatedAt`). Snapshot isolation alone would let two transactions that read the same rows and write different ones both commit; writing the project first makes them, and an archive, serialize. The permission check is repeated inside. A new membership or invitation write must go through `withProjectLock`.
+
+**What the lock does and does not promise.** Overlapping requests take effect in one order or the other, never a mixture. So a revoked invitation never becomes pending again, and no invitation stored before a removal stays pending after it. It does not decide the order: if a revoke or removal goes first and an owner's send to the same address follows, that send is a new invitation and stays valid (after a removal, it lets the person rejoin). To undo it, revoke it or remove again. The order is compared by application timestamps and the invitation must be strictly later than the removal, so a same-millisecond tie or clocks that differ between server instances can leave such a new invitation unusable until it is sent again; this fails closed.
+
+**One owner.** A partial unique index allows one active owner per project; only transfer changes an owner row, demoting then promoting in one transaction.
+
+**Sending.** No account is looked up by the invited address. Without an e-mail provider or a plain http(s) `APP_BASE_URL`: `503 INVITATIONS_UNAVAILABLE`, nothing created. Otherwise the invitation is stored and committed, and only then sent with the `definite-only` policy; no transaction is open while the provider is waited on. If the write does not commit, nothing is mailed. The invitation is kept whatever the send result (`failed` and `unknown` are reported; inviting again resends). A revoke, removal or newer send between the commit and delivery leaves that e-mail with a dead link; a server stop in that gap leaves a pending invitation that was never mailed. One pending invitation per (project, address): inviting again gives it a new token and expiry **before** sending, so the previous link stops working even if the new mail fails. The inviter and project names are untrusted: one line, control and format characters removed, HTML escaped; fixed subject, no description. They can still contain text a mail client turns into a link.
+
+**Limits.** 25 active members, checked at accept under the lock (concurrent accepts cannot overshoot). 100 unexpired pending invitations, checked at send under the lock (concurrent sends cannot overshoot). Transfer and unarchive do not check the 10-owned-projects limit. Rate limits, per process: invitations 20 per user, 60 per IP and 3 per (sender, address) per hour; accepts 20 per user and 60 per IP per 15 minutes.
+
+**Known edges.** Rename, archive and unarchive are single writes outside any transaction that rely on the route's permission check, so one already in flight from an owner can apply just after they transfer ownership away. Listing invitations also relies on the route's check. Invitations survive their sender leaving or transferring ownership. Expired rows stay in the pending list, do not count towards the 100, and the list is not paginated.
+
+**Tests.** `projectInvitations.routes.test.ts` and `invitationMessage.test.ts` use strict doubles whose transaction rolls back but never conflicts. Atomicity, the lock and the unique indexes are gated by `projectInvitations.realmongo.test.ts` (one-node replica set) and `projectTransactions.standalone.realmongo.test.ts`.
 
 ## Documentation System
 

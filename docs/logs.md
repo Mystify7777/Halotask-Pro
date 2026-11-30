@@ -1327,6 +1327,12 @@ No TypeScript errors or warnings.
 
 ### November 2026
 
+#### Project invitations and membership lifecycle behind PROJECTS_ENABLED (Team/Projects P3)
+
+**2026-11-30 · Feature · completed · Priority: high**
+
+Team/Projects P3. Server only, off unless PROJECTS_ENABLED=true. New ProjectInvite collection and routes to invite, list, revoke, accept, leave, remove a member and transfer ownership; no UI and no preview route. Send (including resend), revoke, accept, leave, remove and transfer are MongoDB transactions under one per-project lock with the permission check repeated inside, so they need a replica set (any Atlas cluster is one); a standalone mongod gets 503 TRANSACTIONS_UNAVAILABLE and nothing is written. Overlapping requests take effect in one order or the other; a send ordered after a revoke or removal is a new invitation. The invitation e-mail is sent only after the transaction commits; a failed or unknown delivery keeps the invitation. One active owner per project is also enforced by a partial unique index. Tokens are 32 random bytes, stored only as a SHA-256 hash, sent in the URL fragment, single use, valid 7 days. Only the account with the invited e-mail can accept, which replaces that part of D11; registration does not verify e-mail, so this does not protect an address that has no account yet. Leaving or removal revokes pending invitations, repeating a removal (also of someone who left) revokes any sent since, and an older invitation cannot bring the person back. Limits: 25 members and 100 unexpired pending invitations, both held under the lock, and new rate limits. Known edges, including rename/archive already in flight across an ownership transfer, are listed in docs/context.md. Tested locally: server suite 3308 passed, 256 skipped, 0 failed tests (90 files: 73 ran, 17 api.routes and real-MongoDB files could not start because the MongoDB download is blocked); server typechecks and build clean; client 107 files / 2134 tests and build clean; 45 mutation checks, 43 caught and 2 survivors that are each backed by a second guard. Not run here: projectInvitations.realmongo.test.ts (23 tests) and projectTransactions.standalone.realmongo.test.ts (1 test), typechecked only. They are the CI gate for transactions, the lock, concurrency and the unique indexes.
+
 #### Projects and membership foundation behind PROJECTS_ENABLED (Issue #70)
 
 **2026-11-28 · Feature · completed · Priority: high**

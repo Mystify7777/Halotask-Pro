@@ -28,8 +28,8 @@ export const PROJECT_ACTIONS = [
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
 
 // What each role may do on an ACTIVE project. These are allow-lists, so anything unlisted is refused.
-// `member.invite` is "optional by setting" for Members in D4; no such setting exists yet, so it is refused until the
-// invitation phase (P3) adds one. `member.remove` means removing SOMEONE ELSE; leaving is not an action here (P3).
+// `member.invite` is "optional by setting" for Members in D4; P3 added no such setting (locked: owner only).
+// `member.remove` means removing SOMEONE ELSE; leaving is not an action: the leave route asks for `project.read`.
 // Rules about one particular task or assignment (D5: who may close, whose state may change) belong to P5, on top of this.
 const ROLE_ACTIONS: Record<ProjectRole, ReadonlySet<ProjectAction>> = {
   owner: new Set(PROJECT_ACTIONS),

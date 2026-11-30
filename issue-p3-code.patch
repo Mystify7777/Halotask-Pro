@@ -1,0 +1,3385 @@
+diff --git a/docs/context.md b/docs/context.md
+index c5821b4..f5df50e 100644
+--- a/docs/context.md
++++ b/docs/context.md
+@@ -2007,16 +2007,58 @@ The server-side security boundary for Projects. Spec: `claude/audit-team-project
+ 
+ Bodies are strict: any field other than `name` and `description` is a 400.
+ 
+-**Authorization.** `requireProjectAccess(action)` reads the caller's ACTIVE membership and then the project on every request, so a removal or role change applies to the next one. Not a member, left, removed, no such project, malformed or undecodable id: the same `404 {message: "Project not found"}`; body validation comes after, so it reveals nothing. `can(actor, action, project)` (`utils/projectPermissions.ts`) is the only rule set, over the whole D4 action list even though P2 uses three actions. Owner: everything. Member: read, activity, and the task actions; NOT `project.update`, `project.archive`, `member.remove` (of others) or `member.invite` (D4 calls it "optional by setting"; there is no setting yet, so it is refused until P3). Archived: only `project.read`, `activity.read` and `project.archive` (unarchive). A role that may never do it gets `403 FORBIDDEN`; one that could, were the project active, gets `409 PROJECT_ARCHIVED`. The PATCH write also filters on `status: active`, so an archive that lands after the check is not written over. Per-task rules (D5) are P5's, on top of `can()`. A new route with `:projectId` must start with `requireProjectAccess` and be added to the matrix in `tests/projects.routes.test.ts`, which reads the router and fails otherwise.
++**Authorization.** `requireProjectAccess(action)` reads the caller's ACTIVE membership and then the project on every request, so a removal or role change applies to the next one. Not a member, left, removed, no such project, malformed or undecodable id: the same `404 {message: "Project not found"}`; body validation comes after, so it reveals nothing. `can(actor, action, project)` (`utils/projectPermissions.ts`) is the only rule set, over the whole D4 action list even though only some actions have routes yet. Owner: everything. Member: read, activity, and the task actions; NOT `project.update`, `project.archive`, `member.remove` (of others) or `member.invite` (D4 calls it "optional by setting"; there is no setting: owner only, locked in P3). Archived: only `project.read`, `activity.read` and `project.archive` (unarchive). A role that may never do it gets `403 FORBIDDEN`; one that could, were the project active, gets `409 PROJECT_ARCHIVED`. The PATCH write also filters on `status: active`, so an archive that lands after the check is not written over. Per-task rules (D5) are P5's, on top of `can()`. A new route with `:projectId` must start with `requireProjectAccess` and be added to the matrix in `tests/projects.routes.test.ts`, which reads the router and fails otherwise.
+ 
+ **Creation.** Two writes without a transaction, project first: if the membership write fails, the project left behind is unreachable and unlisted, and does not count toward the limit. It is not deleted (nothing is purged, D12). Limit: 10 owned ACTIVE projects (`409 PROJECT_LIMIT_REACHED`), counted through active owner memberships. It is an abuse bound, not an invariant: simultaneous creates can overshoot it, and it is checked at creation only, so archive -> create -> unarchive can take an owner past it. Rate limit: 20 creation attempts per user per hour, successful or not (process-local, see Rate Limiting).
+ 
+ **Boundary with personal data.** No personal model, route, cache or response changed; no project file imports task, history, Growth, reminder, push or MCP code (`tests/projects.structure.test.ts`).
+ 
+-**Not built.** Invitations, leave/remove/owner transfer, the 25-member limit (P3); client UI and exposing the flag to it (P4); project tasks and assignments (P5); activity and outbox (P6: P2 records no activity, acceptable only while the feature is dark, D17); My Work (P7); notifications (P8); MCP project tools; offline project writes; any hard delete. Keep the flag off in production.
++**Not built.** Client UI and exposing the flag to it, including the invitation accept page (P4 or P4b); project tasks and assignments (P5); activity and outbox (P6: P2 and P3 record no activity, acceptable only while the feature is dark, D17); My Work (P7); notifications (P8); MCP project tools; offline project writes; any hard delete. Invitations and membership changes are the next section. Keep the flag off in production.
+ 
+ **Tests.** `projects.routes.test.ts` (route-by-route isolation matrix against strict in-memory doubles), `projectPermissions.test.ts` (every role x action x status), `projects.flag.test.ts`, `projects.structure.test.ts`. `projects.realmongo.test.ts` is the gate for what doubles cannot show: the unique index (incl. concurrent inserts), isolation with real casting and filters, concurrent archives and the conditional update. It needs a MongoDB binary.
+ 
++## Invitations and Membership (Team/Projects P3)
++
++Server only, behind the same `PROJECTS_ENABLED` flag. Spec: D11-D13 of `claude/audit-team-projects.md`.
++
++**Deployment requirement.** Sending, revoking and accepting an invitation, leaving, removing a member and ownership transfer are MongoDB transactions, so `MONGO_URI` must point at a replica set. Every Atlas cluster, Free included, is one. A standalone `mongod` (the usual local install) answers these six with `503 TRANSACTIONS_UNAVAILABLE`, logs why and writes nothing; the other project routes work on it. Local development needs a replica set (a development Atlas database, or `mongod --replSet`).
++
++**Routes** (all behind `requireAuth`):
++
++| Route | Action checked | Result |
++|---|---|---|
++| `POST /api/projects/:projectId/invitations` `{email}` | `member.invite` | 201 `{invitation, delivery}`, `delivery` = `sent`, `failed` or `unknown` |
++| `GET .../invitations` | `member.invite` | Pending ones, expired included and marked |
++| `DELETE .../invitations/:inviteId` | `member.invite` | 204, also if already revoked; 409 if accepted; 404 if not this project's |
++| `POST .../leave` | `project.read`, then role must be member | 204; owner: `409 OWNER_CANNOT_LEAVE`; allowed when archived |
++| `DELETE .../members/:userId` | `member.remove` | 204, also if already removed or left (revokes pending invitations to them); self: 409; never a member: 404 |
++| `POST .../transfer-ownership` `{userId}` | `member.remove` | 204; target must be an active member |
++| `POST /api/invitations/accept` `{token}` | the token plus the account | 200 `{project, alreadyMember}` |
++
++D4 has no action for listing, revoking, transfer or leaving, so the existing ones are used. There is no preview route.
++
++**Tokens.** 32 random bytes; only the SHA-256 is stored. The token goes into the e-mail (`APP_BASE_URL/invitations/accept#token=...`, in the fragment) and the accept body, and is never returned or logged. The client page for that link does not exist yet. A link works once, for 7 days.
++
++**Who can accept.** Only the account whose stored e-mail equals the invited address. This is a later decision that replaces D11's "the accepting account's email is NOT required to equal the invited address". Limit of that protection: registration does not verify e-mail, so for an address with no account yet, someone holding the link could register that address and accept.
++
++**Accept errors.** Unknown, malformed, expired, revoked, used by someone else, addressed to another account, or issued before this person last left or was removed: one `400 INVITATION_INVALID`. With a live invitation of their own: `409 PROJECT_ARCHIVED` or `409 MEMBER_LIMIT_REACHED`, neither consuming it. An active member gets 200, keeps their role, and a pending invitation stays unused, so repeating an accept is harmless.
++
++**Leaving and removal** stamp `endedAt`, and in the same transaction revoke the pending invitations to that account's address. Accept also refuses an invitation issued at or before `endedAt`. A later invitation reactivates the same row, always as `member`. Removing someone who has already left or been removed revokes the invitations to them sent since, and leaves their status and `endedAt` as they were. Someone who never was a member cannot be "removed": revoke their invitation by id.
++
++**The project lock** (`services/membershipTransaction.ts`). Sending (a new invitation or a resend), revoking, accepting, leaving, removing and transferring each run in a transaction that first increments `Project.membershipRevision` (without touching `updatedAt`). Snapshot isolation alone would let two transactions that read the same rows and write different ones both commit; writing the project first makes them, and an archive, serialize. The permission check is repeated inside. A new membership or invitation write must go through `withProjectLock`.
++
++**What the lock does and does not promise.** Overlapping requests take effect in one order or the other, never a mixture. So a revoked invitation never becomes pending again, and no invitation stored before a removal stays pending after it. It does not decide the order: if a revoke or removal goes first and an owner's send to the same address follows, that send is a new invitation and stays valid (after a removal, it lets the person rejoin). To undo it, revoke it or remove again. The order is compared by application timestamps and the invitation must be strictly later than the removal, so a same-millisecond tie or clocks that differ between server instances can leave such a new invitation unusable until it is sent again; this fails closed.
++
++**One owner.** A partial unique index allows one active owner per project; only transfer changes an owner row, demoting then promoting in one transaction.
++
++**Sending.** No account is looked up by the invited address. Without an e-mail provider or a plain http(s) `APP_BASE_URL`: `503 INVITATIONS_UNAVAILABLE`, nothing created. Otherwise the invitation is stored and committed, and only then sent with the `definite-only` policy; no transaction is open while the provider is waited on. If the write does not commit, nothing is mailed. The invitation is kept whatever the send result (`failed` and `unknown` are reported; inviting again resends). A revoke, removal or newer send between the commit and delivery leaves that e-mail with a dead link; a server stop in that gap leaves a pending invitation that was never mailed. One pending invitation per (project, address): inviting again gives it a new token and expiry **before** sending, so the previous link stops working even if the new mail fails. The inviter and project names are untrusted: one line, control and format characters removed, HTML escaped; fixed subject, no description. They can still contain text a mail client turns into a link.
++
++**Limits.** 25 active members, checked at accept under the lock (concurrent accepts cannot overshoot). 100 unexpired pending invitations, checked at send under the lock (concurrent sends cannot overshoot). Transfer and unarchive do not check the 10-owned-projects limit. Rate limits, per process: invitations 20 per user, 60 per IP and 3 per (sender, address) per hour; accepts 20 per user and 60 per IP per 15 minutes.
++
++**Known edges.** Rename, archive and unarchive are single writes outside any transaction that rely on the route's permission check, so one already in flight from an owner can apply just after they transfer ownership away. Listing invitations also relies on the route's check. Invitations survive their sender leaving or transferring ownership. Expired rows stay in the pending list, do not count towards the 100, and the list is not paginated.
++
++**Tests.** `projectInvitations.routes.test.ts` and `invitationMessage.test.ts` use strict doubles whose transaction rolls back but never conflicts. Atomicity, the lock and the unique indexes are gated by `projectInvitations.realmongo.test.ts` (one-node replica set) and `projectTransactions.standalone.realmongo.test.ts`.
++
+ ## Documentation System
+ 
+ The main documentation index is:
+diff --git a/halotasks-server/.env.example b/halotasks-server/.env.example
+index 921cdd2..5dd2818 100644
+--- a/halotasks-server/.env.example
++++ b/halotasks-server/.env.example
+@@ -49,6 +49,9 @@ TRUST_PROXY_HOPS=0
+ # MCP read-only endpoint (Issue #66). Off unless exactly "true". Needs Node >= 20 (the SDK's floor). See docs/mcp.md (it uses the login JWT).
+ MCP_ENABLED=false
+ 
+-# Team/Projects foundation (Issue #70): /api/projects. Off unless exactly "true". Keep off in production until the
+-# Projects MVP is complete.
++# Team/Projects (Issue #70 and P3): /api/projects and /api/invitations. Off unless exactly "true". Keep off in production
++# until the Projects MVP is complete. Sending, revoking and accepting an invitation, leaving, removing a member and
++# transferring ownership use MongoDB transactions, so MONGO_URI must point at a replica set (any Atlas cluster is one; a
++# standalone mongod is not).
++# Sending invitations also needs an email provider above and APP_BASE_URL (the client origin the emailed link opens).
+ PROJECTS_ENABLED=false
+diff --git a/halotasks-server/src/app.ts b/halotasks-server/src/app.ts
+index cc0f2c6..4791b36 100644
+--- a/halotasks-server/src/app.ts
++++ b/halotasks-server/src/app.ts
+@@ -86,6 +86,20 @@ if (isProjectsEnabled()) {
+   app.use('/api/projects', (req, res, next) => {
+     loadProjects.then((handler) => handler(req, res, next), next);
+   });
++
++  // Accepting an invitation (P3): outside /api/projects because the caller is not a member yet.
++  const loadInvitations = import('./routes/invitation.routes.js')
++    .catch((error: NodeJS.ErrnoException): typeof import('./routes/invitation.routes.js') => {
++      if (error.code !== 'ERR_MODULE_NOT_FOUND' && error.code !== 'MODULE_NOT_FOUND') throw error;
++      return require('./routes/invitation.routes');
++    })
++    .then((module) => module.invitationRouter);
++  loadInvitations.catch((error: unknown) => {
++    console.error('[Projects] The invitation routes could not be loaded:', error instanceof Error ? error.message : error);
++  });
++  app.use('/api/invitations', (req, res, next) => {
++    loadInvitations.then((router) => router(req, res, next), next);
++  });
+ }
+ 
+ // ── 404 handler ───────────────────────────────────────────────────────────────────────
+diff --git a/halotasks-server/src/config/projectLimits.ts b/halotasks-server/src/config/projectLimits.ts
+index 2ecc9d3..f40b64a 100644
+--- a/halotasks-server/src/config/projectLimits.ts
++++ b/halotasks-server/src/config/projectLimits.ts
+@@ -1,4 +1,4 @@
+-// Project limits (Issue #70, D13). Adjustable constants; the other D13 limits arrive with the phases that need them.
++// Project limits (Issues #70 and P3, D13). Adjustable constants; the other D13 limits arrive with the phases that need them.
+ 
+ export const PROJECT_NAME_MAX_LENGTH = 80;
+ export const PROJECT_DESCRIPTION_MAX_LENGTH = 1000;
+@@ -9,3 +9,19 @@ export const PROJECT_DESCRIPTION_MAX_LENGTH = 1000;
+  *   - unarchiving is not checked, so archive -> create -> unarchive can take an owner past it.
+  */
+ export const MAX_OWNED_ACTIVE_PROJECTS = 10;
++
++/**
++ * The most ACTIVE members a project may have, the owner included. Checked when an invitation is accepted, inside the
++ * transaction that holds the project's membership lock (services/membershipTransaction.ts), so concurrent accepts cannot
++ * overshoot it. Accepting is the only way to add a member to an existing project.
++ */
++export const MAX_ACTIVE_MEMBERS = 25;
++
++/**
++ * The most unexpired pending invitations a project may have. Checked when one is stored, inside the transaction that holds
++ * the project's membership lock, so concurrent sends cannot overshoot it. Expired rows do not count.
++ */
++export const MAX_PENDING_INVITES = 100;
++
++/** How long an invitation link works (D11). */
++export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+diff --git a/halotasks-server/src/config/rateLimits.ts b/halotasks-server/src/config/rateLimits.ts
+index ff3ae6d..46eea29 100644
+--- a/halotasks-server/src/config/rateLimits.ts
++++ b/halotasks-server/src/config/rateLimits.ts
+@@ -57,6 +57,17 @@ export const RATE_LIMITS = {
+   // projects a failed create can leave behind. The ownership limit (config/projectLimits.ts) is a separate bound.
+   projectCreateUser: { windowMs: 60 * MINUTE, max: 20 },
+ 
++  // Project invitations (P3). Each one sends mail to an address the caller chose, and registration does not verify email,
++  // so every attempt counts. The recipient bucket is per (sender, address): keyed on the address alone, one account could
++  // stop everybody else from inviting that person.
++  projectInviteUser: { windowMs: 60 * MINUTE, max: 20 },
++  projectInviteIp: { windowMs: 60 * MINUTE, max: 60 },
++  projectInviteRecipient: { windowMs: 60 * MINUTE, max: 3 },
++
++  // Accepting an invitation (P3). The token is 256 random bits, so this bounds load, not guessing odds.
++  invitationAcceptUser: { windowMs: 15 * MINUTE, max: 20 },
++  invitationAcceptIp: { windowMs: 15 * MINUTE, max: 60 },
++
+   // MCP (Issue #66): an AI client can call tools in tight loops. Per user and per IP, counted per request.
+   mcpUser: { windowMs: MINUTE, max: 120 },
+   mcpIp: { windowMs: MINUTE, max: 300 },
+diff --git a/halotasks-server/src/controllers/projectMembership.controller.ts b/halotasks-server/src/controllers/projectMembership.controller.ts
+new file mode 100644
+index 0000000..d7c155c
+--- /dev/null
++++ b/halotasks-server/src/controllers/projectMembership.controller.ts
+@@ -0,0 +1,121 @@
++import type { Response } from 'express';
++import type { AuthenticatedRequest } from '../middleware/auth.middleware';
++import {
++  PROJECT_ARCHIVED,
++  PROJECT_FORBIDDEN,
++  PROJECT_NOT_FOUND,
++  type ProjectRequest,
++} from '../middleware/projectAccess.middleware';
++import { MAX_ACTIVE_MEMBERS, MAX_PENDING_INVITES } from '../config/projectLimits';
++import * as invites from '../services/projectInvites';
++import * as membership from '../services/projectMembership';
++import { TransactionsUnavailableError } from '../services/membershipTransaction';
++import { parseAcceptToken, parseInvite, parseTransfer } from '../utils/projectValidators';
++
++// HTTP for invitations and membership changes (P3). Authentication has run; on the /:projectId routes so has the project
++// permission check.
++
++export const INVITATION_INVALID = { code: 'INVITATION_INVALID', message: 'This invitation is invalid or has expired' };
++export const MEMBER_NOT_FOUND = { message: 'Member not found' };
++export const INVITATION_NOT_FOUND = { message: 'Invitation not found' };
++
++const coded = (status: number, code: string, message: string) => ({ status, body: { code, message } });
++
++const ERRORS: Record<membership.MembershipError, { status: number; body: object }> = {
++  INVITATION_INVALID: { status: 400, body: INVITATION_INVALID },
++  PROJECT_NOT_FOUND: { status: 404, body: PROJECT_NOT_FOUND },
++  FORBIDDEN: { status: 403, body: PROJECT_FORBIDDEN },
++  PROJECT_ARCHIVED: { status: 409, body: PROJECT_ARCHIVED },
++  MEMBER_NOT_FOUND: { status: 404, body: MEMBER_NOT_FOUND },
++  MEMBER_LIMIT_REACHED: coded(409, 'MEMBER_LIMIT_REACHED', `This project already has ${MAX_ACTIVE_MEMBERS} members`),
++  OWNER_CANNOT_LEAVE: coded(409, 'OWNER_CANNOT_LEAVE', 'Transfer ownership to another member before leaving'),
++  CANNOT_REMOVE_SELF: coded(409, 'CANNOT_REMOVE_SELF', 'You cannot remove yourself'),
++  ALREADY_OWNER: coded(409, 'ALREADY_OWNER', 'You already own this project'),
++  INVITE_LIMIT_REACHED: coded(409, 'INVITE_LIMIT_REACHED', `A project can have at most ${MAX_PENDING_INVITES} pending invitations`),
++  INVITATIONS_UNAVAILABLE: coded(503, 'INVITATIONS_UNAVAILABLE', 'Invitations are not available on this server'),
++  INVITATION_NOT_FOUND: { status: 404, body: INVITATION_NOT_FOUND },
++  INVITATION_ALREADY_ACCEPTED: coded(409, 'INVITATION_ALREADY_ACCEPTED', 'This invitation has already been accepted'),
++};
++
++const sendError = (res: Response, code: membership.MembershipError) => {
++  res.status(ERRORS[code].status).json(ERRORS[code].body);
++};
++
++/** A server whose database cannot run transactions refuses the change (nothing is written) and says so in the log. */
++const answer = async <T>(res: Response, change: () => Promise<membership.Outcome<T>>, onSuccess: (value: T) => void) => {
++  let result: membership.Outcome<T>;
++  try {
++    result = await change();
++  } catch (error) {
++    if (!(error instanceof TransactionsUnavailableError)) throw error;
++    console.error(`[Projects] ${error.message}`);
++    res.status(503).json({ code: 'TRANSACTIONS_UNAVAILABLE', message: 'This change is not available on this server' });
++    return;
++  }
++  if (result.ok) onSuccess(result.value);
++  else sendError(res, result.error);
++};
++
++const OBJECT_ID = /^[a-f0-9]{24}$/i;
++const idParam = (value: unknown): string | null =>
++  typeof value === 'string' && OBJECT_ID.test(value) ? value.toLowerCase() : null;
++
++const projectIdOf = (req: ProjectRequest) => String(req.projectAccess.project._id);
++
++export const createInvitation = async (req: ProjectRequest, res: Response): Promise<void> => {
++  const parsed = parseInvite(req.body);
++  if (!parsed.ok) {
++    res.status(400).json({ message: parsed.message });
++    return;
++  }
++
++  await answer(
++    res,
++    () => invites.sendInvitation(projectIdOf(req), req.user.id, parsed.value),
++    (value) => res.status(201).json(value),
++  );
++};
++
++export const listInvitations = async (req: ProjectRequest, res: Response): Promise<void> => {
++  res.json({ invitations: await invites.listPendingInvitations(projectIdOf(req)) });
++};
++
++export const revokeInvitation = async (req: ProjectRequest, res: Response): Promise<void> => {
++  const inviteId = idParam(req.params.inviteId);
++  if (!inviteId) {
++    res.status(404).json(INVITATION_NOT_FOUND);
++    return;
++  }
++  await answer(res, () => invites.revokeInvitation(projectIdOf(req), req.user.id, inviteId), () => res.status(204).end());
++};
++
++export const leaveProject = async (req: ProjectRequest, res: Response): Promise<void> => {
++  await answer(res, () => membership.leaveProject(projectIdOf(req), req.user.id), () => res.status(204).end());
++};
++
++export const removeMember = async (req: ProjectRequest, res: Response): Promise<void> => {
++  const targetId = idParam(req.params.userId);
++  if (!targetId) {
++    res.status(404).json(MEMBER_NOT_FOUND);
++    return;
++  }
++  await answer(res, () => membership.removeMember(projectIdOf(req), req.user.id, targetId), () => res.status(204).end());
++};
++
++export const transferOwnership = async (req: ProjectRequest, res: Response): Promise<void> => {
++  const parsed = parseTransfer(req.body);
++  if (!parsed.ok) {
++    res.status(400).json({ message: parsed.message });
++    return;
++  }
++  await answer(res, () => membership.transferOwnership(projectIdOf(req), req.user.id, parsed.value), () => res.status(204).end());
++};
++
++export const acceptInvitation = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
++  const token = parseAcceptToken(req.body);
++  if (!token) {
++    sendError(res, 'INVITATION_INVALID');
++    return;
++  }
++  await answer(res, () => membership.acceptInvitation(req.user.id, token), (value) => res.json(value));
++};
+diff --git a/halotasks-server/src/middleware/rateLimit.ts b/halotasks-server/src/middleware/rateLimit.ts
+index 7ddc623..44c582e 100644
+--- a/halotasks-server/src/middleware/rateLimit.ts
++++ b/halotasks-server/src/middleware/rateLimit.ts
+@@ -112,6 +112,13 @@ export const emailAndIpKey: KeyFn = (req) => {
+   return email === null ? null : `${email}|${ipKey(req)}`;
+ };
+ 
++/** The authenticated user AND the submitted e-mail together; null when either is missing. */
++export const userAndEmailKey: KeyFn = (req) => {
++  const user = userKey(req);
++  const email = emailKey(req);
++  return user === null || email === null ? null : `${user}|${email}`;
++};
++
+ export type LimiterOptions = {
+   /** Clock override for tests. */
+   now?: () => number;
+diff --git a/halotasks-server/src/middleware/rateLimiters.ts b/halotasks-server/src/middleware/rateLimiters.ts
+index 0bba79d..1dc1511 100644
+--- a/halotasks-server/src/middleware/rateLimiters.ts
++++ b/halotasks-server/src/middleware/rateLimiters.ts
+@@ -1,5 +1,5 @@
+ import { RATE_LIMITS } from '../config/rateLimits';
+-import { createRateLimiter, emailAndIpKey, emailKey, ipKey, userKey } from './rateLimit';
++import { createRateLimiter, emailAndIpKey, emailKey, ipKey, userAndEmailKey, userKey } from './rateLimit';
+ 
+ // The limiters actually applied to routes. Each is a list of rules from config/rateLimits.ts; the
+ // reasoning for the keys is in that file and in docs/context.md.
+@@ -45,6 +45,19 @@ export const internalRunLimiter = createRateLimiter([{ ...RATE_LIMITS.internalRu
+ // Mounted AFTER requireAuth so the user id is available (Issue #70).
+ export const projectCreateLimiter = createRateLimiter([{ ...RATE_LIMITS.projectCreateUser, key: userKey }]);
+ 
++// Mounted AFTER requireAuth and the project permission check (P3), so only someone allowed to invite spends a budget.
++export const projectInviteLimiter = createRateLimiter([
++  { ...RATE_LIMITS.projectInviteUser, key: userKey },
++  { ...RATE_LIMITS.projectInviteIp, key: ipKey },
++  { ...RATE_LIMITS.projectInviteRecipient, key: userAndEmailKey },
++]);
++
++// Mounted AFTER requireAuth (P3).
++export const invitationAcceptLimiter = createRateLimiter([
++  { ...RATE_LIMITS.invitationAcceptUser, key: userKey },
++  { ...RATE_LIMITS.invitationAcceptIp, key: ipKey },
++]);
++
+ // Mounted AFTER requireAuth so the user id is available (Issue #66).
+ export const mcpLimiter = createRateLimiter([
+   { ...RATE_LIMITS.mcpUser, key: userKey },
+diff --git a/halotasks-server/src/models/Project.model.ts b/halotasks-server/src/models/Project.model.ts
+index f5082c1..48198e2 100644
+--- a/halotasks-server/src/models/Project.model.ts
++++ b/halotasks-server/src/models/Project.model.ts
+@@ -14,6 +14,11 @@ const projectSchema = new Schema(
+     status: { type: String, enum: PROJECT_STATUSES, required: true, default: 'active' },
+     /** Present only while archived. */
+     archivedAt: { type: Date, required: false },
++    /**
++     * The membership lock (P3). Every membership transaction increments it first, so two of them on one project, or one of
++     * them and an archive, cannot both commit from the same view of the project. Never returned by the API.
++     */
++    membershipRevision: { type: Number, required: true, default: 0 },
+     /** Attribution only. It grants nothing: authorization never reads it. */
+     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
+   },
+diff --git a/halotasks-server/src/models/ProjectInvite.model.ts b/halotasks-server/src/models/ProjectInvite.model.ts
+new file mode 100644
+index 0000000..d4ffc78
+--- /dev/null
++++ b/halotasks-server/src/models/ProjectInvite.model.ts
+@@ -0,0 +1,35 @@
++import { Schema, model } from 'mongoose';
++
++export const INVITE_STATUSES = ['pending', 'accepted', 'revoked'] as const;
++export type InviteStatus = (typeof INVITE_STATUSES)[number];
++
++/**
++ * An invitation to join a project (P3, D11). Only the SHA-256 of the token is stored; the token itself exists in the
++ * e-mail and in the accept request. Expiry is not a status: a pending row past `expiresAt` is unusable, and inviting the
++ * same address again reuses it with a new token. Whoever accepts joins as a member, so no role is stored.
++ */
++const projectInviteSchema = new Schema(
++  {
++    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, immutable: true },
++    /** Normalised (trimmed, lower case). Only the account with this address can accept. */
++    email: { type: String, required: true, immutable: true, trim: true, lowercase: true },
++    tokenHash: { type: String, required: true },
++    status: { type: String, enum: INVITE_STATUSES, required: true, default: 'pending' },
++    /** Who sent the current link. */
++    invitedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
++    /** When the current link was issued (reset by a resend). */
++    issuedAt: { type: Date, required: true },
++    expiresAt: { type: Date, required: true },
++    acceptedBy: { type: Schema.Types.ObjectId, ref: 'User', required: false },
++    acceptedAt: { type: Date, required: false },
++    revokedAt: { type: Date, required: false },
++  },
++  { timestamps: true },
++);
++
++// The accept lookup.
++projectInviteSchema.index({ tokenHash: 1 }, { unique: true });
++// One pending invitation per project and address. Also serves the pending list and count (by its projectId prefix).
++projectInviteSchema.index({ projectId: 1, email: 1 }, { unique: true, partialFilterExpression: { status: 'pending' } });
++
++export default model('ProjectInvite', projectInviteSchema);
+diff --git a/halotasks-server/src/models/ProjectMember.model.ts b/halotasks-server/src/models/ProjectMember.model.ts
+index 7a0cdb8..58a2e67 100644
+--- a/halotasks-server/src/models/ProjectMember.model.ts
++++ b/halotasks-server/src/models/ProjectMember.model.ts
+@@ -4,7 +4,7 @@ import { MEMBER_STATUSES, PROJECT_ROLES } from '../utils/projectPermissions';
+ /**
+  * Who belongs to a project (Issue #70). One row per (project, user), kept for life: leaving or being removed changes
+  * `status`, it never deletes the row (D11, D12). Only an `active` row grants access. An invitation is not a member
+- * status; it will live on its own document (P3).
++ * status; it lives on its own document (ProjectInvite).
+  */
+ const projectMemberSchema = new Schema(
+   {
+@@ -13,6 +13,11 @@ const projectMemberSchema = new Schema(
+     role: { type: String, enum: PROJECT_ROLES, required: true },
+     status: { type: String, enum: MEMBER_STATUSES, required: true, default: 'active' },
+     joinedAt: { type: Date, required: true, default: Date.now },
++    /**
++     * When the member last left or was removed; absent while active. An invitation issued at or before this moment can
++     * never bring them back.
++     */
++    endedAt: { type: Date, required: false },
+   },
+   { timestamps: true },
+ );
+@@ -20,6 +25,9 @@ const projectMemberSchema = new Schema(
+ // One membership per user per project, enforced by the database. Also serves the per-request access lookup and (by its
+ // projectId prefix) the member list.
+ projectMemberSchema.index({ projectId: 1, userId: 1 }, { unique: true });
++// At most one active owner per project. "At least one" comes from the writes: only an ownership transfer changes an owner
++// row, and it demotes and promotes in one transaction (services/projectMembership.ts).
++projectMemberSchema.index({ projectId: 1 }, { unique: true, partialFilterExpression: { role: 'owner', status: 'active' } });
+ // "My active projects" and the ownership count.
+ projectMemberSchema.index({ userId: 1, status: 1 });
+ 
+diff --git a/halotasks-server/src/routes/invitation.routes.ts b/halotasks-server/src/routes/invitation.routes.ts
+new file mode 100644
+index 0000000..034ef6c
+--- /dev/null
++++ b/halotasks-server/src/routes/invitation.routes.ts
+@@ -0,0 +1,16 @@
++import { Router } from 'express';
++import { acceptInvitation } from '../controllers/projectMembership.controller';
++import { authenticated, requireAuth } from '../middleware/auth.middleware';
++import { invitationAcceptLimiter } from '../middleware/rateLimiters';
++
++// /api/invitations (P3). Mounted only when PROJECTS_ENABLED is "true" (app.ts). It is outside /api/projects because the
++// caller is not a member yet: the token, in the BODY so that it reaches no URL or access log, names the project.
++// There is deliberately no preview route. tests/projectInvitations.routes.test.ts reads this router.
++
++export const invitationRouter = Router();
++
++invitationRouter.use(requireAuth);
++// After requireAuth, so the limiter can key on the user.
++invitationRouter.post('/accept', invitationAcceptLimiter, authenticated(acceptInvitation));
++
++export default invitationRouter;
+diff --git a/halotasks-server/src/routes/project.routes.ts b/halotasks-server/src/routes/project.routes.ts
+index 360bfb8..18a8deb 100644
+--- a/halotasks-server/src/routes/project.routes.ts
++++ b/halotasks-server/src/routes/project.routes.ts
+@@ -8,9 +8,17 @@ import {
+   unarchiveProject,
+   updateProject,
+ } from '../controllers/project.controller';
++import {
++  createInvitation,
++  leaveProject,
++  listInvitations,
++  removeMember,
++  revokeInvitation,
++  transferOwnership,
++} from '../controllers/projectMembership.controller';
+ import { authenticated, requireAuth } from '../middleware/auth.middleware';
+ import { PROJECT_NOT_FOUND, requireProjectAccess, withProject } from '../middleware/projectAccess.middleware';
+-import { projectCreateLimiter } from '../middleware/rateLimiters';
++import { projectCreateLimiter, projectInviteLimiter } from '../middleware/rateLimiters';
+ 
+ // /api/projects (Issue #70). Mounted only when PROJECTS_ENABLED is "true" (app.ts).
+ // Every route with :projectId MUST start with requireProjectAccess(<action>). tests/projects.routes.test.ts reads this
+@@ -31,6 +39,16 @@ router.post('/:projectId/unarchive', requireProjectAccess('project.archive'), wi
+ // The member list is part of reading a project; D4 defines no separate action for it.
+ router.get('/:projectId/members', requireProjectAccess('project.read'), withProject(listProjectMembers));
+ 
++// Invitations and membership (P3). D4 has no actions of their own for these: invitations are `member.invite`; removing
++// someone and transferring ownership are `member.remove` (both owner only and refused while archived). Leaving asks for
++// `project.read`, which an archived project still allows (D12); the service refuses an owner.
++router.post('/:projectId/invitations', requireProjectAccess('member.invite'), projectInviteLimiter, withProject(createInvitation));
++router.get('/:projectId/invitations', requireProjectAccess('member.invite'), withProject(listInvitations));
++router.delete('/:projectId/invitations/:inviteId', requireProjectAccess('member.invite'), withProject(revokeInvitation));
++router.post('/:projectId/leave', requireProjectAccess('project.read'), withProject(leaveProject));
++router.delete('/:projectId/members/:userId', requireProjectAccess('member.remove'), withProject(removeMember));
++router.post('/:projectId/transfer-ownership', requireProjectAccess('member.remove'), withProject(transferOwnership));
++
+ // A :projectId that is not valid percent-encoding ("%ff") fails while the router decodes it, before any route runs. It is a
+ // malformed id like any other, so it gets the same 404 (requireAuth has already run: anonymous callers get 401).
+ const isUndecodableParam = (error: unknown) => error instanceof URIError && (error as URIError & { status?: number }).status === 400;
+diff --git a/halotasks-server/src/services/membershipTransaction.ts b/halotasks-server/src/services/membershipTransaction.ts
+new file mode 100644
+index 0000000..5761bf1
+--- /dev/null
++++ b/halotasks-server/src/services/membershipTransaction.ts
+@@ -0,0 +1,71 @@
++import mongoose, { type ClientSession } from 'mongoose';
++import Project from '../models/Project.model';
++import type { ProjectRecord } from './projects';
++
++// The one way membership changes are written (P3): a multi-document transaction that first takes the project's membership
++// lock. Needs a replica set (every Atlas cluster is one); a standalone mongod refuses, and nothing is written.
++
++/** Thrown inside a transaction to abort it with a known refusal: nothing the transaction wrote is kept. */
++export class Refusal<Code extends string> extends Error {
++  constructor(readonly code: Code) {
++    super(code);
++  }
++}
++
++export class TransactionsUnavailableError extends Error {
++  constructor() {
++    super('This MongoDB deployment does not support transactions (a replica set is required)');
++  }
++}
++
++type ServerErrorShape = { code?: unknown; message?: unknown; originalError?: unknown } | null | undefined;
++
++// IllegalOperation, as a standalone server answers the first operation of a transaction.
++const isIllegalTransaction = (error: ServerErrorShape) =>
++  error?.code === 20 && /Transaction numbers are only allowed/.test(String(error.message));
++
++// That first operation is a write, and for a write the driver replaces code 20 with its own "does not support retryable
++// writes" error, which has no code: the server's answer is then only on `originalError`.
++const isStandaloneRefusal = (error: unknown) =>
++  isIllegalTransaction(error as ServerErrorShape) ||
++  isIllegalTransaction((error as ServerErrorShape)?.originalError as ServerErrorShape);
++
++/**
++ * Writes to the project document, which is what makes the lock real: another transaction (or a plain archive) that
++ * touches the same project either waits for this one to finish or forces this one to start again on fresh data. Without it,
++ * two transactions reading the same rows and writing different ones could both commit (write skew). Must be the FIRST
++ * operation of the transaction. `updatedAt` is left alone. null = no such project.
++ */
++const lockProject = async (projectId: string, session: ClientSession) =>
++  (await Project.findOneAndUpdate(
++    { _id: projectId },
++    { $inc: { membershipRevision: 1 } },
++    { session, timestamps: false, returnDocument: 'after' },
++  ).lean()) as ProjectRecord | null;
++
++/**
++ * Runs `work` in a transaction that holds the project's membership lock. The driver runs it again after a transient
++ * conflict, so `work` must read everything it decides on through `session`, and have no effect outside the database.
++ * Operations on one session must not run in parallel.
++ */
++export async function withProjectLock<T>(
++  projectId: string,
++  work: (project: ProjectRecord | null, session: ClientSession) => Promise<T>,
++): Promise<T> {
++  const session = await mongoose.startSession();
++  try {
++    let result!: T;
++    await session.withTransaction(
++      async () => {
++        result = await work(await lockProject(projectId, session), session);
++      },
++      { readPreference: 'primary', readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } },
++    );
++    return result;
++  } catch (error) {
++    if (isStandaloneRefusal(error)) throw new TransactionsUnavailableError();
++    throw error;
++  } finally {
++    await session.endSession();
++  }
++}
+diff --git a/halotasks-server/src/services/projectInvites.ts b/halotasks-server/src/services/projectInvites.ts
+new file mode 100644
+index 0000000..0ecdb14
+--- /dev/null
++++ b/halotasks-server/src/services/projectInvites.ts
+@@ -0,0 +1,146 @@
++import type { ClientSession } from 'mongoose';
++import ProjectInvite from '../models/ProjectInvite.model';
++import User from '../models/User.model';
++import { INVITE_TTL_MS, MAX_PENDING_INVITES } from '../config/projectLimits';
++import { generateInviteToken, hashInviteToken } from '../utils/inviteToken';
++import { appOrigin, buildInvitationMessage, inviteLink } from '../utils/invitationMessage';
++import { getEmailService } from './emailService';
++import { withProjectLock } from './membershipTransaction';
++import { authorize, outcome, refuse } from './projectMembership';
++
++// Sending, listing and revoking invitations (P3). Sending and revoking each write in a transaction under the project's
++// membership lock and check the caller's permission again inside it, like every other membership change; so they take
++// turns with accept, leave, remove, transfer, archive and each other. Listing only reads and relies on the route's check.
++// The token and the link are never returned or logged: the e-mail is the only place they go. Sending never looks the
++// invited address up among the accounts, so no answer depends on whether it has one or already belongs to the project.
++
++export type DeliveryStatus = 'sent' | 'failed' | 'unknown';
++
++export type InviteRecord = {
++  _id: unknown;
++  email: string;
++  status: 'pending' | 'accepted' | 'revoked';
++  invitedBy: unknown;
++  issuedAt: Date;
++  expiresAt: Date;
++};
++
++export const toInviteView = (invite: InviteRecord, now: Date = new Date()) => ({
++  id: String(invite._id),
++  email: invite.email,
++  status: invite.status,
++  expired: invite.status === 'pending' && invite.expiresAt.getTime() <= now.getTime(),
++  invitedBy: String(invite.invitedBy),
++  sentAt: invite.issuedAt,
++  expiresAt: invite.expiresAt,
++});
++
++/** The client origin to link to, when an invitation could actually be delivered; else null (nothing may be created). */
++const deliveryOrigin = (): string | null =>
++  getEmailService().isConfigured() ? appOrigin(process.env.APP_BASE_URL) : null;
++
++/**
++ * Gives the one pending invitation for (project, address) a new token and expiry, creating it if there is none. The old
++ * link stops working when this commits. Must run under the project lock, which every write to an invitation holds: that is
++ * what keeps the row and the count from changing underneath. The unique partial index stays as the backstop.
++ */
++async function storeInvite(projectId: string, email: string, invitedBy: string, tokenHash: string, session: ClientSession) {
++  // Taken under the lock, so it follows the order of commits as far as the clock does. Accepting needs it to be strictly
++  // later than a removal: a same-millisecond tie, or a server whose clock is behind, leaves the invitation unusable until
++  // it is sent again (it fails closed).
++  const now = new Date();
++  const link = { tokenHash, invitedBy, issuedAt: now, expiresAt: new Date(now.getTime() + INVITE_TTL_MS) };
++  const existing = (await ProjectInvite.findOne({ projectId, email, status: 'pending' }).session(session).lean()) as InviteRecord | null;
++
++  // A resend of a live invitation adds nothing; a new row, or reviving an expired one, adds to the count.
++  if (!existing || existing.expiresAt.getTime() <= now.getTime()) {
++    const live = await ProjectInvite.countDocuments({ projectId, status: 'pending', expiresAt: { $gt: now } }).session(session);
++    if (live >= MAX_PENDING_INVITES) refuse('INVITE_LIMIT_REACHED');
++  }
++
++  if (!existing) {
++    const [created] = await ProjectInvite.create([{ projectId, email, status: 'pending' as const, ...link }], { session });
++    return created.toObject() as unknown as InviteRecord;
++  }
++  const rotated = (await ProjectInvite.findOneAndUpdate(
++    { _id: existing._id, status: 'pending' },
++    { $set: link },
++    { session, returnDocument: 'after', runValidators: true },
++  ).lean()) as InviteRecord | null;
++  if (!rotated) throw new Error('A pending invitation changed while the project lock was held');
++  return rotated;
++}
++
++/**
++ * Stores the invitation and, only after that has committed, e-mails it. No transaction is open while the provider is
++ * being waited on, and nothing is mailed if the write did not commit. The invitation can still be revoked or replaced
++ * between the commit and the delivery; the mailed link is then already dead.
++ */
++export async function sendInvitation(projectId: string, inviterId: string, email: string) {
++  const origin = deliveryOrigin();
++  if (!origin) return { ok: false as const, error: 'INVITATIONS_UNAVAILABLE' as const };
++
++  // Outside the transaction: the driver may run the callback again, and every attempt must store the token that is mailed.
++  const token = generateInviteToken();
++  const tokenHash = hashInviteToken(token);
++  const stored = await outcome(() =>
++    withProjectLock(projectId, async (project, session) => {
++      await authorize(project, inviterId, 'member.invite', session);
++      // The stored name, not the one in the sign-in token.
++      const inviter = await User.findById(inviterId).select('name').session(session).lean();
++      const invite = await storeInvite(projectId, email, inviterId, tokenHash, session);
++      return { invite, projectName: project!.name, inviterName: inviter?.name ?? '' };
++    }),
++  );
++  if (!stored.ok) return stored;
++  const { invite, projectName, inviterName } = stored.value;
++
++  // 'definite-only' (D11): after an ambiguous failure nothing else is tried, so one request sends at most one e-mail.
++  const result = await getEmailService().send(
++    buildInvitationMessage({
++      to: email,
++      inviterName,
++      projectName,
++      link: inviteLink(origin, token),
++      days: INVITE_TTL_MS / (24 * 60 * 60 * 1000),
++    }),
++    'definite-only',
++  );
++  // The invitation is kept whatever happened: 'unknown' may well have been delivered. Inviting again resends.
++  const delivery: DeliveryStatus = result.status === 'sent' ? 'sent' : result.status === 'unknown' ? 'unknown' : 'failed';
++
++  return { ok: true as const, value: { invitation: toInviteView(invite), delivery } };
++}
++
++/** Invitations not yet accepted or revoked, newest link first, expired ones included and marked. */
++export async function listPendingInvitations(projectId: string) {
++  const invites = (await ProjectInvite.find({ projectId, status: 'pending' })
++    .select('email status invitedBy issuedAt expiresAt')
++    .sort({ issuedAt: -1, _id: -1 })
++    .lean()) as unknown as InviteRecord[];
++  const now = new Date();
++  return invites.map((invite) => toInviteView(invite, now));
++}
++
++/**
++ * Revokes a pending invitation of THIS project. Under the same lock as sending, accepting and removal, so each of those
++ * happens entirely before or after it. Repeating a revoke succeeds. It ends this invitation only: an invitation to the same
++ * address sent after it is a new one.
++ */
++export const revokeInvitation = (projectId: string, actorId: string, inviteId: string) =>
++  outcome(() =>
++    withProjectLock(projectId, async (project, session) => {
++      await authorize(project, actorId, 'member.invite', session);
++      const invite = await ProjectInvite.findOne({ _id: inviteId, projectId }).select('status').session(session).lean();
++      if (!invite) return refuse('INVITATION_NOT_FOUND');
++      if (invite.status === 'accepted') refuse('INVITATION_ALREADY_ACCEPTED');
++      if (invite.status === 'pending') {
++        await ProjectInvite.updateOne(
++          { _id: inviteId, projectId, status: 'pending' },
++          { $set: { status: 'revoked', revokedAt: new Date() } },
++          { session, runValidators: true },
++        );
++      }
++      return null;
++    }),
++  );
+diff --git a/halotasks-server/src/services/projectMembership.ts b/halotasks-server/src/services/projectMembership.ts
+new file mode 100644
+index 0000000..d9afde5
+--- /dev/null
++++ b/halotasks-server/src/services/projectMembership.ts
+@@ -0,0 +1,231 @@
++import type { ClientSession } from 'mongoose';
++import ProjectInvite from '../models/ProjectInvite.model';
++import ProjectMember from '../models/ProjectMember.model';
++import User from '../models/User.model';
++import { MAX_ACTIVE_MEMBERS } from '../config/projectLimits';
++import { can, type MemberStatus, type ProjectAction, type ProjectRole } from '../utils/projectPermissions';
++import { hashInviteToken } from '../utils/inviteToken';
++import { normalizeEmail } from '../utils/validators';
++import { Refusal, withProjectLock } from './membershipTransaction';
++import { toProjectView, type ProjectRecord } from './projects';
++
++// Accept, leave, remove and ownership transfer (P3), and the checks every membership write shares (projectInvites.ts uses
++// them for sending and revoking). Each is one transaction under the project's membership lock, and
++// decides on what it reads inside it: the permission check the route already ran is repeated there, because membership may
++// have changed in between. `userId` for the actor is always the authenticated one.
++
++export type MembershipError =
++  | 'INVITATION_INVALID'
++  | 'PROJECT_ARCHIVED'
++  | 'MEMBER_LIMIT_REACHED'
++  | 'PROJECT_NOT_FOUND'
++  | 'FORBIDDEN'
++  | 'OWNER_CANNOT_LEAVE'
++  | 'CANNOT_REMOVE_SELF'
++  | 'ALREADY_OWNER'
++  | 'MEMBER_NOT_FOUND'
++  | 'INVITATIONS_UNAVAILABLE'
++  | 'INVITE_LIMIT_REACHED'
++  | 'INVITATION_NOT_FOUND'
++  | 'INVITATION_ALREADY_ACCEPTED';
++
++export type Outcome<T> = { ok: true; value: T } | { ok: false; error: MembershipError };
++
++type MemberRow = { _id: unknown; role: ProjectRole; status: MemberStatus; endedAt?: Date | null };
++type InviteRow = {
++  _id: unknown;
++  projectId: unknown;
++  email: string;
++  status: 'pending' | 'accepted' | 'revoked';
++  issuedAt: Date;
++  expiresAt: Date;
++  acceptedBy?: unknown;
++};
++
++export const refuse = (code: MembershipError): never => {
++  throw new Refusal<MembershipError>(code);
++};
++
++export async function outcome<T>(run: () => Promise<T>): Promise<Outcome<T>> {
++  try {
++    return { ok: true, value: await run() };
++  } catch (error) {
++    if (error instanceof Refusal) return { ok: false, error: error.code as MembershipError };
++    throw error;
++  }
++}
++
++const memberRow = async (projectId: string, userId: string, session: ClientSession) =>
++  (await ProjectMember.findOne({ projectId, userId }).select('role status endedAt').session(session).lean()) as MemberRow | null;
++
++const accountEmail = async (userId: string, session: ClientSession): Promise<string | null> => {
++  const user = await User.findById(userId).select('email').session(session).lean();
++  return user ? normalizeEmail(user.email) : null;
++};
++
++/** The actor's ACTIVE row, re-read under the lock and put through can() again. */
++export async function authorize(project: ProjectRecord | null, userId: string, action: ProjectAction, session: ClientSession) {
++  if (!project) return refuse('PROJECT_NOT_FOUND');
++  const row = await memberRow(String(project._id), userId, session);
++  if (!row || row.status !== 'active') return refuse('PROJECT_NOT_FOUND');
++  if (!can(row, action, project)) refuse(can(row, action, { status: 'active' }) ? 'PROJECT_ARCHIVED' : 'FORBIDDEN');
++  return row;
++}
++
++/**
++ * Accepts an invitation for the signed-in account (D11). The invitation is consumed and the membership written together or
++ * not at all.
++ *
++ * Everything wrong with the invitation itself is the one INVITATION_INVALID: unknown, expired, revoked, used by someone
++ * else, addressed to a different e-mail, or issued before this person last left or was removed. Only a caller who holds a
++ * live invitation addressed to them can learn that the project is archived or full, and neither consumes it.
++ *
++ * An active member is answered with success and nothing changes: their role is kept and a pending invitation stays
++ * unused. That also makes repeating a successful accept harmless.
++ */
++export async function acceptInvitation(userId: string, token: string) {
++  const tokenHash = hashInviteToken(token);
++  // Only to learn which project to lock; everything is decided on the copy read inside the transaction.
++  const found = await ProjectInvite.findOne({ tokenHash }).select('projectId').lean();
++  if (!found) return { ok: false as const, error: 'INVITATION_INVALID' as const };
++  const projectId = String(found.projectId);
++
++  return outcome(() =>
++    withProjectLock(projectId, async (project, session) => {
++      const invite = (await ProjectInvite.findOne({ tokenHash }).session(session).lean()) as InviteRow | null;
++      const email = await accountEmail(userId, session);
++      if (!project || !invite || String(invite.projectId) !== projectId || email === null || email !== invite.email) {
++        return refuse('INVITATION_INVALID');
++      }
++
++      const now = new Date();
++      const live = invite.status === 'pending' && invite.expiresAt.getTime() > now.getTime();
++      const usedByCaller = invite.status === 'accepted' && String(invite.acceptedBy) === userId;
++      if (!live && !usedByCaller) refuse('INVITATION_INVALID');
++
++      const row = await memberRow(projectId, userId, session);
++      if (row?.status === 'active') return { project: toProjectView(project, row.role), alreadyMember: true };
++
++      if (!live) refuse('INVITATION_INVALID');
++      // Left or removed: only an invitation issued afterwards brings them back. A row with no endedAt is refused.
++      if (row && !(row.endedAt && invite.issuedAt.getTime() > row.endedAt.getTime())) refuse('INVITATION_INVALID');
++      if (project.status !== 'active') refuse('PROJECT_ARCHIVED');
++      if ((await ProjectMember.countDocuments({ projectId, status: 'active' }).session(session)) >= MAX_ACTIVE_MEMBERS) {
++        refuse('MEMBER_LIMIT_REACHED');
++      }
++
++      if (row) {
++        // Always as a member: someone who was an owner before does not get that back.
++        const rejoined = await ProjectMember.updateOne(
++          { _id: row._id, status: row.status },
++          { $set: { role: 'member', status: 'active', joinedAt: now }, $unset: { endedAt: '' } },
++          { session, runValidators: true },
++        );
++        if (rejoined.matchedCount !== 1) refuse('INVITATION_INVALID');
++      } else {
++        await ProjectMember.create([{ projectId, userId, role: 'member', status: 'active', joinedAt: now }], { session });
++      }
++
++      const consumed = await ProjectInvite.updateOne(
++        { _id: invite._id, tokenHash, status: 'pending' },
++        { $set: { status: 'accepted', acceptedBy: userId, acceptedAt: now } },
++        { session, runValidators: true },
++      );
++      if (consumed.matchedCount !== 1) refuse('INVITATION_INVALID');
++
++      return { project: toProjectView(project, 'member'), alreadyMember: false };
++    }),
++  );
++}
++
++/** Revokes this project's pending invitations to the address of that account. */
++async function revokePendingInvites(projectId: string, userId: string, session: ClientSession) {
++  const email = await accountEmail(userId, session);
++  if (email === null) return;
++  await ProjectInvite.updateMany(
++    { projectId, email, status: 'pending' },
++    { $set: { status: 'revoked', revokedAt: new Date() } },
++    { session, runValidators: true },
++  );
++}
++
++/**
++ * Ends one member's membership. The filter says `role: 'member'`, so neither leaving nor removal can ever take away an
++ * owner. Invitations still pending for that account's address are revoked with it.
++ */
++async function endMembership(projectId: string, userId: string, status: 'left' | 'removed', session: ClientSession) {
++  const now = new Date();
++  const ended = await ProjectMember.updateOne(
++    { projectId, userId, role: 'member', status: 'active' },
++    { $set: { status, endedAt: now } },
++    { session, runValidators: true },
++  );
++  if (ended.matchedCount !== 1) return false;
++
++  await revokePendingInvites(projectId, userId, session);
++  return true;
++}
++
++/** Leaving is allowed on an archived project too (D12). An owner transfers ownership first. */
++export const leaveProject = (projectId: string, userId: string) =>
++  outcome(() =>
++    withProjectLock(projectId, async (project, session) => {
++      const row = await authorize(project, userId, 'project.read', session);
++      if (row.role !== 'member') refuse('OWNER_CANNOT_LEAVE');
++      if (!(await endMembership(projectId, userId, 'left', session))) refuse('PROJECT_NOT_FOUND');
++      return null;
++    }),
++  );
++
++/**
++ * Removes someone else. For someone who has already left or been removed this also succeeds: any invitation to their
++ * address that is still pending, sent since they went, is revoked, and their row (status and end time) is left as it was.
++ */
++export async function removeMember(projectId: string, actorId: string, targetId: string): Promise<Outcome<null>> {
++  if (actorId === targetId) return { ok: false, error: 'CANNOT_REMOVE_SELF' };
++
++  return outcome(() =>
++    withProjectLock(projectId, async (project, session) => {
++      await authorize(project, actorId, 'member.remove', session);
++      if (!(await endMembership(projectId, targetId, 'removed', session))) {
++        const row = await memberRow(projectId, targetId, session);
++        // Never a member here, or still active (an owner): not someone this can remove, and nothing is revoked.
++        if (!row || row.status === 'active') refuse('MEMBER_NOT_FOUND');
++        await revokePendingInvites(projectId, targetId, session);
++      }
++      return null;
++    }),
++  );
++}
++
++/**
++ * Hands ownership to an active member, who becomes the owner as the caller becomes a member, in one commit. The old owner
++ * is demoted first so the one-active-owner index holds at every step. Two transfers at once serialize on the project
++ * lock, and the second finds that its caller is no longer the owner. The 10-owned-projects limit is not checked here.
++ */
++export async function transferOwnership(projectId: string, actorId: string, targetId: string): Promise<Outcome<null>> {
++  if (actorId === targetId) return { ok: false, error: 'ALREADY_OWNER' };
++
++  return outcome(() =>
++    withProjectLock(projectId, async (project, session) => {
++      // D4 has no transfer action; it takes the owner-only member.remove, which is refused while archived.
++      await authorize(project, actorId, 'member.remove', session);
++
++      const demoted = await ProjectMember.updateOne(
++        { projectId, userId: actorId, role: 'owner', status: 'active' },
++        { $set: { role: 'member' } },
++        { session, runValidators: true },
++      );
++      if (demoted.matchedCount !== 1) refuse('FORBIDDEN');
++
++      const promoted = await ProjectMember.updateOne(
++        { projectId, userId: targetId, role: 'member', status: 'active' },
++        { $set: { role: 'owner' } },
++        { session, runValidators: true },
++      );
++      // Aborts the transaction, so the demotion above is undone.
++      if (promoted.matchedCount !== 1) refuse('MEMBER_NOT_FOUND');
++      return null;
++    }),
++  );
++}
+diff --git a/halotasks-server/src/utils/invitationMessage.ts b/halotasks-server/src/utils/invitationMessage.ts
+new file mode 100644
+index 0000000..4a79b9d
+--- /dev/null
++++ b/halotasks-server/src/utils/invitationMessage.ts
+@@ -0,0 +1,53 @@
++// The invitation e-mail (P3). Deliberately plain. The inviter's name and the project name are chosen by whoever sends the
++// invitation, and registration does not verify e-mail, so both are treated as hostile: flattened to one line, stripped of
++// control and invisible formatting characters, and escaped in the HTML. The description is never included. A name can
++// still contain text that a mail client turns into a link; the invitation rate limits bound that.
++
++export const INVITE_ACCEPT_PATH = '/invitations/accept';
++export const INVITE_SUBJECT = 'You have been invited to a HaloTaskPro project';
++
++/** APP_BASE_URL's origin when it is a plain http(s) URL without credentials; else null. Never taken from a request. */
++export const appOrigin = (appBaseUrl: string | undefined): string | null => {
++  if (!appBaseUrl) return null;
++  try {
++    const url = new URL(appBaseUrl);
++    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username !== '' || url.password !== '') return null;
++    return url.origin;
++  } catch {
++    return null;
++  }
++};
++
++/** The token is in the fragment, which browsers do not send to a server or in Referer. */
++export const inviteLink = (origin: string, token: string): string => `${origin}${INVITE_ACCEPT_PATH}#token=${token}`;
++
++// Line breaks and tabs become spaces first; what is left of control and format characters (including the bidirectional
++// overrides and zero-width characters) is removed.
++export const toSingleLine = (value: string): string =>
++  value.replace(/\s+/g, ' ').replace(/[\p{Cc}\p{Cf}]/gu, '').trim();
++
++const escapeHtml = (value: string): string =>
++  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
++
++export function buildInvitationMessage(input: { to: string; inviterName: string; projectName: string; link: string; days: number }) {
++  const inviter = toSingleLine(input.inviterName) || 'Someone';
++  const project = toSingleLine(input.projectName) || 'a project';
++  const lines = [
++    `${inviter} invited you to the project "${project}" in HaloTaskPro.`,
++    `To join, sign in with the account for ${input.to} and open this link. It works once and expires in ${input.days} days.`,
++  ];
++  const ignore = 'If you did not expect this invitation, you can ignore this email.';
++
++  return {
++    to: input.to,
++    subject: INVITE_SUBJECT,
++    text: [lines[0], '', lines[1], '', input.link, '', ignore].join('\n'),
++    html: [
++      '<div style="font-family: Arial, sans-serif; color: #1f2937; line-height: 1.5;">',
++      ...lines.map((line) => `<p>${escapeHtml(line)}</p>`),
++      `<p><a href="${escapeHtml(input.link)}">Open the invitation</a></p>`,
++      `<p>${ignore}</p>`,
++      '</div>',
++    ].join(''),
++  };
++}
+diff --git a/halotasks-server/src/utils/inviteToken.ts b/halotasks-server/src/utils/inviteToken.ts
+new file mode 100644
+index 0000000..67c71b5
+--- /dev/null
++++ b/halotasks-server/src/utils/inviteToken.ts
+@@ -0,0 +1,10 @@
++import crypto from 'node:crypto';
++
++// Invitation tokens (P3, D11): 32 random bytes as base64url. Only the hash is stored or queried, and neither is logged.
++// The lookup is an index match on the hash of what was sent, so it compares no secret byte by byte.
++
++export const INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
++
++export const generateInviteToken = (): string => crypto.randomBytes(32).toString('base64url');
++
++export const hashInviteToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
+diff --git a/halotasks-server/src/utils/projectPermissions.ts b/halotasks-server/src/utils/projectPermissions.ts
+index 39eaed2..2ba4173 100644
+--- a/halotasks-server/src/utils/projectPermissions.ts
++++ b/halotasks-server/src/utils/projectPermissions.ts
+@@ -28,8 +28,8 @@ export const PROJECT_ACTIONS = [
+ export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
+ 
+ // What each role may do on an ACTIVE project. These are allow-lists, so anything unlisted is refused.
+-// `member.invite` is "optional by setting" for Members in D4; no such setting exists yet, so it is refused until the
+-// invitation phase (P3) adds one. `member.remove` means removing SOMEONE ELSE; leaving is not an action here (P3).
++// `member.invite` is "optional by setting" for Members in D4; P3 added no such setting (locked: owner only).
++// `member.remove` means removing SOMEONE ELSE; leaving is not an action: the leave route asks for `project.read`.
+ // Rules about one particular task or assignment (D5: who may close, whose state may change) belong to P5, on top of this.
+ const ROLE_ACTIONS: Record<ProjectRole, ReadonlySet<ProjectAction>> = {
+   owner: new Set(PROJECT_ACTIONS),
+diff --git a/halotasks-server/src/utils/projectValidators.ts b/halotasks-server/src/utils/projectValidators.ts
+index d40e845..e80095f 100644
+--- a/halotasks-server/src/utils/projectValidators.ts
++++ b/halotasks-server/src/utils/projectValidators.ts
+@@ -1,5 +1,7 @@
+ import { PROJECT_DESCRIPTION_MAX_LENGTH, PROJECT_NAME_MAX_LENGTH } from '../config/projectLimits';
++import { INVITE_TOKEN_PATTERN } from './inviteToken';
+ import { BODY_MUST_BE_OBJECT, isPlainObject } from './requestBody';
++import { isValidEmail, normalizeEmail } from './validators';
+ 
+ // Request bodies for the project routes (Issue #70). Strict: only `name` and `description` are accepted, so a request
+ // can never set status, createdBy or anything else, and a misspelt field is reported instead of ignored.
+@@ -60,3 +62,43 @@ export function parseUpdateProject(body: unknown): Result<ProjectInput> {
+   if (Object.keys(parsed.value).length === 0) return { ok: false, message: 'Provide name or description' };
+   return parsed;
+ }
++
++// -- Invitations and membership (P3). Each body has exactly one field. ----------------------------------------------
++
++const EMAIL_MAX_LENGTH = 254;
++// Characters a mail library may read as "more than one recipient" or as a display name. The invitation is bound to the
++// stored address, so what is stored must be the one address the mail goes to.
++const UNSAFE_IN_RECIPIENT = /[,;:<>()[\]"\\\p{Cc}\p{Cf}]/u;
++
++function onlyString(body: unknown, field: string): Result<string> {
++  if (!isPlainObject(body)) return { ok: false, message: BODY_MUST_BE_OBJECT };
++  if (Object.keys(body).some((key) => key !== field)) return { ok: false, message: `Only ${field} can be sent` };
++  const value = body[field];
++  return typeof value === 'string' ? { ok: true, value } : { ok: false, message: `${field} must be a string` };
++}
++
++/** `{ email }`, returned normalised. */
++export function parseInvite(body: unknown): Result<string> {
++  const parsed = onlyString(body, 'email');
++  if (!parsed.ok) return parsed;
++  const email = normalizeEmail(parsed.value);
++  if (email.length > EMAIL_MAX_LENGTH || !isValidEmail(email) || UNSAFE_IN_RECIPIENT.test(email)) {
++    return { ok: false, message: 'A valid email address is required' };
++  }
++  return { ok: true, value: email };
++}
++
++/** `{ userId }`. */
++export function parseTransfer(body: unknown): Result<string> {
++  const parsed = onlyString(body, 'userId');
++  if (!parsed.ok) return parsed;
++  return /^[a-f0-9]{24}$/i.test(parsed.value)
++    ? { ok: true, value: parsed.value.toLowerCase() }
++    : { ok: false, message: 'userId must be a user id' };
++}
++
++/** `{ token }`. null for anything else: the caller answers every such case like an unknown token. */
++export function parseAcceptToken(body: unknown): string | null {
++  const parsed = onlyString(body, 'token');
++  return parsed.ok && INVITE_TOKEN_PATTERN.test(parsed.value) ? parsed.value : null;
++}
+diff --git a/halotasks-server/tests/emailReminderBoundaries.test.ts b/halotasks-server/tests/emailReminderBoundaries.test.ts
+index fa1684c..67a4a1d 100644
+--- a/halotasks-server/tests/emailReminderBoundaries.test.ts
++++ b/halotasks-server/tests/emailReminderBoundaries.test.ts
+@@ -43,7 +43,7 @@ describe('email delivery is not part of task CRUD or any other feature path', ()
+     expect(read(path.join(SERVER_SRC, file))).not.toMatch(/emailService|emailLedger|emailReminder|EmailDelivery/);
+   });
+ 
+-  it('only the password-reset, preferences and trigger controllers (and the run, by type) touch the email service', () => {
++  it('only the password-reset, preferences and trigger controllers, the run (by type) and project invitations touch the email service', () => {
+     const users = walk(SERVER_SRC)
+       .filter((f) => f.endsWith('.ts') && /from '(?:\.\.?\/)+(?:services\/)?emailService'/.test(read(f)))
+       .map(rel)
+@@ -53,6 +53,8 @@ describe('email delivery is not part of task CRUD or any other feature path', ()
+       'controllers/emailReminders.controller.ts',
+       'controllers/user.controller.ts',
+       'services/emailReminderRun.ts',
++      // D11: project invitations are delivered by the same service.
++      'services/projectInvites.ts',
+     ]);
+   });
+ });
+diff --git a/halotasks-server/tests/helpers/projectDoubles.ts b/halotasks-server/tests/helpers/projectDoubles.ts
+index bafff40..fc59cf4 100644
+--- a/halotasks-server/tests/helpers/projectDoubles.ts
++++ b/halotasks-server/tests/helpers/projectDoubles.ts
+@@ -2,6 +2,10 @@
+ // they are given (so a dropped condition changes what the code under test sees) and THROW on any filter key, operator,
+ // projection or option the project code is not meant to use. They cannot show MongoDB's own behaviour (unique indexes,
+ // casting, schema validation, concurrency): tests/projects.realmongo.test.ts is the gate for that.
++//
++// Transactions (P3): the session double rolls everything back when the work throws, and while one is open EVERY model call
++// must carry its session (a forgotten `.session()` throws). It has no isolation and never conflicts: that two
++// transactions really serialize is only shown by tests/projectInvitations.realmongo.test.ts.
+ 
+ export type Row = Record<string, any>;
+ 
+@@ -9,10 +13,27 @@ export const store = {
+   users: [] as Row[],
+   projects: [] as Row[],
+   members: [] as Row[],
++  invites: [] as Row[],
++  /** One entry per transaction attempt: its model calls in order, and how it ended. */
++  transactions: [] as { ops: string[]; outcome: 'open' | 'committed' | 'aborted' }[],
+   /** Every model call, in order: "Project.findById", ... */
+   calls: [] as string[],
+-  fault: { memberCreate: false, memberRead: false },
+-  hooks: { beforeProjectUpdate: null as null | (() => void) },
++  fault: {
++    memberCreate: false,
++    memberRead: false,
++    inviteConsume: false,
++    /** Every write in the next transaction happens, then the commit fails. */
++    commit: false,
++    /** The deployment is a standalone mongod. */
++    standalone: false,
++    /** The next transaction hits a transient conflict at commit and is run again. */
++    transientOnce: false,
++  },
++  hooks: {
++    beforeProjectUpdate: null as null | (() => void),
++    /** Runs after the route's own checks and before the transaction reads anything: "another request got there first". */
++    beforeTransaction: null as null | (() => void),
++  },
+ };
+ 
+ let sequence = 0;
+@@ -22,17 +43,117 @@ export function resetStore() {
+   store.users.length = 0;
+   store.projects.length = 0;
+   store.members.length = 0;
++  store.invites.length = 0;
++  store.transactions.length = 0;
++  active = null;
+   store.calls.length = 0;
+   store.fault.memberCreate = false;
+   store.fault.memberRead = false;
++  store.fault.inviteConsume = false;
++  store.fault.commit = false;
++  store.fault.standalone = false;
++  store.fault.transientOnce = false;
+   store.hooks.beforeProjectUpdate = null;
++  store.hooks.beforeTransaction = null;
++}
++
++// -- The session double ----------------------------------------------------------------------------------------------
++
++export type SessionDouble = { id: number; ended: boolean };
++let active: { session: SessionDouble; ops: string[] } | null = null;
++export const transactionOpen = () => active !== null;
++
++/** Every model call goes through here: records it, and enforces that it uses the open transaction's session, or none. */
++function record(name: string, session: unknown) {
++  if (active) {
++    if (session !== active.session) throw new Error(`${name} ran inside a transaction without its session`);
++    active.ops.push(name);
++  } else if (session !== undefined && session !== null) {
++    throw new Error(`${name} used a session outside its transaction`);
++  }
++  store.calls.push(name);
++}
++
++/** Every write to an invitation holds the project lock, so one made outside a transaction is a bug. */
++function recordInviteWrite(name: string, session: unknown) {
++  if (!active) throw new Error(`${name} ran outside a transaction`);
++  record(name, session);
+ }
+ 
++const tables = () => [store.users, store.projects, store.members, store.invites];
++
++/** Restores contents IN PLACE, so a test's reference to a row stays the row. */
++function takeSnapshot() {
++  const saved = tables().map((table) => table.map((row) => [row, { ...row }] as const));
++  return () =>
++    tables().forEach((table, i) => {
++      table.length = 0;
++      for (const [row, copy] of saved[i]) {
++        for (const key of Object.keys(row)) delete row[key];
++        Object.assign(row, copy);
++        table.push(row);
++      }
++    });
++}
++
++let sessions = 0;
++export const startSessionDouble = async () => {
++  const session: SessionDouble = { id: (sessions += 1), ended: false };
++  return {
++    ...session,
++    handle: session,
++    async withTransaction(this: unknown, work: () => Promise<unknown>, options: Row) {
++      if (options?.readConcern?.level !== 'snapshot' || options?.writeConcern?.w !== 'majority' || options?.readPreference !== 'primary') {
++        throw new Error('unexpected transaction options');
++      }
++      if (active) throw new Error('nested transaction');
++      store.hooks.beforeTransaction?.();
++      for (;;) {
++        const rollback = takeSnapshot();
++        const log = { ops: [] as string[], outcome: 'open' as 'open' | 'committed' | 'aborted' };
++        store.transactions.push(log);
++        active = { session: this as SessionDouble, ops: log.ops };
++        try {
++          if (store.fault.standalone) {
++            // As the DRIVER reports it: the transaction's first command is a write, so the server's code 20 is replaced by an
++            // error with no code, and kept only as originalError (mongodb/lib/operations/execute_operation.js).
++            const message = 'This MongoDB deployment does not support retryable writes. Please add retryWrites=false to your connection string.';
++            throw Object.assign(new Error(message), {
++              originalError: Object.assign(new Error('Transaction numbers are only allowed on a replica set member or mongos'), { code: 20 }),
++            });
++          }
++          await work();
++          if (store.fault.commit) throw new Error('commit failed');
++          if (store.fault.transientOnce) {
++            store.fault.transientOnce = false;
++            rollback();
++            log.outcome = 'aborted';
++            continue;
++          }
++          log.outcome = 'committed';
++          return;
++        } catch (error) {
++          rollback();
++          log.outcome = 'aborted';
++          throw error;
++        } finally {
++          active = null;
++        }
++      }
++    },
++    async endSession() {
++      session.ended = true;
++    },
++  };
++};
++
++
+ function matches(row: Row, filter: Row, allowed: string[]): boolean {
+   return Object.entries(filter).every(([key, wanted]) => {
+     if (!allowed.includes(key)) throw new Error(`unexpected filter key ${key}`);
+     if (wanted !== null && typeof wanted === 'object') {
+       const operators = Object.keys(wanted);
++      if (operators.length === 1 && operators[0] === '$gt' && wanted.$gt instanceof Date) return row[key].getTime() > wanted.$gt.getTime();
+       if (operators.length !== 1 || operators[0] !== '$in') throw new Error(`unexpected filter value for ${key}`);
+       return (wanted.$in as unknown[]).map(String).includes(String(row[key]));
+     }
+@@ -41,10 +162,15 @@ function matches(row: Row, filter: Row, allowed: string[]): boolean {
+   });
+ }
+ 
+-function query(run: (projection: string | null, order: Row | null) => unknown) {
++function query(run: (projection: string | null, order: Row | null, session: unknown) => unknown) {
+   let projection: string | null = null;
+   let order: Row | null = null;
++  let session: unknown;
+   const chain = {
++    session(value: unknown) {
++      session = value;
++      return chain;
++    },
+     select(fields: string) {
+       projection = fields;
+       return chain;
+@@ -53,11 +179,31 @@ function query(run: (projection: string | null, order: Row | null) => unknown) {
+       order = spec;
+       return chain;
+     },
+-    lean: async () => run(projection, order),
++    lean: async () => run(projection, order, session),
++    // countDocuments(...).session(s) is awaited directly.
++    then(resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) {
++      return Promise.resolve().then(() => run(projection, order, session)).then(resolve, reject);
++    },
+   };
+   return chain;
+ }
+ 
++/** updateOne / updateMany: the allowed fields only, with validators, and the session checked. */
++function applyUpdate(name: string, table: Row[], filter: Row, update: Row, options: Row, keys: string[], fields: string[], many: boolean) {
++  record(name, options.session);
++  if (options.runValidators !== true) throw new Error('unexpected update options');
++  for (const op of Object.keys(update)) if (!['$set', '$unset'].includes(op)) throw new Error(`unexpected operator ${op}`);
++  for (const key of [...Object.keys(update.$set ?? {}), ...Object.keys(update.$unset ?? {})]) {
++    if (!fields.includes(key)) throw new Error(`unexpected update field ${key}`);
++  }
++  const hits = table.filter((row) => matches(row, filter, keys)).slice(0, many ? undefined : 1);
++  for (const row of hits) {
++    Object.assign(row, update.$set ?? {});
++    for (const key of Object.keys(update.$unset ?? {})) delete row[key];
++  }
++  return { matchedCount: hits.length };
++}
++
+ const project = (row: Row, fields: string | null): Row => {
+   if (fields === null) return { ...row };
+   const out: Row = { _id: row._id };
+@@ -81,11 +227,15 @@ let clock = Date.UTC(2026, 0, 1);
+ const tick = () => new Date((clock += 1000));
+ 
+ const PROJECT_FIELDS = ['name', 'description', 'createdBy'];
+-const MEMBER_KEYS = ['projectId', 'userId', 'role', 'status'];
++const MEMBER_KEYS = ['_id', 'projectId', 'userId', 'role', 'status'];
++const MEMBER_CREATE = ['projectId', 'userId', 'role', 'status', 'joinedAt'];
++const INVITE_KEYS = ['_id', 'projectId', 'email', 'status', 'tokenHash', 'expiresAt'];
++const INVITE_LINK = ['tokenHash', 'invitedBy', 'issuedAt', 'expiresAt'];
++const INVITE_FIELDS = [...INVITE_LINK, 'status', 'acceptedBy', 'acceptedAt', 'revokedAt'];
+ 
+ export const ProjectDouble = {
+   create: async (input: Row) => {
+-    store.calls.push('Project.create');
++    record('Project.create', undefined);
+     for (const key of Object.keys(input)) if (!PROJECT_FIELDS.includes(key)) throw new Error(`unexpected create field ${key}`);
+     const at = tick();
+     const row: Row = { _id: nextId(), ...input, status: 'active', createdAt: at, updatedAt: at };
+@@ -93,23 +243,33 @@ export const ProjectDouble = {
+     return { _id: row._id, toObject: () => ({ ...row }) };
+   },
+   findById: (id: string) =>
+-    query((fields) => {
+-      store.calls.push('Project.findById');
++    query((fields, _order, session) => {
++      record('Project.findById', session);
+       const row = store.projects.find((p) => p._id === id);
+       return row ? project(row, fields) : null;
+     }),
+   find: (filter: Row) =>
+-    query((fields, order) => {
+-      store.calls.push('Project.find');
++    query((fields, order, session) => {
++      record('Project.find', session);
+       return sorted(store.projects.filter((p) => matches(p, filter, ['_id', 'status'])), order).map((p) => project(p, fields));
+     }),
+   countDocuments: async (filter: Row) => {
+-    store.calls.push('Project.countDocuments');
++    record('Project.countDocuments', undefined);
+     return store.projects.filter((p) => matches(p, filter, ['_id', 'status'])).length;
+   },
+   findOneAndUpdate: (filter: Row, update: Row, options: Row) =>
+     query((fields) => {
+-      store.calls.push('Project.findOneAndUpdate');
++      // The membership lock: only inside a transaction, only the revision, and without touching updatedAt.
++      if (update.$inc) {
++        record('Project.lock', options.session);
++        if (!options.session || options.timestamps !== false || options.returnDocument !== 'after') throw new Error('unexpected lock options');
++        if (JSON.stringify(update) !== '{"$inc":{"membershipRevision":1}}') throw new Error('unexpected lock update');
++        const locked = store.projects.find((p) => matches(p, filter, ['_id']));
++        if (!locked) return null;
++        locked.membershipRevision = (locked.membershipRevision ?? 0) + 1;
++        return project(locked, fields);
++      }
++      record('Project.findOneAndUpdate', options.session);
+       store.hooks.beforeProjectUpdate?.();
+       if (options.returnDocument !== 'after' || options.runValidators !== true) throw new Error('unexpected update options');
+       for (const op of Object.keys(update)) if (!['$set', '$unset'].includes(op)) throw new Error(`unexpected operator ${op}`);
+@@ -125,38 +285,110 @@ export const ProjectDouble = {
+ };
+ 
+ export const ProjectMemberDouble = {
+-  create: async (input: Row) => {
+-    store.calls.push('ProjectMember.create');
++  create: async (input: Row | Row[], options: Row = {}) => {
++    record('ProjectMember.create', options.session);
+     if (store.fault.memberCreate) throw new Error('member write failed');
+-    for (const key of Object.keys(input)) if (!MEMBER_KEYS.includes(key)) throw new Error(`unexpected create field ${key}`);
+-    store.members.push({ _id: nextId(), ...input, joinedAt: tick() });
++    // With a session Mongoose takes an array.
++    if (options.session && (!Array.isArray(input) || input.length !== 1)) throw new Error('create with a session needs an array');
++    const doc = Array.isArray(input) ? input[0] : input;
++    for (const key of Object.keys(doc)) if (!MEMBER_CREATE.includes(key)) throw new Error(`unexpected create field ${key}`);
++    if (store.members.some((m) => String(m.projectId) === String(doc.projectId) && String(m.userId) === String(doc.userId))) {
++      throw Object.assign(new Error('E11000 duplicate member'), { code: 11000 });
++    }
++    store.members.push({ _id: nextId(), joinedAt: tick(), ...doc });
+     return {};
+   },
+   findOne: (filter: Row) =>
+-    query((fields) => {
+-      store.calls.push('ProjectMember.findOne');
++    query((fields, _order, session) => {
++      record('ProjectMember.findOne', session);
+       if (store.fault.memberRead) throw new Error('db down');
+       const row = store.members.find((m) => matches(m, filter, MEMBER_KEYS));
+       return row ? project(row, fields) : null;
+     }),
+   find: (filter: Row) =>
+-    query((fields, order) => {
+-      store.calls.push('ProjectMember.find');
++    query((fields, order, session) => {
++      record('ProjectMember.find', session);
+       return sorted(store.members.filter((m) => matches(m, filter, MEMBER_KEYS)), order).map((m) => project(m, fields));
+     }),
++  countDocuments: (filter: Row) =>
++    query((_fields, _order, session) => {
++      record('ProjectMember.countDocuments', session);
++      return store.members.filter((m) => matches(m, filter, MEMBER_KEYS)).length;
++    }),
++  updateOne: async (filter: Row, update: Row, options: Row = {}) => {
++    const result = applyUpdate('ProjectMember.updateOne', store.members, filter, update, options, MEMBER_KEYS, ['role', 'status', 'joinedAt', 'endedAt'], false);
++    // The one-active-owner-per-project index, so an owner is demoted before another is promoted.
++    const owners = store.members.filter((m) => m.role === 'owner' && m.status === 'active').map((m) => String(m.projectId));
++    if (new Set(owners).size !== owners.length) throw Object.assign(new Error('E11000 duplicate owner'), { code: 11000 });
++    return result;
++  },
++};
++
++const pendingFor = (projectId: unknown, email: string) =>
++  store.invites.find((i) => String(i.projectId) === String(projectId) && i.email === email && i.status === 'pending');
++
++export const ProjectInviteDouble = {
++  create: async (input: Row[], options: Row = {}) => {
++    recordInviteWrite('ProjectInvite.create', options.session);
++    // With a session Mongoose takes an array.
++    if (!Array.isArray(input) || input.length !== 1) throw new Error('create with a session needs an array');
++    const [doc] = input;
++    for (const key of Object.keys(doc)) if (!['projectId', 'email', ...INVITE_LINK, 'status'].includes(key)) throw new Error(`unexpected create field ${key}`);
++    if (pendingFor(doc.projectId, doc.email)) throw Object.assign(new Error('E11000 duplicate pending invite'), { code: 11000 });
++    const row: Row = { _id: nextId(), ...doc };
++    store.invites.push(row);
++    return [{ toObject: () => ({ ...row }) }];
++  },
++  findOne: (filter: Row) =>
++    query((fields, _order, session) => {
++      record('ProjectInvite.findOne', session);
++      const row = store.invites.find((i) => matches(i, filter, INVITE_KEYS));
++      return row ? project(row, fields) : null;
++    }),
++  find: (filter: Row) =>
++    query((fields, order, session) => {
++      record('ProjectInvite.find', session);
++      return sorted(store.invites.filter((i) => matches(i, filter, INVITE_KEYS)), order).map((i) => project(i, fields));
++    }),
++  countDocuments: (filter: Row) =>
++    query((_fields, _order, session) => {
++      record('ProjectInvite.countDocuments', session);
++      return store.invites.filter((i) => matches(i, filter, INVITE_KEYS)).length;
++    }),
++  findOneAndUpdate: (filter: Row, update: Row, options: Row) =>
++    query((fields) => {
++      recordInviteWrite('ProjectInvite.findOneAndUpdate', options.session);
++      if (options.returnDocument !== 'after' || options.runValidators !== true) throw new Error('unexpected update options');
++      if (Object.keys(update).join() !== '$set' || Object.keys(update.$set).sort().join() !== [...INVITE_LINK].sort().join()) {
++        throw new Error('unexpected rotation');
++      }
++      const row = store.invites.find((i) => matches(i, filter, INVITE_KEYS));
++      if (!row) return null;
++      Object.assign(row, update.$set);
++      return project(row, fields);
++    }),
++  updateOne: async (filter: Row, update: Row, options: Row = {}) => {
++    if (!active) throw new Error('ProjectInvite.updateOne ran outside a transaction');
++    if (store.fault.inviteConsume && update.$set?.status === 'accepted') throw new Error('invite write failed');
++    return applyUpdate('ProjectInvite.updateOne', store.invites, filter, update, options, INVITE_KEYS, INVITE_FIELDS, false);
++  },
++  updateMany: async (filter: Row, update: Row, options: Row = {}) => {
++    if (!active) throw new Error('ProjectInvite.updateMany ran outside a transaction');
++    return applyUpdate('ProjectInvite.updateMany', store.invites, filter, update, options, INVITE_KEYS, INVITE_FIELDS, true);
++  },
+ };
+ 
+ export const UserDouble = {
+   findById: (id: string) =>
+-    query((fields) => {
+-      store.calls.push('User.findById');
+-      if (fields !== 'tokenVersion') throw new Error(`unexpected projection ${fields}`);
++    query((fields, _order, session) => {
++      record('User.findById', session);
++      if (!['tokenVersion', 'email', 'name'].includes(fields ?? '')) throw new Error(`unexpected projection ${fields}`);
+       const row = store.users.find((u) => u._id === id);
+       return row ? project(row, fields) : null;
+     }),
+   find: (filter: Row) =>
+-    query((fields) => {
+-      store.calls.push('User.find');
++    query((fields, _order, session) => {
++      record('User.find', session);
+       if (fields !== 'name') throw new Error(`unexpected projection ${fields}`);
+       return store.users.filter((u) => matches(u, filter, ['_id'])).map((u) => project(u, fields));
+     }),
+@@ -183,3 +415,20 @@ export function addMember(target: Row, user: Row, role: 'owner' | 'member', stat
+   store.members.push(row);
+   return row;
+ }
++
++export function addInvite(target: Row, email: string, extra: Row = {}): Row {
++  const at = new Date();
++  const row: Row = {
++    _id: nextId(),
++    projectId: target._id,
++    email,
++    tokenHash: `unused-${nextId()}`,
++    status: 'pending',
++    invitedBy: target.createdBy,
++    issuedAt: at,
++    expiresAt: new Date(at.getTime() + 7 * 24 * 60 * 60 * 1000),
++    ...extra,
++  };
++  store.invites.push(row);
++  return row;
++}
+diff --git a/halotasks-server/tests/invitationMessage.test.ts b/halotasks-server/tests/invitationMessage.test.ts
+new file mode 100644
+index 0000000..59d80c9
+--- /dev/null
++++ b/halotasks-server/tests/invitationMessage.test.ts
+@@ -0,0 +1,65 @@
++import { describe, expect, it } from 'vitest';
++import { generateInviteToken, hashInviteToken, INVITE_TOKEN_PATTERN } from '../src/utils/inviteToken';
++import { appOrigin, buildInvitationMessage, INVITE_SUBJECT, toSingleLine } from '../src/utils/invitationMessage';
++
++// P3: the invitation e-mail carries two names chosen by the sender; both are treated as hostile.
++
++const build = (inviterName: string, projectName: string) =>
++  buildInvitationMessage({ to: 'a@x.test', inviterName, projectName, link: 'https://app.test/invitations/accept#token=T', days: 7 });
++
++describe('invitation tokens', () => {
++  it('are 32 random bytes as base64url, all different, and hashed with SHA-256', () => {
++    const tokens = Array.from({ length: 100 }, generateInviteToken);
++    for (const token of tokens) {
++      expect(token).toMatch(INVITE_TOKEN_PATTERN);
++      expect(Buffer.from(token, 'base64url')).toHaveLength(32);
++    }
++    expect(new Set(tokens).size).toBe(100);
++    expect(hashInviteToken('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
++  });
++});
++
++describe('the message', () => {
++  it('has a fixed subject, says it can be ignored, and has the link in both parts', () => {
++    const message = build('Ann', 'Apollo');
++    expect(message.subject).toBe(INVITE_SUBJECT);
++    for (const part of [message.text, message.html]) {
++      expect(part).toContain('Ann invited you');
++      expect(part).toContain('you can ignore this email');
++      expect(part).toContain('https://app.test/invitations/accept#token=T');
++    }
++  });
++
++  it('escapes HTML, quotes included, in both names', () => {
++    const { html } = build('<img src=x onerror=a()>', '"><a href=\'https://evil.test\'>click</a>&');
++    expect(html).not.toMatch(/<img|<a href='|"><a/);
++    expect(html).toContain('&lt;img src=x onerror=a()&gt;');
++    expect(html).toContain('&quot;&gt;&lt;a href=&#39;https://evil.test&#39;&gt;click&lt;/a&gt;&amp;');
++    expect(html.match(/<a /g)).toHaveLength(1);
++  });
++
++  it('keeps each name on one line without control, bidirectional or zero-width characters', () => {
++    expect(toSingleLine(' A\r\nSubject: x y\tz\u0000‮​⁦w ')).toBe('A Subject: x y zw');
++    const { text } = build('Ann\r\n\r\nYour account is locked', 'P\nhttps://evil.test');
++    expect(text.split('\n')).toHaveLength(7);
++    expect(text.split('\n')[0]).toBe('Ann Your account is locked invited you to the project "P https://evil.test" in HaloTaskPro.');
++  });
++
++  it('falls back when a name is empty after cleaning', () => {
++    expect(build('​', '  ').text).toContain('Someone invited you to the project "a project"');
++  });
++});
++
++describe('appOrigin', () => {
++  it.each([
++    ['https://app.test', 'https://app.test'],
++    ['http://localhost:5173/x?y#z', 'http://localhost:5173'],
++    [undefined, null],
++    ['', null],
++    ['app.test', null],
++    ['ftp://app.test', null],
++    ['javascript:alert(1)', null],
++    ['https://user@app.test', null],
++    ['https://:pw@app.test', null],
++  ])('%j -> %j', (input, expected) => expect(appOrigin(input)).toBe(expected));
++});
+diff --git a/halotasks-server/tests/projectInvitations.realmongo.test.ts b/halotasks-server/tests/projectInvitations.realmongo.test.ts
+new file mode 100644
+index 0000000..7e4c573
+--- /dev/null
++++ b/halotasks-server/tests/projectInvitations.realmongo.test.ts
+@@ -0,0 +1,461 @@
++import jwt from 'jsonwebtoken';
++import mongoose from 'mongoose';
++import request from 'supertest';
++import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
++import { MongoMemoryReplSet } from 'mongodb-memory-server';
++import type { Express } from 'express';
++import { resetAllRateLimiters } from '../src/middleware/rateLimit';
++import Project from '../src/models/Project.model';
++import ProjectInvite from '../src/models/ProjectInvite.model';
++import ProjectMember from '../src/models/ProjectMember.model';
++import User from '../src/models/User.model';
++import { setEmailService, type EmailMessage } from '../src/services/emailService';
++import { acceptInvitation } from '../src/services/projectMembership';
++import { withProjectLock } from '../src/services/membershipTransaction';
++import { generateInviteToken, hashInviteToken } from '../src/utils/inviteToken';
++import { TEST_JWT_SECRET } from './testConfig';
++
++// P3 on a REAL one-node replica set: what only a database can show.
++//   1. transactions commit or roll back as a whole;
++//   2. the project lock really serializes concurrent membership changes (and an archive);
++//   3. the unique indexes: token hash, one pending invitation per address, one active owner;
++//   4. real casting and filters in the invitation lifecycle.
++// Needs a MongoDB binary like the other *.realmongo tests; it is not skipped when one is unavailable.
++
++const ORIGINAL_FLAG = process.env.PROJECTS_ENABLED;
++const ORIGINAL_BASE = process.env.APP_BASE_URL;
++const ROUNDS = 5;
++
++let mongoServer: MongoMemoryReplSet;
++let app: Express;
++let outbox: EmailMessage[] = [];
++
++const makeUser = async (name: string) => {
++  const email = `${name}-${new mongoose.Types.ObjectId().toHexString()}@x.test`;
++  const user = await User.create({ name, email, passwordHash: 'x' });
++  const token = jwt.sign({ userId: user.id, email, name, tv: user.tokenVersion ?? 0 }, TEST_JWT_SECRET, { algorithm: 'HS256', expiresIn: '1h' });
++  return { id: user.id as string, email, auth: { Authorization: `Bearer ${token}` } };
++};
++type Account = Awaited<ReturnType<typeof makeUser>>;
++
++const createProject = async (owner: Account) => {
++  resetAllRateLimiters();
++  const res = await request(app).post('/api/projects').set(owner.auth).send({ name: 'P' });
++  expect(res.status).toBe(201);
++  return res.body.project.id as string;
++};
++
++/** An invitation stored directly, with a known token. */
++const seedInvite = async (projectId: string, invitedBy: Account, email: string) => {
++  const token = generateInviteToken();
++  const now = new Date();
++  await ProjectInvite.create({
++    projectId, email, tokenHash: hashInviteToken(token), status: 'pending', invitedBy: invitedBy.id, issuedAt: now,
++    expiresAt: new Date(now.getTime() + 60_000),
++  });
++  return token;
++};
++const addMember = (projectId: string, user: Account) => ProjectMember.create({ projectId, userId: user.id, role: 'member', status: 'active' });
++
++const accept = (user: Account, token: string) => request(app).post('/api/invitations/accept').set(user.auth).send({ token });
++const act = (user: Account, projectId: string) => ({
++  invite: (email: string) => request(app).post(`/api/projects/${projectId}/invitations`).set(user.auth).send({ email }),
++  leave: () => request(app).post(`/api/projects/${projectId}/leave`).set(user.auth),
++  remove: (target: Account) => request(app).delete(`/api/projects/${projectId}/members/${target.id}`).set(user.auth),
++  transfer: (target: Account) => request(app).post(`/api/projects/${projectId}/transfer-ownership`).set(user.auth).send({ userId: target.id }),
++  revoke: (inviteId: unknown) => request(app).delete(`/api/projects/${projectId}/invitations/${String(inviteId)}`).set(user.auth),
++  archive: () => request(app).post(`/api/projects/${projectId}/archive`).set(user.auth),
++});
++
++const activeOwners = async (projectId: string) =>
++  (await ProjectMember.find({ projectId, role: 'owner', status: 'active' }).lean()).map((m) => String(m.userId));
++const activeCount = (projectId: string) => ProjectMember.countDocuments({ projectId, status: 'active' });
++const memberRow = (projectId: string, user: Account) => ProjectMember.findOne({ projectId, userId: user.id }).lean();
++const tokenIn = (message: EmailMessage) => /#token=([A-Za-z0-9_-]+)/.exec(message.text)![1];
++const lastToken = () => tokenIn(outbox[outbox.length - 1]);
++const invitesOf = (projectId: string) => ProjectInvite.find({ projectId }).lean();
++const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
++
++beforeAll(async () => {
++  process.env.JWT_SECRET = TEST_JWT_SECRET;
++  process.env.CLIENT_ORIGIN = 'http://localhost:5173';
++  process.env.PROJECTS_ENABLED = 'true';
++  process.env.APP_BASE_URL = 'http://localhost:5173';
++  app = ((await import('../src/app.js')) as unknown as { default: Express }).default;
++  setEmailService({
++    isConfigured: () => true,
++    send: async (message) => {
++      outbox.push(message);
++      return { status: 'sent', provider: 'smtp' };
++    },
++  });
++  mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
++  await mongoose.connect(mongoServer.getUri());
++  await Promise.all([User.init(), Project.init(), ProjectMember.init(), ProjectInvite.init()]);
++}, 120_000);
++beforeEach(async () => {
++  outbox = [];
++  resetAllRateLimiters();
++  await Promise.all([User.deleteMany({}), Project.deleteMany({}), ProjectMember.deleteMany({}), ProjectInvite.deleteMany({})]);
++});
++afterAll(async () => {
++  setEmailService(null);
++  await mongoose.disconnect();
++  await mongoServer?.stop();
++  if (ORIGINAL_FLAG === undefined) delete process.env.PROJECTS_ENABLED;
++  else process.env.PROJECTS_ENABLED = ORIGINAL_FLAG;
++  if (ORIGINAL_BASE === undefined) delete process.env.APP_BASE_URL;
++  else process.env.APP_BASE_URL = ORIGINAL_BASE;
++});
++
++describe('real MongoDB: indexes', () => {
++  it('exist with their uniqueness and partial filters', async () => {
++    const find = async (model: typeof ProjectInvite | typeof ProjectMember, key: object) =>
++      (await model.collection.indexes()).find((i) => JSON.stringify(i.key) === JSON.stringify(key));
++    expect(await find(ProjectInvite, { tokenHash: 1 })).toMatchObject({ unique: true });
++    expect(await find(ProjectInvite, { projectId: 1, email: 1 })).toMatchObject({ unique: true, partialFilterExpression: { status: 'pending' } });
++    expect(await find(ProjectMember, { projectId: 1 })).toMatchObject({ unique: true, partialFilterExpression: { role: 'owner', status: 'active' } });
++  });
++
++  it('the database refuses a second active owner, but not ended owner rows', async () => {
++    const [a, b, c] = [await makeUser('a'), await makeUser('b'), await makeUser('c')];
++    const id = await createProject(a);
++    await expect(ProjectMember.create({ projectId: id, userId: b.id, role: 'owner', status: 'active' })).rejects.toMatchObject({ code: 11000 });
++    await ProjectMember.create({ projectId: id, userId: c.id, role: 'owner', status: 'left' });
++  });
++
++  it('allows one pending invitation per address, plus any number of finished ones', async () => {
++    const owner = await makeUser('o');
++    const id = await createProject(owner);
++    await seedInvite(id, owner, 'a@x.test');
++    await expect(seedInvite(id, owner, 'a@x.test')).rejects.toMatchObject({ code: 11000 });
++    await ProjectInvite.updateMany({}, { $set: { status: 'revoked' } });
++    await seedInvite(id, owner, 'a@x.test');
++    expect(await ProjectInvite.countDocuments({ projectId: id })).toBe(2);
++  });
++
++  it('simultaneous invitations to one address all succeed on one row, whose link is one of those mailed', async () => {
++    const owner = await makeUser('o');
++    const id = await createProject(owner);
++    const results = await Promise.all(Array.from({ length: 3 }, () => act(owner, id).invite('a@x.test')));
++    expect(results.map((r) => r.status)).toEqual([201, 201, 201]);
++    const rows = await invitesOf(id);
++    expect(rows.map((r) => r.status)).toEqual(['pending']);
++    expect(outbox).toHaveLength(3);
++    expect(outbox.map((m) => hashInviteToken(tokenIn(m)))).toContain(rows[0].tokenHash);
++  });
++});
++
++describe('real MongoDB: the lifecycle end to end', () => {
++  it('invite, list, accept, remove, old link refused, invite again, rejoin on the same row', async () => {
++    const [owner, alice] = [await makeUser('owner'), await makeUser('alice')];
++    const id = await createProject(owner);
++    await act(owner, id).invite(alice.email.toUpperCase()).expect(201);
++    const first = lastToken();
++    expect((await request(app).get(`/api/projects/${id}/invitations`).set(owner.auth)).body.invitations).toHaveLength(1);
++    expect(JSON.stringify(await ProjectInvite.collection.find({}).toArray())).not.toContain(first);
++
++    await accept(alice, first).expect(200);
++    const joined = await memberRow(id, alice);
++    await act(owner, id).remove(alice).expect(204);
++    expect((await memberRow(id, alice))?.endedAt).toBeInstanceOf(Date);
++    await accept(alice, first).expect(400);
++
++    await new Promise((resolve) => setTimeout(resolve, 5)); // the new link is issued after the removal
++    await act(owner, id).invite(alice.email).expect(201);
++    await accept(alice, lastToken()).expect(200);
++    const rejoined = await memberRow(id, alice);
++    expect(String(rejoined?._id)).toBe(String(joined?._id));
++    expect(rejoined).toMatchObject({ role: 'member', status: 'active' });
++    expect(rejoined && 'endedAt' in rejoined).toBe(false);
++  });
++
++  it('the lock leaves updatedAt alone and advances the revision', async () => {
++    const [owner, alice] = [await makeUser('owner'), await makeUser('alice')];
++    const id = await createProject(owner);
++    const before = await Project.findById(id).lean();
++    await accept(alice, await seedInvite(id, owner, alice.email)).expect(200);
++    const after = await Project.findById(id).lean();
++    expect(after?.updatedAt?.getTime()).toBe(before?.updatedAt?.getTime());
++    expect(after?.membershipRevision).toBe((before?.membershipRevision ?? 0) + 1);
++  });
++
++  it('a transaction that throws keeps nothing', async () => {
++    const [owner, alice] = [await makeUser('owner'), await makeUser('alice')];
++    const id = await createProject(owner);
++    await expect(
++      withProjectLock(id, async (_project, session) => {
++        await ProjectMember.create([{ projectId: id, userId: alice.id, role: 'member', status: 'active' }], { session });
++        throw new Error('boom');
++      }),
++    ).rejects.toThrow('boom');
++    expect(await memberRow(id, alice)).toBeNull();
++    expect((await Project.findById(id).lean())?.membershipRevision).toBe(0);
++  });
++});
++
++describe('real MongoDB: concurrency', () => {
++  it(`the same account accepting one token 5 times at once: all succeed, one membership (${ROUNDS} rounds)`, async () => {
++    for (let round = 0; round < ROUNDS; round += 1) {
++      const [owner, alice] = [await makeUser('owner'), await makeUser('alice')];
++      const id = await createProject(owner);
++      const token = await seedInvite(id, owner, alice.email);
++      const results = await Promise.all(Array.from({ length: 5 }, () => acceptInvitation(alice.id, token)));
++      expect(results.map((r) => r.ok)).toEqual(Array(5).fill(true));
++      expect(results.filter((r) => r.ok && !r.value.alreadyMember)).toHaveLength(1);
++      expect(await ProjectMember.countDocuments({ projectId: id, userId: alice.id })).toBe(1);
++      expect(await ProjectInvite.countDocuments({ projectId: id, status: 'accepted' })).toBe(1);
++    }
++  });
++
++  it('with one place left, only one of two invitees gets it (the lock makes the member limit hold)', async () => {
++    for (let round = 0; round < ROUNDS; round += 1) {
++      const owner = await makeUser('owner');
++      const id = await createProject(owner);
++      await ProjectMember.insertMany(Array.from({ length: 23 }, () => ({ projectId: id, userId: new mongoose.Types.ObjectId(), role: 'member' as const, status: 'active' as const })));
++      const invitees = [await makeUser('a'), await makeUser('b')];
++      const tokens = await Promise.all(invitees.map((u) => seedInvite(id, owner, u.email)));
++      const results = await Promise.all(invitees.map((u, i) => acceptInvitation(u.id, tokens[i])));
++      expect(results.filter((r) => r.ok)).toHaveLength(1);
++      expect(results.find((r) => !r.ok)).toEqual({ ok: false, error: 'MEMBER_LIMIT_REACHED' });
++      expect(await activeCount(id)).toBe(25);
++      expect(await ProjectInvite.countDocuments({ projectId: id, status: 'pending' })).toBe(1);
++    }
++  });
++
++  it('accept racing revoke: exactly one wins and the records agree', async () => {
++    for (let round = 0; round < ROUNDS; round += 1) {
++      resetAllRateLimiters();
++      const [owner, alice] = [await makeUser('owner'), await makeUser('alice')];
++      const id = await createProject(owner);
++      const token = await seedInvite(id, owner, alice.email);
++      const invite = await ProjectInvite.findOne({ projectId: id }).lean();
++      const [accepted, revoked] = await Promise.all([accept(alice, token), act(owner, id).revoke(invite!._id)]);
++      const status = (await ProjectInvite.findById(invite!._id).lean())?.status;
++      if (accepted.status === 200) expect([revoked.status, status, Boolean(await memberRow(id, alice))]).toEqual([409, 'accepted', true]);
++      else expect([accepted.status, revoked.status, status, Boolean(await memberRow(id, alice))]).toEqual([400, 204, 'revoked', false]);
++    }
++  });
++
++  // Checks only that the answer and the stored row agree in either order. That no accept can commit across an archive is
++  // what the next test shows.
++  it('accept racing archive: the answer and the membership agree', async () => {
++    for (let round = 0; round < ROUNDS * 2; round += 1) {
++      resetAllRateLimiters();
++      const [owner, alice] = [await makeUser('owner'), await makeUser('alice')];
++      const id = await createProject(owner);
++      const token = await seedInvite(id, owner, alice.email);
++      const [accepted, archived] = await Promise.all([accept(alice, token), act(owner, id).archive()]);
++      expect(archived.status).toBe(200);
++      expect([200, 409]).toContain(accepted.status);
++      expect(Boolean(await memberRow(id, alice))).toBe(accepted.status === 200);
++    }
++  });
++
++  // The deterministic half of that race: without the lock an accept could commit after an archive it never saw.
++  it('an archive cannot commit while a membership transaction on the project is open', async () => {
++    const owner = await makeUser('owner');
++    const id = await createProject(owner);
++    let settled = false;
++    let archive!: Promise<unknown>;
++    await withProjectLock(id, async () => {
++      archive = Project.updateOne({ _id: id }, { $set: { status: 'archived', archivedAt: new Date() } }).then(() => {
++        settled = true;
++      });
++      await new Promise((resolve) => setTimeout(resolve, 500));
++      expect(settled).toBe(false);
++    });
++    await archive;
++    expect((await Project.findById(id).lean())?.status).toBe('archived');
++  });
++
++  it('accept racing removal of the same person: they never end up active again through the old link', async () => {
++    for (let round = 0; round < ROUNDS; round += 1) {
++      resetAllRateLimiters();
++      const [owner, alice] = [await makeUser('owner'), await makeUser('alice')];
++      const id = await createProject(owner);
++      await addMember(id, alice);
++      const token = await seedInvite(id, owner, alice.email);
++      const [accepted, removed] = await Promise.all([accept(alice, token), act(owner, id).remove(alice)]);
++      expect(removed.status).toBe(204);
++      expect([200, 400]).toContain(accepted.status); // 200 only as "already a member", before the removal
++      expect((await memberRow(id, alice))?.status).toBe('removed');
++    }
++  });
++
++  // The races between sending, revoking and removal. A lock gives one of the two orders, never a mixture, so each test
++  // accepts either order and checks that everything agrees with it.
++
++  it(`removal racing a resend to the same person: no link issued before the removal survives it (${ROUNDS * 2} rounds)`, async () => {
++    for (let round = 0; round < ROUNDS * 2; round += 1) {
++      resetAllRateLimiters();
++      outbox = [];
++      const [owner, alice] = [await makeUser('owner'), await makeUser('alice')];
++      const id = await createProject(owner);
++      await addMember(id, alice);
++      const old = await seedInvite(id, owner, alice.email);
++      const [invited, removed] = await Promise.all([act(owner, id).invite(alice.email), act(owner, id).remove(alice)]);
++      expect([invited.status, removed.status]).toEqual([201, 204]);
++
++      const endedAt = (await memberRow(id, alice))!.endedAt!.getTime();
++      const rows = await invitesOf(id);
++      const pending = rows.filter((r) => r.status === 'pending');
++      if (pending.length === 0) {
++        // Resend first: it rotated the one row, which the removal then revoked.
++        expect(rows.map((r) => r.status)).toEqual(['revoked']);
++        await accept(alice, lastToken()).expect(400);
++      } else {
++        // Removal first: the old row is revoked and the invitation is a new one, dated no earlier than the removal.
++        expect(rows.map((r) => r.status).sort()).toEqual(['pending', 'revoked']);
++        expect(pending[0].issuedAt.getTime()).toBeGreaterThanOrEqual(endedAt);
++        expect(String(pending[0]._id)).toBe(invited.body.invitation.id);
++        // It works, except on a same-millisecond tie with the removal, which fails closed.
++        await accept(alice, lastToken()).expect(pending[0].issuedAt.getTime() > endedAt ? 200 : 400);
++      }
++      await accept(alice, old).expect(400);
++    }
++  });
++
++  it(`revoke racing a resend: the revoked row never comes back (${ROUNDS * 2} rounds)`, async () => {
++    for (let round = 0; round < ROUNDS * 2; round += 1) {
++      resetAllRateLimiters();
++      outbox = [];
++      const [owner, alice] = [await makeUser('owner'), await makeUser('alice')];
++      const id = await createProject(owner);
++      const old = await seedInvite(id, owner, alice.email);
++      const original = String((await invitesOf(id))[0]._id);
++      const [revoked, resent] = await Promise.all([act(owner, id).revoke(original), act(owner, id).invite(alice.email)]);
++      expect([revoked.status, resent.status]).toEqual([204, 201]);
++
++      const rows = await invitesOf(id);
++      expect(rows.find((r) => String(r._id) === original)?.status).toBe('revoked');
++      if (resent.body.invitation.id === original) {
++        // Resend first: the revoke ended the row it had just given a new link.
++        expect(rows).toHaveLength(1);
++        await accept(alice, lastToken()).expect(400);
++      } else {
++        // Revoke first: the later invitation is a separate, working one.
++        expect(rows.map((r) => r.status).sort()).toEqual(['pending', 'revoked']);
++        expect(String(rows.find((r) => r.status === 'pending')!._id)).toBe(resent.body.invitation.id);
++        await accept(alice, lastToken()).expect(200);
++      }
++      await accept(alice, old).expect(400);
++    }
++  });
++
++  /** Someone already removed, who then received a new invitation. */
++  const removedWithPendingInvite = async () => {
++    const [owner, alice] = [await makeUser('owner'), await makeUser('alice')];
++    const id = await createProject(owner);
++    await addMember(id, alice);
++    await act(owner, id).remove(alice).expect(204);
++    await pause(5); // the new link is issued after the removal
++    const token = await seedInvite(id, owner, alice.email);
++    return { owner, alice, id, token };
++  };
++
++  it('repeated removal revokes the pending invitation, also when sent twice at once', async () => {
++    const { owner, alice, id, token } = await removedWithPendingInvite();
++    const endedAt = (await memberRow(id, alice))!.endedAt!.getTime();
++    const results = await Promise.all([act(owner, id).remove(alice), act(owner, id).remove(alice)]);
++    expect(results.map((r) => r.status)).toEqual([204, 204]);
++    expect((await invitesOf(id)).map((r) => r.status)).toEqual(['revoked']);
++    expect((await memberRow(id, alice))!.endedAt!.getTime()).toBe(endedAt);
++    await accept(alice, token).expect(400);
++  });
++
++  it(`repeated removal racing the accept of that invitation: they end up removed in either order (${ROUNDS * 2} rounds)`, async () => {
++    for (let round = 0; round < ROUNDS * 2; round += 1) {
++      resetAllRateLimiters();
++      const { owner, alice, id, token } = await removedWithPendingInvite();
++      const [accepted, removed] = await Promise.all([accept(alice, token), act(owner, id).remove(alice)]);
++      expect(removed.status).toBe(204);
++      // 200: they rejoined and were then removed. 400: the invitation was revoked first.
++      expect([200, 400]).toContain(accepted.status);
++      expect((await memberRow(id, alice))?.status).toBe('removed');
++      expect((await invitesOf(id))[0].status).toBe(accepted.status === 200 ? 'accepted' : 'revoked');
++      await accept(alice, token).expect(400);
++    }
++  });
++
++  // The deterministic half of the races above: while one membership transaction is open on the project, neither a send
++  // nor a revoke can commit, and nothing is mailed.
++  it.each(['send', 'revoke'] as const)('a %s cannot commit while a membership transaction on the project is open', async (kind) => {
++    const owner = await makeUser('owner');
++    const id = await createProject(owner);
++    await seedInvite(id, owner, 'a@x.test');
++    const before = (await invitesOf(id))[0];
++    let settled = false;
++    let outcomeOfRequest!: Promise<{ status: number }>;
++    await withProjectLock(id, async () => {
++      const pending = kind === 'send' ? act(owner, id).invite('a@x.test') : act(owner, id).revoke(before._id);
++      outcomeOfRequest = pending.then((res) => {
++        settled = true;
++        return res;
++      });
++      await pause(500);
++      expect(settled).toBe(false);
++      expect(outbox).toEqual([]);
++      const [during] = await invitesOf(id);
++      expect([during.status, during.tokenHash]).toEqual(['pending', before.tokenHash]);
++    });
++    expect((await outcomeOfRequest).status).toBe(kind === 'send' ? 201 : 204);
++  });
++
++  it('with one pending place left, only one of three simultaneous invitations gets it', async () => {
++    const owner = await makeUser('owner');
++    const id = await createProject(owner);
++    const now = new Date();
++    await ProjectInvite.insertMany(
++      Array.from({ length: 99 }, (_, i) => ({
++        projectId: id, email: `p${i}@x.test`, tokenHash: `seed-${id}-${i}`, status: 'pending' as const, invitedBy: owner.id, issuedAt: now,
++        expiresAt: new Date(now.getTime() + 60_000),
++      })),
++    );
++    const results = await Promise.all(['a@x.test', 'b@x.test', 'c@x.test'].map((email) => act(owner, id).invite(email)));
++    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
++    expect(await ProjectInvite.countDocuments({ projectId: id, status: 'pending' })).toBe(100);
++    expect(outbox).toHaveLength(1);
++  });
++
++  it('two transfers from the same owner at once: one wins, exactly one owner', async () => {
++    for (let round = 0; round < ROUNDS; round += 1) {
++      resetAllRateLimiters();
++      const [owner, a, b] = [await makeUser('owner'), await makeUser('a'), await makeUser('b')];
++      const id = await createProject(owner);
++      await addMember(id, a);
++      await addMember(id, b);
++      const results = await Promise.all([act(owner, id).transfer(a), act(owner, id).transfer(b)]);
++      expect(results.map((r) => r.status).sort()).toEqual([204, 403]);
++      expect(await activeOwners(id)).toEqual([results[0].status === 204 ? a.id : b.id]);
++      expect(await activeCount(id)).toBe(3);
++    }
++  });
++
++  it('the target leaving while ownership is transferred to them: never zero owners', async () => {
++    for (let round = 0; round < ROUNDS * 2; round += 1) {
++      resetAllRateLimiters();
++      const [owner, a] = [await makeUser('owner'), await makeUser('a')];
++      const id = await createProject(owner);
++      await addMember(id, a);
++      const [moved, left] = await Promise.all([act(owner, id).transfer(a), act(a, id).leave()]);
++      expect([[204, 409], [404, 204]]).toContainEqual([moved.status, left.status]);
++      expect(await activeOwners(id)).toEqual([moved.status === 204 ? a.id : owner.id]);
++    }
++  });
++
++  it('removing the target while ownership is transferred between others: one owner, and a former owner cannot remove', async () => {
++    for (let round = 0; round < ROUNDS; round += 1) {
++      resetAllRateLimiters();
++      const [owner, a, b] = [await makeUser('owner'), await makeUser('a'), await makeUser('b')];
++      const id = await createProject(owner);
++      await addMember(id, a);
++      await addMember(id, b);
++      const [moved, removed] = await Promise.all([act(owner, id).transfer(a), act(owner, id).remove(b)]);
++      expect(moved.status).toBe(204);
++      expect([204, 403]).toContain(removed.status);
++      expect((await memberRow(id, b))?.status).toBe(removed.status === 204 ? 'removed' : 'active');
++      expect(await activeOwners(id)).toEqual([a.id]);
++    }
++  });
++});
+diff --git a/halotasks-server/tests/projectInvitations.routes.test.ts b/halotasks-server/tests/projectInvitations.routes.test.ts
+new file mode 100644
+index 0000000..f16b329
+--- /dev/null
++++ b/halotasks-server/tests/projectInvitations.routes.test.ts
+@@ -0,0 +1,955 @@
++import jwt from 'jsonwebtoken';
++import request from 'supertest';
++import type { Express, RequestHandler } from 'express';
++import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
++import {
++  addInvite, addMember, addProject, addUser, nextId, ProjectDouble, ProjectInviteDouble, ProjectMemberDouble,
++  resetStore, startSessionDouble, store, transactionOpen, UserDouble, type Row,
++} from './helpers/projectDoubles';
++import type { EmailMessage, SendResult } from '../src/services/emailService';
++import { TEST_JWT_SECRET as SECRET } from './testConfig';
++
++// P3: invitations and membership against the REAL app with strict in-memory models and a transaction double that rolls
++// back but never conflicts. Atomicity and concurrency on a real database: tests/projectInvitations.realmongo.test.ts.
++
++const ORIGINAL_FLAG = process.env.PROJECTS_ENABLED;
++const ORIGINAL_BASE = process.env.APP_BASE_URL;
++const DAY = 24 * 60 * 60 * 1000;
++
++let app: Express;
++let invitationRouter: { stack: Array<{ route?: { path: string; methods: Record<string, boolean> }; handle: unknown }> };
++let requireAuth: RequestHandler;
++let resetAllRateLimiters: () => void;
++let hashInviteToken: (token: string) => string;
++
++const mail = { sent: [] as EmailMessage[], policies: [] as string[], duringTransaction: [] as boolean[], configured: true, result: { status: 'sent', provider: 'smtp' } as SendResult };
++/** Everything written to the console during a test. */
++let output: string[] = [];
++const spies: Array<{ mockRestore: () => void }> = [];
++
++beforeAll(async () => {
++  vi.resetModules();
++  process.env.JWT_SECRET = SECRET;
++  process.env.CLIENT_ORIGIN = 'http://localhost:5173';
++  process.env.PROJECTS_ENABLED = 'true';
++  delete process.env.TRUST_PROXY_HOPS;
++  delete process.env.MCP_ENABLED;
++  vi.doMock('../src/models/Project.model', () => ({ default: ProjectDouble }));
++  vi.doMock('../src/models/ProjectMember.model', () => ({ default: ProjectMemberDouble }));
++  vi.doMock('../src/models/ProjectInvite.model', () => ({ default: ProjectInviteDouble }));
++  vi.doMock('../src/models/User.model', () => ({ default: UserDouble }));
++  for (const model of ['Task', 'CompletionRecord', 'DayHistory']) vi.doMock(`../src/models/${model}.model`, () => ({ default: {} }));
++  app = ((await import('../src/app.js')) as unknown as { default: Express }).default;
++  const mongoose = (await import('mongoose')).default;
++  vi.spyOn(mongoose, 'startSession').mockImplementation(startSessionDouble as never);
++  invitationRouter = (await import('../src/routes/invitation.routes.js')).invitationRouter as unknown as typeof invitationRouter;
++  requireAuth = (await import('../src/middleware/auth.middleware.js')).requireAuth as unknown as RequestHandler;
++  resetAllRateLimiters = (await import('../src/middleware/rateLimit.js')).resetAllRateLimiters;
++  hashInviteToken = (await import('../src/utils/inviteToken.js')).hashInviteToken;
++  (await import('../src/services/emailService.js')).setEmailService({
++    isConfigured: () => mail.configured,
++    send: async (message, policy) => {
++      mail.sent.push(message);
++      mail.policies.push(policy);
++      mail.duringTransaction.push(transactionOpen());
++      return mail.result;
++    },
++  });
++});
++
++afterAll(() => {
++  vi.resetModules();
++  if (ORIGINAL_FLAG === undefined) delete process.env.PROJECTS_ENABLED;
++  else process.env.PROJECTS_ENABLED = ORIGINAL_FLAG;
++  if (ORIGINAL_BASE === undefined) delete process.env.APP_BASE_URL;
++  else process.env.APP_BASE_URL = ORIGINAL_BASE;
++});
++
++beforeEach(() => {
++  resetStore();
++  resetAllRateLimiters();
++  process.env.APP_BASE_URL = 'https://app.example.test';
++  Object.assign(mail, { sent: [], policies: [], duringTransaction: [], configured: true, result: { status: 'sent', provider: 'smtp' } });
++  output = [];
++  for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
++    spies.push(vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
++      output.push(args.map((a) => (a instanceof Error ? `${a.message} ${a.stack} ${JSON.stringify(a)}` : JSON.stringify(a))).join(' '));
++    }));
++  }
++});
++afterEach(() => spies.splice(0).forEach((spy) => spy.mockRestore()));
++
++const as = (user: Row) => ({
++  Authorization: `Bearer ${jwt.sign({ userId: user._id, email: user.email, name: user.name, tv: user.tokenVersion }, SECRET, { algorithm: 'HS256', expiresIn: '1h' })}`,
++});
++
++const world = () => {
++  const owner = addUser('Owner');
++  const target = addProject(owner);
++  const base = `/api/projects/${target._id}`;
++  return { owner, target, base };
++};
++type World = ReturnType<typeof world>;
++
++const invite = (w: World, email: unknown, by: Row = w.owner) => request(app).post(`${w.base}/invitations`).set(as(by)).send({ email });
++const accept = (user: Row, token: unknown) => request(app).post('/api/invitations/accept').set(as(user)).send({ token });
++const leave = (w: World, user: Row) => request(app).post(`${w.base}/leave`).set(as(user));
++const remove = (w: World, target: Row, by: Row = w.owner) => request(app).delete(`${w.base}/members/${target._id}`).set(as(by));
++const transfer = (w: World, to: unknown, by: Row = w.owner) => request(app).post(`${w.base}/transfer-ownership`).set(as(by)).send({ userId: to });
++
++const lastToken = () => /#token=([A-Za-z0-9_-]+)/.exec(mail.sent[mail.sent.length - 1].text)![1];
++/** Invites through the API and returns the token from the e-mail, the only place it goes. */
++const invitedToken = async (w: World, user: Row) => {
++  expect((await invite(w, user.email)).status).toBe(201);
++  return lastToken();
++};
++const rowOf = (w: World, user: Row) => store.members.find((m) => m.projectId === w.target._id && m.userId === user._id);
++const owners = (w: World) => store.members.filter((m) => m.projectId === w.target._id && m.role === 'owner' && m.status === 'active').map((m) => m.userId);
++const snapshot = () => JSON.stringify([store.projects, store.members, store.invites]);
++
++const INVALID = { code: 'INVITATION_INVALID', message: 'This invitation is invalid or has expired' };
++
++const expectUnchanged = async (act: () => request.Test, status: number, body: object) => {
++  const before = snapshot();
++  const res = await act();
++  expect([res.status, res.body]).toEqual([status, body]);
++  expect(snapshot()).toBe(before);
++};
++
++describe('the accept router', () => {
++  it('has exactly POST /accept, behind requireAuth and nothing else outside a route', () => {
++    const routes = invitationRouter.stack.flatMap((l) => (l.route ? Object.keys(l.route.methods).map((m) => `${m} ${l.route!.path}`) : []));
++    expect(routes).toEqual(['post /accept']);
++    expect(invitationRouter.stack.filter((l) => !l.route).map((l) => l.handle)).toEqual([requireAuth]);
++    expect(invitationRouter.stack[0].handle).toBe(requireAuth);
++  });
++
++  it('401 without or with a revoked session, reading nothing about invitations', async () => {
++    const user = addUser('U');
++    const stale = as(user);
++    user.tokenVersion = 1;
++    for (const res of [await request(app).post('/api/invitations/accept').send({ token: 'x' }), await request(app).post('/api/invitations/accept').set(stale).send({ token: 'x' })]) {
++      expect(res.status).toBe(401);
++    }
++    expect(store.calls.filter((c) => !c.startsWith('User.'))).toEqual([]);
++  });
++
++  it('there is no preview or lookup route', async () => {
++    const user = addUser('U');
++    for (const path of ['/api/invitations', '/api/invitations/accept', `/api/invitations/${'a'.repeat(43)}`]) {
++      expect((await request(app).get(path).set(as(user))).status).toBe(404);
++    }
++  });
++});
++
++describe('sending an invitation', () => {
++  it('stores only the hash, mails the link in the fragment, and never returns or logs the token', async () => {
++    const w = world();
++    const res = await invite(w, '  Alice@X.Test ');
++    expect(res.status).toBe(201);
++    const token = lastToken();
++    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
++    expect(store.invites).toHaveLength(1);
++    expect(store.invites[0]).toMatchObject({ projectId: w.target._id, email: 'alice@x.test', status: 'pending', invitedBy: w.owner._id, tokenHash: hashInviteToken(token) });
++    expect(store.invites[0].expiresAt.getTime() - store.invites[0].issuedAt.getTime()).toBe(7 * DAY);
++    expect(mail.sent[0].to).toBe('alice@x.test');
++    expect(mail.sent[0].text).toContain(`https://app.example.test/invitations/accept#token=${token}`);
++    expect(mail.policies).toEqual(['definite-only']);
++    expect(res.body).toEqual({
++      delivery: 'sent',
++      invitation: { id: store.invites[0]._id, email: 'alice@x.test', status: 'pending', expired: false, invitedBy: w.owner._id, sentAt: expect.any(String), expiresAt: expect.any(String) },
++    });
++
++    const list = await request(app).get(`${w.base}/invitations`).set(as(w.owner));
++    for (const text of [JSON.stringify(res.body), JSON.stringify(list.body), JSON.stringify(store.invites), output.join('\n')]) {
++      expect(text).not.toContain(token);
++    }
++    expect(JSON.stringify([res.body, list.body])).not.toContain(store.invites[0].tokenHash);
++  });
++
++  it('uses the stored inviter name, not the one in the token', async () => {
++    const w = world();
++    const token = jwt.sign({ userId: w.owner._id, email: w.owner.email, name: 'Forged Name', tv: 0 }, SECRET, { algorithm: 'HS256' });
++    await request(app).post(`${w.base}/invitations`).set('Authorization', `Bearer ${token}`).send({ email: 'a@x.test' }).expect(201);
++    expect(mail.sent[0].text).toContain('Owner invited you');
++    expect(mail.sent[0].text).not.toContain('Forged');
++  });
++
++  it('answers the same, and reads no account by address, whether the address is unknown, registered or already a member', async () => {
++    const w = world();
++    const registered = addUser('Registered');
++    const member = addUser('Member');
++    addMember(w.target, member, 'member');
++    const shapes: unknown[] = [];
++    for (const email of ['nobody@x.test', registered.email, member.email, w.owner.email]) {
++      store.calls.length = 0;
++      const res = await invite(w, email);
++      shapes.push([res.status, Object.keys(res.body).sort(), Object.keys(res.body.invitation).sort(), res.body.delivery, [...store.calls]]);
++    }
++    for (const shape of shapes) expect(shape).toEqual(shapes[0]);
++    expect(store.calls).not.toContain('User.find');
++  });
++
++  it('inviting again rotates the one pending row: the old link dies, the new one works', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const first = await invitedToken(w, alice);
++    const second = await invitedToken(w, alice);
++    expect(second).not.toBe(first);
++    expect(store.invites).toHaveLength(1);
++    await expectUnchanged(() => accept(alice, first), 400, INVALID);
++    expect((await accept(alice, second)).status).toBe(200);
++  });
++
++  it('an expired pending row is revived with a new expiry', async () => {
++    const w = world();
++    const old = addInvite(w.target, 'a@x.test', { expiresAt: new Date(Date.now() - 1000) });
++    await invite(w, 'a@x.test').expect(201);
++    expect(store.invites).toHaveLength(1);
++    expect(old.expiresAt.getTime()).toBeGreaterThan(Date.now() + 6 * DAY);
++  });
++
++  it('after an accepted or revoked invitation a new row is created', async () => {
++    const w = world();
++    addInvite(w.target, 'a@x.test', { status: 'revoked' });
++    addInvite(w.target, 'a@x.test', { status: 'accepted' });
++    await invite(w, 'a@x.test').expect(201);
++    expect(store.invites.map((i) => i.status).sort()).toEqual(['accepted', 'pending', 'revoked']);
++  });
++
++  it('stores under the project lock, and mails only after the commit with no transaction open', async () => {
++    await invite(world(), 'a@x.test').expect(201);
++    expect(store.transactions.map((t) => [t.outcome, t.ops[0]])).toEqual([['committed', 'Project.lock']]);
++    expect(store.transactions[0].ops).toEqual(expect.arrayContaining(['ProjectMember.findOne', 'ProjectInvite.countDocuments', 'ProjectInvite.create']));
++    expect(mail.duringTransaction).toEqual([false]);
++  });
++
++  it('a transaction the driver runs again leaves one row and sends one e-mail, whose link is the stored one', async () => {
++    const w = world();
++    store.fault.transientOnce = true;
++    await invite(w, 'a@x.test').expect(201);
++    expect(store.transactions.map((t) => t.outcome)).toEqual(['aborted', 'committed']);
++    expect(store.invites).toHaveLength(1);
++    expect(mail.sent).toHaveLength(1);
++    expect(store.invites[0].tokenHash).toBe(hashInviteToken(lastToken()));
++  });
++
++  it('nothing is mailed when the write does not commit', async () => {
++    const w = world();
++    store.fault.commit = true;
++    expect((await invite(w, 'a@x.test')).status).toBe(500);
++    expect(store.transactions[0].ops).toContain('ProjectInvite.create'); // it failed after the write, not before
++    expect([store.invites.length, mail.sent.length]).toEqual([0, 0]);
++  });
++
++  it.each([
++    ['demoted', (w: World) => { rowOf(w, w.owner)!.role = 'member'; }, 403, 'FORBIDDEN'],
++    ['removed', (w: World) => { rowOf(w, w.owner)!.status = 'removed'; }, 404, undefined],
++    ['looking at a project that was archived', (w: World) => { w.target.status = 'archived'; }, 409, 'PROJECT_ARCHIVED'],
++  ] as const)('a sender %s after the route check: refused inside the transaction, nothing stored or mailed', async (_label, change, status, code) => {
++    const w = world();
++    store.hooks.beforeTransaction = () => change(w);
++    const res = await invite(w, 'a@x.test');
++    expect([res.status, res.body.code]).toEqual([status, code]);
++    expect([store.invites.length, mail.sent.length]).toEqual([0, 0]);
++    expect(store.transactions.map((t) => t.outcome)).toEqual(['aborted']);
++  });
++
++  it('on a standalone database: 503, nothing stored or mailed', async () => {
++    const w = world();
++    store.fault.standalone = true;
++    await expectUnchanged(() => invite(w, 'a@x.test'), 503, { code: 'TRANSACTIONS_UNAVAILABLE', message: 'This change is not available on this server' });
++    expect(mail.sent).toEqual([]);
++  });
++
++  it.each([
++    ['no email provider', () => { mail.configured = false; }],
++    ['no APP_BASE_URL', () => { delete process.env.APP_BASE_URL; }],
++    ['a non-http APP_BASE_URL', () => { process.env.APP_BASE_URL = 'javascript:alert(1)'; }],
++    ['an APP_BASE_URL with credentials', () => { process.env.APP_BASE_URL = 'https://u:p@app.example.test'; }],
++    ['an APP_BASE_URL that is not a URL', () => { process.env.APP_BASE_URL = 'app.example.test'; }],
++  ])('503 with %s: nothing is created or sent', async (_label, arrange) => {
++    const w = world();
++    arrange();
++    await expectUnchanged(() => invite(w, 'a@x.test'), 503, { code: 'INVITATIONS_UNAVAILABLE', message: 'Invitations are not available on this server' });
++    expect(mail.sent).toEqual([]);
++  });
++
++  it('the link uses only the configured origin, whatever headers say', async () => {
++    const w = world();
++    process.env.APP_BASE_URL = 'https://app.example.test/some/path?x=1#y';
++    await invite(w, 'a@x.test').set('Host', 'evil.test').set('Origin', 'https://evil.test').set('X-Forwarded-Host', 'evil.test').expect(201);
++    expect(mail.sent[0].text).toContain('\nhttps://app.example.test/invitations/accept#token=');
++    expect(mail.sent[0].text + mail.sent[0].html).not.toContain('evil');
++  });
++
++  it.each([
++    [{ status: 'failed', codes: ['smtp:EAUTH'] }, 'failed'],
++    [{ status: 'unknown', codes: ['smtp:ETIMEDOUT'] }, 'unknown'],
++    [{ status: 'unconfigured' }, 'failed'],
++  ] as const)('a send result of %j keeps the invitation and reports %s', async (result, delivery) => {
++    const w = world();
++    mail.result = result as unknown as SendResult;
++    const res = await invite(w, 'a@x.test');
++    expect([res.status, res.body.delivery]).toEqual([201, delivery]);
++    expect(store.invites).toHaveLength(1);
++    expect(store.invites[0].status).toBe('pending');
++    expect(output.join('\n')).not.toContain(lastToken());
++  });
++
++  it.each([
++    undefined, [], {}, { email: 5 }, { email: '' }, { email: 'not-an-email' }, { email: 'a@x.test', role: 'owner' }, { email: 'a@x.test,b@x.test' },
++    { email: 'evil,a@x.test' }, { email: 'evil;a@x.test' }, { email: '<a@x.test>' }, { email: 'a"b@x.test' }, { email: 'a\u0000@x.test' }, { email: 'a‮@x.test' },
++    { email: 'group:a@x.test' }, { email: 'a\\b@x.test' }, { email: `${'a'.repeat(250)}@x.test` },
++  ])('400 for %j', async (body) => {
++    const w = world();
++    const res = await request(app).post(`${w.base}/invitations`).set(as(w.owner)).send(body as object);
++    expect(res.status).toBe(400);
++    expect([store.invites.length, mail.sent.length]).toEqual([0, 0]);
++  });
++
++  it("allows an apostrophe, a plus and dots in the address", async () => {
++    await invite(world(), "o'brien+team.a@mail.x.test").expect(201);
++  });
++
++  describe('the 100 pending limit', () => {
++    const fill = (w: World, count: number, extra: Row = {}) => Array.from({ length: count }, (_, i) => addInvite(w.target, `p${i}-${nextId()}@x.test`, extra));
++
++    it('allows the 100th and refuses the 101st, mailing nothing', async () => {
++      const w = world();
++      fill(w, 99);
++      await invite(w, 'a@x.test').expect(201);
++      const sent = mail.sent.length;
++      await expectUnchanged(() => invite(w, 'b@x.test'), 409, { code: 'INVITE_LIMIT_REACHED', message: 'A project can have at most 100 pending invitations' });
++      expect(mail.sent).toHaveLength(sent);
++    });
++
++    it('does not count expired, accepted, revoked or other projects; a resend of a live one is always allowed', async () => {
++      const w = world();
++      const live = fill(w, 99);
++      fill(w, 5, { expiresAt: new Date(Date.now() - 1) });
++      fill(w, 5, { status: 'revoked' });
++      fill(w, 5, { status: 'accepted' });
++      fill(world(), 100);
++      await invite(w, 'a@x.test').expect(201);
++      await invite(w, live[0].email).expect(201);
++    });
++
++    it('reviving an expired row counts as adding one', async () => {
++      const w = world();
++      fill(w, 100);
++      addInvite(w.target, 'old@x.test', { expiresAt: new Date(Date.now() - 1) });
++      expect((await invite(w, 'old@x.test')).status).toBe(409);
++    });
++  });
++});
++
++describe('invitation rate limits', () => {
++  it('3 per sender and address per hour, in any spelling; another sender and another address are unaffected', async () => {
++    const w = world();
++    for (const email of ['a@x.test', 'A@x.test', ' a@X.test ']) await invite(w, email).expect(201);
++    const limited = await invite(w, 'a@x.test');
++    expect(limited.status).toBe(429);
++    expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
++    await invite(w, 'b@x.test').expect(201);
++    await invite(world(), 'a@x.test').expect(201);
++    expect(mail.sent).toHaveLength(5);
++  });
++
++  it('20 per user per hour', async () => {
++    const w = world();
++    for (let i = 0; i < 20; i += 1) await invite(w, `u${i}@x.test`).expect(201);
++    expect((await invite(w, 'last@x.test')).status).toBe(429);
++  });
++
++  it('60 per IP per hour across users', async () => {
++    for (let u = 0; u < 3; u += 1) {
++      const w = world();
++      for (let i = 0; i < 20; i += 1) await invite(w, `u${u}-${i}@x.test`).expect(201);
++    }
++    expect((await invite(world(), 'z@x.test')).status).toBe(429);
++  });
++
++  it('someone not allowed to invite spends nothing', async () => {
++    const w = world();
++    const member = addUser('Member');
++    addMember(w.target, member, 'member');
++    for (let i = 0; i < 25; i += 1) expect((await invite(w, 'a@x.test', member)).status).toBe(403);
++    await invite(w, 'a@x.test').expect(201);
++  });
++
++  it('accepting: 20 attempts per user per 15 minutes', async () => {
++    const user = addUser('U');
++    for (let i = 0; i < 20; i += 1) expect((await accept(user, 'nope')).status).toBe(400);
++    expect((await accept(user, 'nope')).status).toBe(429);
++    expect((await accept(addUser('V'), 'nope')).status).toBe(400);
++  });
++
++  it('accepting: 60 attempts per IP per 15 minutes', async () => {
++    for (let u = 0; u < 3; u += 1) {
++      const user = addUser(`U${u}`);
++      for (let i = 0; i < 20; i += 1) await accept(user, 'nope').expect(400);
++    }
++    expect((await accept(addUser('W'), 'nope')).status).toBe(429);
++  });
++});
++
++describe('listing and revoking', () => {
++  it('lists this project\'s pending invitations, newest first, expired ones marked', async () => {
++    const w = world();
++    const older = addInvite(w.target, 'old@x.test', { issuedAt: new Date(Date.now() - 8 * DAY), expiresAt: new Date(Date.now() - DAY) });
++    const newer = addInvite(w.target, 'new@x.test');
++    addInvite(w.target, 'done@x.test', { status: 'accepted' });
++    addInvite(w.target, 'no@x.test', { status: 'revoked' });
++    addInvite(world().target, 'theirs@x.test');
++    const res = await request(app).get(`${w.base}/invitations`).set(as(w.owner));
++    expect(res.body.invitations.map((i: Row) => [i.id, i.expired])).toEqual([[newer._id, false], [older._id, true]]);
++    for (const entry of res.body.invitations) expect(Object.keys(entry).sort()).toEqual(['email', 'expired', 'expiresAt', 'id', 'invitedBy', 'sentAt', 'status']);
++  });
++
++  const revoke = (w: World, id: string) => request(app).delete(`${w.base}/invitations/${id}`).set(as(w.owner));
++
++  it('revoking stops the link, and repeating it succeeds', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    await revoke(w, store.invites[0]._id).expect(204);
++    await revoke(w, store.invites[0]._id).expect(204);
++    await expectUnchanged(() => accept(alice, token), 400, INVALID);
++  });
++
++  it("another project's invitation id is 404 and untouched, even for an owner of both", async () => {
++    const w = world();
++    const other = addProject(w.owner);
++    const theirs = addInvite(other, 'a@x.test');
++    await expectUnchanged(() => revoke(w, theirs._id), 404, { message: 'Invitation not found' });
++    expect(theirs.status).toBe('pending');
++  });
++
++  it.each(['abc', nextId()])('unknown or malformed id %j: 404', async (id) => {
++    const w = world();
++    await expectUnchanged(() => revoke(w, id), 404, { message: 'Invitation not found' });
++  });
++
++  it('revokes under the project lock', async () => {
++    const w = world();
++    const row = addInvite(w.target, 'a@x.test');
++    await revoke(w, row._id).expect(204);
++    expect(store.transactions.map((t) => [t.outcome, t.ops[0]])).toEqual([['committed', 'Project.lock']]);
++    expect(store.transactions[0].ops).toEqual(expect.arrayContaining(['ProjectMember.findOne', 'ProjectInvite.updateOne']));
++  });
++
++  it.each([
++    ['demoted', (w: World) => { rowOf(w, w.owner)!.role = 'member'; }, 403],
++    ['removed', (w: World) => { rowOf(w, w.owner)!.status = 'removed'; }, 404],
++    ['looking at a project that was archived', (w: World) => { w.target.status = 'archived'; }, 409],
++  ] as const)('a revoker %s after the route check is refused inside the transaction', async (_label, change, status) => {
++    const w = world();
++    const row = addInvite(w.target, 'a@x.test');
++    store.hooks.beforeTransaction = () => change(w);
++    expect((await revoke(w, row._id)).status).toBe(status);
++    expect(row.status).toBe('pending');
++  });
++
++  // The two orders the lock allows (that it allows no other is projectInvitations.realmongo.test.ts).
++  it('resend then revoke: the one row is revoked and neither link works', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const first = await invitedToken(w, alice);
++    const second = await invitedToken(w, alice);
++    await revoke(w, store.invites[0]._id).expect(204);
++    expect(store.invites.map((i) => i.status)).toEqual(['revoked']);
++    for (const token of [first, second]) await expectUnchanged(() => accept(alice, token), 400, INVALID);
++  });
++
++  it('revoke then invite again: the revoked row stays revoked and the new invitation is a new row', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const first = await invitedToken(w, alice);
++    const revoked = store.invites[0];
++    await revoke(w, revoked._id).expect(204);
++    const second = await invitedToken(w, alice);
++    expect(store.invites.map((i) => i.status)).toEqual(['revoked', 'pending']);
++    expect(revoked.tokenHash).toBe(hashInviteToken(first));
++    await expectUnchanged(() => accept(alice, first), 400, INVALID);
++    await accept(alice, second).expect(200);
++  });
++
++  it('on a standalone database: 503 and the invitation is untouched', async () => {
++    const w = world();
++    const row = addInvite(w.target, 'a@x.test');
++    store.fault.standalone = true;
++    await expectUnchanged(() => revoke(w, row._id), 503, { code: 'TRANSACTIONS_UNAVAILABLE', message: 'This change is not available on this server' });
++  });
++
++  it('an accepted invitation cannot be revoked', async () => {
++    const w = world();
++    const done = addInvite(w.target, 'a@x.test', { status: 'accepted' });
++    await expectUnchanged(() => revoke(w, done._id), 409, { code: 'INVITATION_ALREADY_ACCEPTED', message: 'This invitation has already been accepted' });
++  });
++});
++
++describe('accepting', () => {
++  it('adds the invitee as a member and consumes the invitation in one transaction under the project lock', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    const updatedAt = w.target.updatedAt;
++    store.transactions.length = 0;
++
++    const res = await accept(alice, token);
++    expect(res.status).toBe(200);
++    expect(res.body).toEqual({ alreadyMember: false, project: expect.objectContaining({ id: w.target._id, role: 'member' }) });
++    expect(res.body.project).not.toHaveProperty('membershipRevision');
++    expect(rowOf(w, alice)).toMatchObject({ role: 'member', status: 'active' });
++    expect(store.invites[0]).toMatchObject({ status: 'accepted', acceptedBy: alice._id });
++    expect(w.target.updatedAt).toBe(updatedAt);
++    expect(store.transactions).toHaveLength(1);
++    expect(store.transactions[0].outcome).toBe('committed');
++    expect(store.transactions[0].ops[0]).toBe('Project.lock');
++    expect(store.transactions[0].ops).toEqual(expect.arrayContaining(['ProjectMember.create', 'ProjectInvite.updateOne']));
++    expect(output.join('\n')).not.toContain(token);
++  });
++
++  it('repeating it, even after expiry, answers success and changes nothing about the membership', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    await accept(alice, token).expect(200);
++    const joinedAt = rowOf(w, alice)!.joinedAt;
++    store.invites[0].expiresAt = new Date(Date.now() - 1);
++    const res = await accept(alice, token);
++    expect([res.status, res.body.alreadyMember]).toEqual([200, true]);
++    expect(rowOf(w, alice)!.joinedAt).toBe(joinedAt);
++  });
++
++  it('is bound to the invited address: another account holding the token is refused like an unknown token', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const bob = addUser('Bob');
++    const token = await invitedToken(w, alice);
++    await expectUnchanged(() => accept(bob, token), 400, INVALID);
++    expect(store.invites[0].status).toBe('pending');
++    await accept(alice, token).expect(200);
++    await expectUnchanged(() => accept(bob, token), 400, INVALID);
++  });
++
++  it('the address compared is the stored account one, not a claim in the token', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const bob = addUser('Bob');
++    const token = await invitedToken(w, alice);
++    const forged = jwt.sign({ userId: bob._id, email: alice.email, name: 'Bob', tv: 0 }, SECRET, { algorithm: 'HS256' });
++    const res = await request(app).post('/api/invitations/accept').set('Authorization', `Bearer ${forged}`).send({ token });
++    expect([res.status, res.body]).toEqual([400, INVALID]);
++    expect(rowOf(w, bob)).toBeUndefined();
++  });
++
++  it('compares addresses case-insensitively', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    alice.email = ` ${alice.email.toUpperCase()} `;
++    await accept(alice, token).expect(200);
++  });
++
++  it.each([
++    ['expired', { expiresAt: new Date(Date.now() - 1) }],
++    ['expiring right now', { expiresAt: new Date(0) }],
++    ['revoked', { status: 'revoked' }],
++    ['used by someone else', { status: 'accepted', acceptedBy: nextId() }],
++  ])('an invitation that is %s: the one invalid answer', async (_label, extra) => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    Object.assign(store.invites[0], extra);
++    await expectUnchanged(() => accept(alice, token), 400, INVALID);
++  });
++
++  it.each([undefined, '', 'short', 'a'.repeat(43), 'a'.repeat(42) + '!', 'a'.repeat(5000), 5, null, ['a'.repeat(43)], { $ne: null }])(
++    'a bad token %j: the same answer',
++    async (token) => {
++      await expectUnchanged(() => accept(addUser('U'), token), 400, INVALID);
++    },
++  );
++
++  it('extra fields are refused with the same answer', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    await expectUnchanged(() => request(app).post('/api/invitations/accept').set(as(alice)).send({ token, role: 'owner' }), 400, INVALID);
++  });
++
++  it('a malformed JSON body carrying the token is not logged', async () => {
++    const token = 'b'.repeat(43);
++    const res = await request(app).post('/api/invitations/accept').set(as(addUser('U'))).set('Content-Type', 'application/json').send(`{"token":"${token}"`);
++    expect(res.status).toBe(400);
++    expect(JSON.stringify(res.body) + output.join('\n')).not.toContain(token);
++  });
++
++  it('an active member is not changed and the invitation is not used: an owner opening a link stays owner', async () => {
++    const w = world();
++    const token = await invitedToken(w, w.owner);
++    const res = await accept(w.owner, token);
++    expect([res.status, res.body.alreadyMember, res.body.project.role]).toEqual([200, true, 'owner']);
++    expect(rowOf(w, w.owner)!.role).toBe('owner');
++    expect(store.invites[0].status).toBe('pending');
++  });
++
++  it.each([
++    ['revoked', { status: 'revoked' }],
++    ['expired', { expiresAt: new Date(0) }],
++    ['used by someone else', { status: 'accepted', acceptedBy: nextId() }],
++  ])('being a member already does not make a %s invitation answer success', async (_label, extra) => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    addMember(w.target, alice, 'member');
++    Object.assign(store.invites[0], extra);
++    await expectUnchanged(() => accept(alice, token), 400, INVALID);
++  });
++
++  it('archived: a distinct error to the rightful invitee only, nothing consumed', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    w.target.status = 'archived';
++    await expectUnchanged(() => accept(addUser('Bob'), token), 400, INVALID);
++    await expectUnchanged(() => accept(alice, token), 409, { code: 'PROJECT_ARCHIVED', message: 'This project is archived and read only' });
++    w.target.status = 'active';
++    await accept(alice, token).expect(200);
++  });
++
++  it('25 members: the 25th joins, the 26th is told the project is full and keeps the invitation; ended rows do not count', async () => {
++    const w = world();
++    const rows = Array.from({ length: 23 }, (_, i) => addMember(w.target, addUser(`M${i}`), 'member'));
++    addMember(w.target, addUser('Left'), 'member', 'left');
++    addMember(w.target, addUser('Gone'), 'member', 'removed');
++    const [alice, bob] = [addUser('Alice'), addUser('Bob')];
++    const a = await invitedToken(w, alice);
++    const b = await invitedToken(w, bob);
++    await accept(alice, a).expect(200);
++    await expectUnchanged(() => accept(addUser('Eve'), b), 400, INVALID);
++    await expectUnchanged(() => accept(bob, b), 409, { code: 'MEMBER_LIMIT_REACHED', message: 'This project already has 25 members' });
++    rows[0].status = 'left';
++    await accept(bob, b).expect(200);
++  });
++
++  it('if consuming the invitation fails, no membership is left behind', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    store.fault.inviteConsume = true;
++    const before = snapshot();
++    expect((await accept(alice, token)).status).toBe(500);
++    expect(snapshot()).toBe(before);
++    expect(output.join('\n')).not.toContain(token);
++    store.fault.inviteConsume = false;
++    await accept(alice, token).expect(200);
++  });
++
++  it('if the membership write fails, the invitation is not consumed', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    store.fault.memberCreate = true;
++    expect((await accept(alice, token)).status).toBe(500);
++    expect(store.invites[0].status).toBe('pending');
++  });
++
++  it('a transaction the driver runs again ends the same way', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    store.transactions.length = 0;
++    store.fault.transientOnce = true;
++    const res = await accept(alice, token);
++    expect([res.status, res.body.alreadyMember]).toEqual([200, false]);
++    expect(store.transactions.map((t) => t.outcome)).toEqual(['aborted', 'committed']);
++    expect(store.members.filter((m) => m.userId === alice._id)).toHaveLength(1);
++  });
++
++  it.each([
++    ['revoked', () => { store.invites[0].status = 'revoked'; }],
++    ['rotated by a resend', () => { store.invites[0].tokenHash = 'newer'; }],
++  ])('an invitation %s after the first lookup is refused: the transaction decides on its own read', async (_label, change) => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    store.hooks.beforeTransaction = change;
++    const res = await accept(alice, token);
++    expect([res.status, res.body]).toEqual([400, INVALID]);
++    expect(rowOf(w, alice)).toBeUndefined();
++  });
++
++  it('on a standalone database: 503, nothing written, and the log says why without the token', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    store.fault.standalone = true;
++    await expectUnchanged(() => accept(alice, token), 503, { code: 'TRANSACTIONS_UNAVAILABLE', message: 'This change is not available on this server' });
++    expect(output.join('\n')).toContain('replica set');
++    expect(output.join('\n')).not.toContain(token);
++  });
++});
++
++describe('an old invitation never brings back someone who left or was removed', () => {
++  /** A member who also holds an unused invitation. */
++  const memberWithSpare = async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const spare = await invitedToken(w, alice);
++    const row = addMember(w.target, alice, 'member');
++    return { w, alice, spare, row };
++  };
++
++  it.each(['removed', 'left'] as const)('%s: the pending invitation is revoked in the same transaction', async (how) => {
++    const { w, alice, spare, row } = await memberWithSpare();
++    const elsewhere = addInvite(world().target, alice.email);
++    const someoneElse = addInvite(w.target, 'other@x.test');
++    store.transactions.length = 0;
++    await (how === 'removed' ? remove(w, alice) : leave(w, alice)).expect(204);
++    expect(row).toMatchObject({ status: how, endedAt: expect.any(Date) });
++    expect(store.invites[0].status).toBe('revoked');
++    expect([elsewhere.status, someoneElse.status]).toEqual(['pending', 'pending']);
++    expect(store.transactions).toHaveLength(1);
++    expect(store.transactions[0].ops).toEqual(expect.arrayContaining(['ProjectMember.updateOne', 'ProjectInvite.updateMany']));
++    await expectUnchanged(() => accept(alice, spare), 400, INVALID);
++  });
++
++  it('even a pending invitation that escaped revocation is refused if issued at or before the exit', async () => {
++    const { w, alice, spare, row } = await memberWithSpare();
++    await remove(w, alice).expect(204);
++    store.invites[0].status = 'pending';
++    for (const issuedAt of [new Date(row.endedAt.getTime() - 1), new Date(row.endedAt.getTime())]) {
++      store.invites[0].issuedAt = issuedAt;
++      await expectUnchanged(() => accept(alice, spare), 400, INVALID);
++    }
++  });
++
++  it('a departed row without an end time is refused', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    addMember(w.target, alice, 'member', 'removed');
++    const token = await invitedToken(w, alice);
++    await expectUnchanged(() => accept(alice, token), 400, INVALID);
++  });
++
++  it('the used invitation of a removed member does not work again', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const token = await invitedToken(w, alice);
++    await accept(alice, token).expect(200);
++    await remove(w, alice).expect(204);
++    await expectUnchanged(() => accept(alice, token), 400, INVALID);
++  });
++
++  it('an invitation sent afterwards reactivates the same row, as a member, even for a former owner', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const row = addMember(w.target, alice, 'member');
++    await transfer(w, alice._id).expect(204);
++    await transfer(w, w.owner._id, alice).expect(204);
++    await remove(w, alice).expect(204);
++    row.role = 'owner';
++    row.endedAt = new Date(Date.now() - 1000);
++    const token = await invitedToken(w, alice);
++    await accept(alice, token).expect(200);
++    expect(rowOf(w, alice)).toBe(row);
++    expect(row).toMatchObject({ role: 'member', status: 'active' });
++    expect('endedAt' in row).toBe(false);
++    expect(owners(w)).toEqual([w.owner._id]);
++  });
++});
++
++describe('leaving and removing', () => {
++  const NOT_FOUND = { message: 'Project not found' };
++  const OWNER_CANNOT_LEAVE = { code: 'OWNER_CANNOT_LEAVE', message: 'Transfer ownership to another member before leaving' };
++
++  it('a member leaves, also from an archived project, and loses access at once', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    addMember(w.target, alice, 'member');
++    w.target.status = 'archived';
++    await leave(w, alice).expect(204);
++    await expectUnchanged(() => leave(w, alice), 404, NOT_FOUND);
++    expect((await request(app).get(w.base).set(as(alice))).status).toBe(404);
++  });
++
++  it('the owner cannot leave', async () => {
++    const w = world();
++    await expectUnchanged(() => leave(w, w.owner), 409, OWNER_CANNOT_LEAVE);
++  });
++
++  it('a member made owner just before leaving still cannot leave', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const row = addMember(w.target, alice, 'member');
++    store.hooks.beforeTransaction = () => {
++      rowOf(w, w.owner)!.role = 'member';
++      row.role = 'owner';
++    };
++    const res = await leave(w, alice);
++    expect([res.status, res.body]).toEqual([409, OWNER_CANNOT_LEAVE]);
++    expect(row.status).toBe('active');
++  });
++
++  it('removing twice succeeds and keeps the first end time', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const row = addMember(w.target, alice, 'member');
++    await remove(w, alice).expect(204);
++    const ended = row.endedAt;
++    await remove(w, alice).expect(204);
++    expect(row.endedAt).toBe(ended);
++  });
++
++  it.each(['removed', 'left'] as const)(
++    'removing someone already %s revokes the invitation sent since, and leaves their row as it was',
++    async (how) => {
++      const w = world();
++      const alice = addUser('Alice');
++      const row = addMember(w.target, alice, 'member');
++      await (how === 'removed' ? remove(w, alice) : leave(w, alice)).expect(204);
++      row.endedAt = new Date(Date.now() - 1000);
++      const token = await invitedToken(w, alice);
++      const elsewhere = addInvite(world().target, alice.email);
++      const someoneElse = addInvite(w.target, 'other@x.test');
++      const before = { ...row };
++      store.transactions.length = 0;
++
++      await remove(w, alice).expect(204);
++      expect(row).toEqual(before);
++      expect(store.invites[0]).toMatchObject({ status: 'revoked', revokedAt: expect.any(Date) });
++      expect([elsewhere.status, someoneElse.status]).toEqual(['pending', 'pending']);
++      expect(store.transactions.map((t) => t.outcome)).toEqual(['committed']);
++      await expectUnchanged(() => accept(alice, token), 400, INVALID);
++    },
++  );
++
++  it('a repeated removal is refused to a caller who stopped being owner after the route check', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    addMember(w.target, alice, 'member', 'removed');
++    const spare = addInvite(w.target, alice.email);
++    store.hooks.beforeTransaction = () => { rowOf(w, w.owner)!.role = 'member'; };
++    expect((await remove(w, alice)).status).toBe(403);
++    expect(spare.status).toBe('pending');
++  });
++
++  it('an owner cannot remove themself; strangers, members of other projects and bad ids are 404 and revoke nothing', async () => {
++    const w = world();
++    await expectUnchanged(() => remove(w, w.owner), 409, { code: 'CANNOT_REMOVE_SELF', message: 'You cannot remove yourself' });
++    const stranger = addUser('Stranger');
++    const elsewhere = addUser('Elsewhere');
++    const theirs = addProject(addUser('Other'));
++    addMember(theirs, elsewhere, 'member');
++    // Invitations to people who never belonged here are revoked by id, not through removal.
++    addInvite(w.target, stranger.email);
++    addInvite(w.target, elsewhere.email);
++    for (const target of [stranger, elsewhere, { _id: 'nonsense' }]) {
++      await expectUnchanged(() => remove(w, target), 404, { message: 'Member not found' });
++    }
++  });
++
++  // The transaction checks permission again; this shows the route's own check is there too.
++  it.each(['active', 'archived'] as const)('a member is refused remove and transfer on a %s project before any transaction starts', async (status) => {
++    const w = world();
++    const [alice, bob] = [addUser('Alice'), addUser('Bob')];
++    addMember(w.target, alice, 'member');
++    addMember(w.target, bob, 'member');
++    w.target.status = status;
++    expect((await remove(w, bob, alice)).status).toBe(403);
++    expect((await transfer(w, bob._id, alice)).status).toBe(403);
++    expect(store.transactions).toEqual([]);
++  });
++
++  it.each([
++    ['demoted', 'member', 'active', 403],
++    ['removed', 'owner', 'removed', 404],
++  ] as const)('a caller %s after the route check is refused inside the transaction', async (_label, role, status, expected) => {
++    const w = world();
++    const alice = addUser('Alice');
++    const row = addMember(w.target, alice, 'member');
++    store.hooks.beforeTransaction = () => Object.assign(rowOf(w, w.owner)!, { role, status });
++    expect((await remove(w, alice)).status).toBe(expected);
++    expect(row.status).toBe('active');
++  });
++
++  it('a project archived after the route check: 409, nothing removed', async () => {
++    const w = world();
++    const alice = addUser('Alice');
++    const row = addMember(w.target, alice, 'member');
++    store.hooks.beforeTransaction = () => { w.target.status = 'archived'; };
++    expect((await remove(w, alice)).body.code).toBe('PROJECT_ARCHIVED');
++    expect(row.status).toBe('active');
++  });
++});
++
++describe('ownership transfer', () => {
++  const pair = () => {
++    const w = world();
++    const alice = addUser('Alice');
++    addMember(w.target, alice, 'member');
++    return { w, alice };
++  };
++
++  it('swaps both roles in one transaction; the new roles apply to the next request', async () => {
++    const { w, alice } = pair();
++    await transfer(w, alice._id).expect(204);
++    expect(owners(w)).toEqual([alice._id]);
++    expect(rowOf(w, w.owner)).toMatchObject({ role: 'member', status: 'active' });
++    expect(store.transactions).toHaveLength(1);
++    expect(store.transactions[0].ops.filter((o) => o === 'ProjectMember.updateOne')).toHaveLength(2);
++    expect((await transfer(w, alice._id)).status).toBe(403);
++    await leave(w, w.owner).expect(204);
++  });
++
++  it('to someone who is not an active member: 404 and the caller is still the owner', async () => {
++    const w = world();
++    const removed = addUser('Removed');
++    addMember(w.target, removed, 'member', 'removed');
++    for (const target of [removed, addUser('Stranger')]) {
++      await expectUnchanged(() => transfer(w, target._id), 404, { message: 'Member not found' });
++    }
++    expect(owners(w)).toEqual([w.owner._id]);
++  });
++
++  it('to yourself: 409', async () => {
++    const w = world();
++    await expectUnchanged(() => transfer(w, w.owner._id.toUpperCase()), 409, { code: 'ALREADY_OWNER', message: 'You already own this project' });
++  });
++
++  it.each([undefined, {}, { userId: 5 }, { userId: 'abc' }, { userId: 'a'.repeat(24), role: 'owner' }])('400 for %j', async (body) => {
++    const w = world();
++    expect((await request(app).post(`${w.base}/transfer-ownership`).set(as(w.owner)).send(body as object)).status).toBe(400);
++    expect(store.transactions).toEqual([]);
++  });
++
++  it('a caller who stopped being owner after the route check changes nothing', async () => {
++    const { w, alice } = pair();
++    const bob = addUser('Bob');
++    const bobRow = addMember(w.target, bob, 'member');
++    store.hooks.beforeTransaction = () => {
++      rowOf(w, w.owner)!.role = 'member';
++      bobRow.role = 'owner';
++    };
++    expect((await transfer(w, alice._id)).status).toBe(403);
++    expect(owners(w)).toEqual([bob._id]);
++  });
++
++  it('does not check the 10 owned project limit', async () => {
++    const { w, alice } = pair();
++    for (let i = 0; i < 10; i += 1) addProject(alice);
++    await transfer(w, alice._id).expect(204);
++  });
++
++  it('invitations sent by the former owner stay usable', async () => {
++    const { w, alice } = pair();
++    const carol = addUser('Carol');
++    const token = await invitedToken(w, carol);
++    await transfer(w, alice._id).expect(204);
++    await leave(w, w.owner).expect(204);
++    await accept(carol, token).expect(200);
++  });
++});
+diff --git a/halotasks-server/tests/projectTransactions.standalone.realmongo.test.ts b/halotasks-server/tests/projectTransactions.standalone.realmongo.test.ts
+new file mode 100644
+index 0000000..64757a8
+--- /dev/null
++++ b/halotasks-server/tests/projectTransactions.standalone.realmongo.test.ts
+@@ -0,0 +1,34 @@
++import mongoose from 'mongoose';
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++import { MongoMemoryServer } from 'mongodb-memory-server';
++import Project from '../src/models/Project.model';
++import { TransactionsUnavailableError, withProjectLock } from '../src/services/membershipTransaction';
++
++// P3: what a REAL standalone mongod (no replica set) makes of a membership transaction. Only a database and the real driver
++// can show the error's shape. Needs a MongoDB binary like the other *.realmongo tests.
++
++let mongoServer: MongoMemoryServer;
++
++beforeAll(async () => {
++  mongoServer = await MongoMemoryServer.create();
++  await mongoose.connect(mongoServer.getUri());
++  await Project.init();
++}, 120_000);
++afterAll(async () => {
++  await mongoose.disconnect();
++  await mongoServer?.stop();
++});
++
++describe('real standalone MongoDB', () => {
++  it('refuses a membership transaction as TransactionsUnavailableError, writing nothing', async () => {
++    const project = await Project.create({ name: 'P', createdBy: new mongoose.Types.ObjectId() });
++    let ran = false;
++    await expect(
++      withProjectLock(String(project._id), async () => {
++        ran = true;
++      }),
++    ).rejects.toBeInstanceOf(TransactionsUnavailableError);
++    expect(ran).toBe(false);
++    expect((await Project.findById(project._id).lean())?.membershipRevision).toBe(0);
++  });
++});
+diff --git a/halotasks-server/tests/projects.flag.test.ts b/halotasks-server/tests/projects.flag.test.ts
+index c857930..bac2825 100644
+--- a/halotasks-server/tests/projects.flag.test.ts
++++ b/halotasks-server/tests/projects.flag.test.ts
+@@ -27,7 +27,7 @@ async function appWithFlag(value: string | undefined): Promise<Express> {
+   if (value === undefined) delete process.env.PROJECTS_ENABLED;
+   else process.env.PROJECTS_ENABLED = value;
+ 
+-  for (const name of ['Project', 'ProjectMember']) {
++  for (const name of ['Project', 'ProjectMember', 'ProjectInvite']) {
+     vi.doMock(`../src/models/${name}.model`, () => {
+       loaded.push(name);
+       return { default: {} };
+@@ -80,10 +80,18 @@ const PATHS: Array<['get' | 'post' | 'patch' | 'put' | 'delete', string]> = [
+   ['post', `/api/projects/${ID}/unarchive`],
+   ['get', `/api/projects/${ID}/members`],
+   ['get', '/api/projects/not-an-id/anything/else'],
++  ['post', `/api/projects/${ID}/invitations`],
++  ['get', `/api/projects/${ID}/invitations`],
++  ['delete', `/api/projects/${ID}/invitations/${ID}`],
++  ['post', `/api/projects/${ID}/leave`],
++  ['delete', `/api/projects/${ID}/members/${ID}`],
++  ['post', `/api/projects/${ID}/transfer-ownership`],
++  ['post', '/api/invitations/accept'],
++  ['get', '/api/invitations'],
+ ];
+ 
+ describe.each([undefined, '', 'false', 'TRUE', '1', 'yes', ' true', 'true '])('PROJECTS_ENABLED=%j', (value) => {
+-  it('every /api/projects path is the standard unknown-route 404, signed in or not, and no project code is loaded', async () => {
++  it('every project and invitation path is the standard unknown-route 404, signed in or not, and no project code is loaded', async () => {
+     const app = await appWithFlag(value);
+     const token = jwt.sign({ userId: ID, email: 'a@x.test', name: 'A', tv: 0 }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+ 
+@@ -108,7 +116,8 @@ describe('PROJECTS_ENABLED="true"', () => {
+     const app = await appWithFlag('true');
+     const res = await request(app).get('/api/projects');
+     expect(res.status).toBe(401);
+-    expect(loaded.sort()).toEqual(['Project', 'ProjectMember', 'service']);
++    expect((await request(app).post('/api/invitations/accept').send({ token: 'x' })).status).toBe(401);
++    expect(loaded.sort()).toEqual(['Project', 'ProjectInvite', 'ProjectMember', 'service']);
+   });
+ 
+   it('an unknown path under /api/projects still ends in the standard 404 for a signed-in user', async () => {
+diff --git a/halotasks-server/tests/projects.routes.test.ts b/halotasks-server/tests/projects.routes.test.ts
+index 6693858..3d7cb25 100644
+--- a/halotasks-server/tests/projects.routes.test.ts
++++ b/halotasks-server/tests/projects.routes.test.ts
+@@ -2,7 +2,10 @@ import jwt from 'jsonwebtoken';
+ import request from 'supertest';
+ import type { Express, RequestHandler } from 'express';
+ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+-import { addMember, addProject, addUser, nextId, ProjectDouble, ProjectMemberDouble, resetStore, store, UserDouble, type Row } from './helpers/projectDoubles';
++import {
++  addInvite, addMember, addProject, addUser, nextId, ProjectDouble, ProjectInviteDouble, ProjectMemberDouble, resetStore,
++  startSessionDouble, store, UserDouble, type Row,
++} from './helpers/projectDoubles';
+ import { TEST_JWT_SECRET as SECRET } from './testConfig';
+ 
+ // Issue #70: /api/projects against the REAL app (flag on, requireAuth, limiter, middleware, controller, service) with
+@@ -26,9 +29,14 @@ beforeAll(async () => {
+   delete process.env.MCP_ENABLED;
+   vi.doMock('../src/models/Project.model', () => ({ default: ProjectDouble }));
+   vi.doMock('../src/models/ProjectMember.model', () => ({ default: ProjectMemberDouble }));
++  vi.doMock('../src/models/ProjectInvite.model', () => ({ default: ProjectInviteDouble }));
+   vi.doMock('../src/models/User.model', () => ({ default: UserDouble }));
+   for (const model of ['Task', 'CompletionRecord', 'DayHistory']) vi.doMock(`../src/models/${model}.model`, () => ({ default: {} }));
+   app = ((await import('../src/app.js')) as unknown as { default: Express }).default;
++  const mongoose = (await import('mongoose')).default;
++  vi.spyOn(mongoose, 'startSession').mockImplementation(startSessionDouble as never);
++  (await import('../src/services/emailService.js')).setEmailService({ isConfigured: () => true, send: async () => ({ status: 'sent', provider: 'smtp' }) });
++  process.env.APP_BASE_URL = 'http://localhost:5173';
+   projectRouter = (await import('../src/routes/project.routes.js')).projectRouter as unknown as typeof projectRouter;
+   requireAuth = (await import('../src/middleware/auth.middleware.js')).requireAuth as unknown as RequestHandler;
+   resetAllRateLimiters = (await import('../src/middleware/rateLimit.js')).resetAllRateLimiters;
+@@ -46,7 +54,14 @@ beforeEach(() => {
+   resetStore();
+   resetAllRateLimiters();
+ });
+-afterEach(() => vi.restoreAllMocks());
++// Not restoreAllMocks: the startSession double must stay for the whole file.
++const spies: Array<{ mockRestore: () => void }> = [];
++afterEach(() => spies.splice(0).forEach((spy) => spy.mockRestore()));
++const muteErrors = () => {
++  const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
++  spies.push(spy);
++  return spy;
++};
+ 
+ const sign = (user: Row, extra: Row = {}) =>
+   jwt.sign({ userId: user._id, email: user.email, name: user.name, tv: user.tokenVersion, ...extra }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+@@ -60,9 +75,13 @@ const call = (method: Method, url: string, user?: Row, body?: object) => {
+ };
+ 
+ const NOT_FOUND = { message: 'Project not found' };
+-const WRITE_CALLS = ['Project.create', 'Project.findOneAndUpdate', 'ProjectMember.create'];
++// 'Project.lock' is not listed: a refused transaction takes the lock and rolls it back, which the snapshot shows.
++const WRITE_CALLS = [
++  'Project.create', 'Project.findOneAndUpdate', 'ProjectMember.create', 'ProjectMember.updateOne', 'ProjectInvite.create',
++  'ProjectInvite.findOneAndUpdate', 'ProjectInvite.updateOne', 'ProjectInvite.updateMany',
++];
+ const writes = () => store.calls.filter((entry) => WRITE_CALLS.includes(entry));
+-const snapshot = () => JSON.stringify([store.projects, store.members]);
++const snapshot = () => JSON.stringify([store.projects, store.members, store.invites]);
+ 
+ // ── The isolation matrix ────────────────────────────────────────────────────────────────────────
+ // Every route on the router must be listed in exactly one of the two tables (checked by introspection below).
+@@ -74,15 +93,32 @@ const COLLECTION_ROUTES: Array<{ method: Method; path: string; body?: object }>
+ ];
+ 
+ type Expected = { active: number; archived: number };
+-const PROJECT_ROUTES: Array<{ method: Method; path: string; body?: object; owner: Expected; member: Expected }> = [
++/** Ids a route can point at: another member of the same project, and a pending invitation of it. */
++type Targets = { otherId: string; inviteId: string };
++const PROJECT_ROUTES: Array<{
++  method: Method;
++  path: string;
++  body?: object | ((targets: Targets) => object);
++  /** The `code` of a 409, when it is not PROJECT_ARCHIVED. */
++  conflict?: string;
++  owner: Expected;
++  member: Expected;
++}> = [
+   { method: 'get', path: '/:projectId', owner: { active: 200, archived: 200 }, member: { active: 200, archived: 200 } },
+   { method: 'patch', path: '/:projectId', body: { name: 'Renamed' }, owner: { active: 200, archived: 409 }, member: { active: 403, archived: 403 } },
+   { method: 'post', path: '/:projectId/archive', owner: { active: 200, archived: 200 }, member: { active: 403, archived: 403 } },
+   { method: 'post', path: '/:projectId/unarchive', owner: { active: 200, archived: 200 }, member: { active: 403, archived: 403 } },
+   { method: 'get', path: '/:projectId/members', owner: { active: 200, archived: 200 }, member: { active: 200, archived: 200 } },
++  { method: 'post', path: '/:projectId/invitations', body: { email: 'new@x.test' }, owner: { active: 201, archived: 409 }, member: { active: 403, archived: 403 } },
++  { method: 'get', path: '/:projectId/invitations', owner: { active: 200, archived: 409 }, member: { active: 403, archived: 403 } },
++  { method: 'delete', path: '/:projectId/invitations/:inviteId', owner: { active: 204, archived: 409 }, member: { active: 403, archived: 403 } },
++  { method: 'post', path: '/:projectId/leave', conflict: 'OWNER_CANNOT_LEAVE', owner: { active: 409, archived: 409 }, member: { active: 204, archived: 204 } },
++  { method: 'delete', path: '/:projectId/members/:userId', owner: { active: 204, archived: 409 }, member: { active: 403, archived: 403 } },
++  { method: 'post', path: '/:projectId/transfer-ownership', body: (t) => ({ userId: t.otherId }), owner: { active: 204, archived: 409 }, member: { active: 403, archived: 403 } },
+ ];
+ 
+-const urlFor = (path: string, id: string) => `/api/projects${path.replace(':projectId', id)}`;
++const urlFor = (path: string, id: string, targets: Targets = { otherId: nextId(), inviteId: nextId() }) =>
++  `/api/projects${path.replace(':projectId', id).replace(':userId', targets.otherId).replace(':inviteId', targets.inviteId)}`;
+ 
+ describe('the matrix covers the whole router', () => {
+   it('every mounted route is listed, and nothing but requireAuth is mounted outside a route', () => {
+@@ -105,11 +141,15 @@ describe('the matrix covers the whole router', () => {
+   });
+ });
+ 
+-describe.each([...COLLECTION_ROUTES, ...PROJECT_ROUTES])('anonymous: $method $path', ({ method, path, body }) => {
++const bodyOf = (body: object | ((targets: Targets) => object) | undefined, targets: Targets = { otherId: nextId(), inviteId: nextId() }) =>
++  typeof body === 'function' ? body(targets) : body;
++
++describe.each([...COLLECTION_ROUTES, ...PROJECT_ROUTES])('anonymous: $method $path', ({ method, path, body: routeBody }) => {
+   it('401 without a token, with a bad token and with a revoked session; no project model is read', async () => {
+     const owner = addUser('Owner');
+     const target = addProject(owner);
+     const url = urlFor(path, target._id);
++    const body = bodyOf(routeBody);
+     const stale = as(owner);
+     owner.tokenVersion = 1;
+ 
+@@ -120,13 +160,19 @@ describe.each([...COLLECTION_ROUTES, ...PROJECT_ROUTES])('anonymous: $method $pa
+   });
+ });
+ 
+-describe.each(PROJECT_ROUTES)('isolation: $method $path', ({ method, path, body, owner: ownerWants, member: memberWants }) => {
++describe.each(PROJECT_ROUTES)('isolation: $method $path', ({ method, path, body: routeBody, conflict, owner: ownerWants, member: memberWants }) => {
++  // Real targets, so that only authorization stands between a caller and the change.
++  let body: object | undefined;
+   const world = (status: 'active' | 'archived') => {
+     const owner = addUser('Owner');
+     const target = addProject(owner, { status });
+     const member = addUser('Member');
+     addMember(target, member, 'member');
+-    return { owner, member, target, url: urlFor(path, target._id) };
++    const other = addUser('Other');
++    addMember(target, other, 'member');
++    const targets = { otherId: other._id as string, inviteId: addInvite(target, 'pending@x.test')._id as string };
++    body = bodyOf(routeBody, targets);
++    return { owner, member, target, url: urlFor(path, target._id, targets) };
+   };
+ 
+   const expectHidden = async (user: Row, url: string) => {
+@@ -166,7 +212,7 @@ describe.each(PROJECT_ROUTES)('isolation: $method $path', ({ method, path, body,
+   });
+ 
+   it.each(['%', '%ff', '%zz', '%E0%A4%A'])('undecodable id %j: the same 404 once signed in, 401 before, and nothing is logged', async (id) => {
+-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
++    const logged = muteErrors();
+     const { owner } = world('active');
+     await expectHidden(owner, urlFor(path, id));
+     expect((await call(method, urlFor(path, id), undefined, body)).status).toBe(401);
+@@ -191,7 +237,7 @@ describe.each(PROJECT_ROUTES)('isolation: $method $path', ({ method, path, body,
+     const res = await call(method, w.url, w[role], body);
+     expect(res.status).toBe(expected);
+     if (expected === 403) expect(res.body.code).toBe('FORBIDDEN');
+-    if (expected === 409) expect(res.body.code).toBe('PROJECT_ARCHIVED');
++    if (expected === 409) expect(res.body.code).toBe(conflict ?? 'PROJECT_ARCHIVED');
+     if (expected >= 400) {
+       expect(writes()).toEqual([]);
+       expect(snapshot()).toBe(before);
+@@ -244,7 +290,7 @@ describe('membership is read on every request, never from the token', () => {
+   });
+ 
+   it('a failed membership lookup fails closed with 500', async () => {
+-    vi.spyOn(console, 'error').mockImplementation(() => {});
++    muteErrors();
+     const owner = addUser('Owner');
+     const target = addProject(owner);
+     store.fault.memberRead = true;
+@@ -275,7 +321,7 @@ describe('POST /api/projects', () => {
+   });
+ 
+   it('if the membership write fails, the project left behind is unreachable and unlisted, and does not use up the limit', async () => {
+-    vi.spyOn(console, 'error').mockImplementation(() => {});
++    muteErrors();
+     const user = addUser('Owner');
+     store.fault.memberCreate = true;
+     expect((await call('post', '/api/projects', user, { name: 'Orphan' })).status).toBe(500);
+diff --git a/halotasks-server/tests/projects.structure.test.ts b/halotasks-server/tests/projects.structure.test.ts
+index 1e590fd..651158a 100644
+--- a/halotasks-server/tests/projects.structure.test.ts
++++ b/halotasks-server/tests/projects.structure.test.ts
+@@ -2,6 +2,7 @@ import fs from 'node:fs';
+ import path from 'node:path';
+ import { describe, expect, it } from 'vitest';
+ import Project from '../src/models/Project.model';
++import ProjectInvite from '../src/models/ProjectInvite.model';
+ import ProjectMember from '../src/models/ProjectMember.model';
+ 
+ // Issue #70: what can be checked without a database — the declared schemas and indexes, and the personal/project boundary
+@@ -14,13 +15,21 @@ const OTHER = '665f1c2e9b1e8a00000000b2';
+ const PROJECT_FILES = [
+   'config/projectLimits.ts',
+   'controllers/project.controller.ts',
++  'controllers/projectMembership.controller.ts',
+   'middleware/projectAccess.middleware.ts',
++  'models/ProjectInvite.model.ts',
+   'models/Project.model.ts',
+   'models/ProjectMember.model.ts',
++  'routes/invitation.routes.ts',
+   'routes/project.routes.ts',
++  'services/membershipTransaction.ts',
++  'services/projectInvites.ts',
++  'services/projectMembership.ts',
+   'services/projects.ts',
+   'utils/projectPermissions.ts',
+   'utils/projectValidators.ts',
++  'utils/inviteToken.ts',
++  'utils/invitationMessage.ts',
+ ];
+ 
+ const listFiles = (dir: string): string[] =>
+@@ -30,18 +39,25 @@ const importsOf = (file: string) => [...fs.readFileSync(file, 'utf8').matchAll(/
+ describe('personal / project boundary', () => {
+   it.each(PROJECT_FILES)('%s imports no personal task, history, Growth, reminder or push code', (file) => {
+     const banned = /Task\.model|CompletionRecord|DayHistory|EmailDelivery|tree|task|completion|history|email|push|mcp/i;
+-    expect(importsOf(path.join(src, file)).filter((target) => banned.test(target))).toEqual([]);
++    // One exception (D11): invitations are delivered by the shared e-mail service, from the invitation service only.
++    const allowed = file === 'services/projectInvites.ts' ? ['./emailService'] : [];
++    expect(importsOf(path.join(src, file)).filter((target) => banned.test(target) && !allowed.includes(target))).toEqual([]);
+   });
+ 
+   it('outside the project files, only app.ts refers to project code, and only through the lazy router load', () => {
+-    const projectModule = /Project(Member)?\.model|services\/projects|project\.(routes|controller)|projectAccess|projectPermissions|projectValidators|projectLimits/;
++    const projectModule = /Project(Member|Invite)?\.model|services\/(projects|projectInvites|projectMembership|membershipTransaction)|(project|invitation)\.routes|(project|projectMembership)\.controller|projectAccess|projectPermissions|projectValidators|projectLimits|inviteToken|invitationMessage/;
+     const offenders = listFiles(src)
+       .map((file) => path.relative(src, file).split(path.sep).join('/'))
+       .filter((file) => !PROJECT_FILES.includes(file))
+       .flatMap((file) => importsOf(path.join(src, file)).filter((t) => projectModule.test(t)).map((t) => `${file} -> ${t}`));
+     // the import(), its type, and the require() fallback for `npm run dev`: all inside the flag check
+-    expect([...new Set(offenders)].sort()).toEqual(['app.ts -> ./routes/project.routes', 'app.ts -> ./routes/project.routes.js']);
+-    expect(fs.readFileSync(path.join(src, 'app.ts'), 'utf8')).not.toMatch(/^import .*project\.routes/m);
++    expect([...new Set(offenders)].sort()).toEqual([
++      'app.ts -> ./routes/invitation.routes',
++      'app.ts -> ./routes/invitation.routes.js',
++      'app.ts -> ./routes/project.routes',
++      'app.ts -> ./routes/project.routes.js',
++    ]);
++    expect(fs.readFileSync(path.join(src, 'app.ts'), 'utf8')).not.toMatch(/^import .*(project|invitation)\.routes/m);
+   });
+ });
+ 
+@@ -51,11 +67,24 @@ describe('declared schema', () => {
+   it('ProjectMember: unique (projectId, userId), and (userId, status)', () => {
+     expect(indexes).toContainEqual([{ projectId: 1, userId: 1 }, true]);
+     expect(indexes).toContainEqual([{ userId: 1, status: 1 }, false]);
++    expect(ProjectMember.schema.indexes()).toContainEqual([
++      { projectId: 1 },
++      expect.objectContaining({ unique: true, partialFilterExpression: { role: 'owner', status: 'active' } }),
++    ]);
+   });
+ 
+-  it('Project has no userId, and neither model carries task, invite or activity fields', () => {
+-    expect(Object.keys(Project.schema.paths).sort()).toEqual(['__v', '_id', 'archivedAt', 'createdAt', 'createdBy', 'description', 'name', 'status', 'updatedAt']);
+-    expect(Object.keys(ProjectMember.schema.paths).sort()).toEqual(['__v', '_id', 'createdAt', 'joinedAt', 'projectId', 'role', 'status', 'updatedAt', 'userId']);
++  it('ProjectInvite: unique token hash, one pending per (project, email), no token or role field', () => {
++    const declared = ProjectInvite.schema.indexes();
++    expect(declared).toContainEqual([{ tokenHash: 1 }, expect.objectContaining({ unique: true })]);
++    expect(declared).toContainEqual([{ projectId: 1, email: 1 }, expect.objectContaining({ unique: true, partialFilterExpression: { status: 'pending' } })]);
++    expect(Object.keys(ProjectInvite.schema.paths).sort()).toEqual([
++      '__v', '_id', 'acceptedAt', 'acceptedBy', 'createdAt', 'email', 'expiresAt', 'invitedBy', 'issuedAt', 'projectId', 'revokedAt', 'status', 'tokenHash', 'updatedAt',
++    ]);
++  });
++
++  it('Project has no userId, and neither model carries task or activity fields', () => {
++    expect(Object.keys(Project.schema.paths).sort()).toEqual(['__v', '_id', 'archivedAt', 'createdAt', 'createdBy', 'description', 'membershipRevision', 'name', 'status', 'updatedAt']);
++    expect(Object.keys(ProjectMember.schema.paths).sort()).toEqual(['__v', '_id', 'createdAt', 'endedAt', 'joinedAt', 'projectId', 'role', 'status', 'updatedAt', 'userId']);
+   });
+ 
+   const errorsOf = async (document: { validate: () => Promise<void> }) =>

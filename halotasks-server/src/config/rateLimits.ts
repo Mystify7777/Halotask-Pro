@@ -57,6 +57,17 @@ export const RATE_LIMITS = {
   // projects a failed create can leave behind. The ownership limit (config/projectLimits.ts) is a separate bound.
   projectCreateUser: { windowMs: 60 * MINUTE, max: 20 },
 
+  // Project invitations (P3). Each one sends mail to an address the caller chose, and registration does not verify email,
+  // so every attempt counts. The recipient bucket is per (sender, address): keyed on the address alone, one account could
+  // stop everybody else from inviting that person.
+  projectInviteUser: { windowMs: 60 * MINUTE, max: 20 },
+  projectInviteIp: { windowMs: 60 * MINUTE, max: 60 },
+  projectInviteRecipient: { windowMs: 60 * MINUTE, max: 3 },
+
+  // Accepting an invitation (P3). The token is 256 random bits, so this bounds load, not guessing odds.
+  invitationAcceptUser: { windowMs: 15 * MINUTE, max: 20 },
+  invitationAcceptIp: { windowMs: 15 * MINUTE, max: 60 },
+
   // MCP (Issue #66): an AI client can call tools in tight loops. Per user and per IP, counted per request.
   mcpUser: { windowMs: MINUTE, max: 120 },
   mcpIp: { windowMs: MINUTE, max: 300 },

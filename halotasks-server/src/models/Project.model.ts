@@ -14,6 +14,11 @@ const projectSchema = new Schema(
     status: { type: String, enum: PROJECT_STATUSES, required: true, default: 'active' },
     /** Present only while archived. */
     archivedAt: { type: Date, required: false },
+    /**
+     * The membership lock (P3). Every membership transaction increments it first, so two of them on one project, or one of
+     * them and an archive, cannot both commit from the same view of the project. Never returned by the API.
+     */
+    membershipRevision: { type: Number, required: true, default: 0 },
     /** Attribution only. It grants nothing: authorization never reads it. */
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
   },

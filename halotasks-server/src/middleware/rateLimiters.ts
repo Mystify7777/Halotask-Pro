@@ -1,5 +1,5 @@
 import { RATE_LIMITS } from '../config/rateLimits';
-import { createRateLimiter, emailAndIpKey, emailKey, ipKey, userKey } from './rateLimit';
+import { createRateLimiter, emailAndIpKey, emailKey, ipKey, userAndEmailKey, userKey } from './rateLimit';
 
 // The limiters actually applied to routes. Each is a list of rules from config/rateLimits.ts; the
 // reasoning for the keys is in that file and in docs/context.md.
@@ -44,6 +44,19 @@ export const internalRunLimiter = createRateLimiter([{ ...RATE_LIMITS.internalRu
 
 // Mounted AFTER requireAuth so the user id is available (Issue #70).
 export const projectCreateLimiter = createRateLimiter([{ ...RATE_LIMITS.projectCreateUser, key: userKey }]);
+
+// Mounted AFTER requireAuth and the project permission check (P3), so only someone allowed to invite spends a budget.
+export const projectInviteLimiter = createRateLimiter([
+  { ...RATE_LIMITS.projectInviteUser, key: userKey },
+  { ...RATE_LIMITS.projectInviteIp, key: ipKey },
+  { ...RATE_LIMITS.projectInviteRecipient, key: userAndEmailKey },
+]);
+
+// Mounted AFTER requireAuth (P3).
+export const invitationAcceptLimiter = createRateLimiter([
+  { ...RATE_LIMITS.invitationAcceptUser, key: userKey },
+  { ...RATE_LIMITS.invitationAcceptIp, key: ipKey },
+]);
 
 // Mounted AFTER requireAuth so the user id is available (Issue #66).
 export const mcpLimiter = createRateLimiter([

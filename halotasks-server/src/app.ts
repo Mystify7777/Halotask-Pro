@@ -86,6 +86,20 @@ if (isProjectsEnabled()) {
   app.use('/api/projects', (req, res, next) => {
     loadProjects.then((handler) => handler(req, res, next), next);
   });
+
+  // Accepting an invitation (P3): outside /api/projects because the caller is not a member yet.
+  const loadInvitations = import('./routes/invitation.routes.js')
+    .catch((error: NodeJS.ErrnoException): typeof import('./routes/invitation.routes.js') => {
+      if (error.code !== 'ERR_MODULE_NOT_FOUND' && error.code !== 'MODULE_NOT_FOUND') throw error;
+      return require('./routes/invitation.routes');
+    })
+    .then((module) => module.invitationRouter);
+  loadInvitations.catch((error: unknown) => {
+    console.error('[Projects] The invitation routes could not be loaded:', error instanceof Error ? error.message : error);
+  });
+  app.use('/api/invitations', (req, res, next) => {
+    loadInvitations.then((router) => router(req, res, next), next);
+  });
 }
 
 // ── 404 handler ───────────────────────────────────────────────────────────────────────

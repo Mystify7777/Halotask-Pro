@@ -2,7 +2,10 @@ import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import type { Express, RequestHandler } from 'express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addMember, addProject, addUser, nextId, ProjectDouble, ProjectMemberDouble, resetStore, store, UserDouble, type Row } from './helpers/projectDoubles';
+import {
+  addInvite, addMember, addProject, addUser, nextId, ProjectDouble, ProjectInviteDouble, ProjectMemberDouble, resetStore,
+  startSessionDouble, store, UserDouble, type Row,
+} from './helpers/projectDoubles';
 import { TEST_JWT_SECRET as SECRET } from './testConfig';
 
 // Issue #70: /api/projects against the REAL app (flag on, requireAuth, limiter, middleware, controller, service) with
@@ -26,9 +29,14 @@ beforeAll(async () => {
   delete process.env.MCP_ENABLED;
   vi.doMock('../src/models/Project.model', () => ({ default: ProjectDouble }));
   vi.doMock('../src/models/ProjectMember.model', () => ({ default: ProjectMemberDouble }));
+  vi.doMock('../src/models/ProjectInvite.model', () => ({ default: ProjectInviteDouble }));
   vi.doMock('../src/models/User.model', () => ({ default: UserDouble }));
   for (const model of ['Task', 'CompletionRecord', 'DayHistory']) vi.doMock(`../src/models/${model}.model`, () => ({ default: {} }));
   app = ((await import('../src/app.js')) as unknown as { default: Express }).default;
+  const mongoose = (await import('mongoose')).default;
+  vi.spyOn(mongoose, 'startSession').mockImplementation(startSessionDouble as never);
+  (await import('../src/services/emailService.js')).setEmailService({ isConfigured: () => true, send: async () => ({ status: 'sent', provider: 'smtp' }) });
+  process.env.APP_BASE_URL = 'http://localhost:5173';
   projectRouter = (await import('../src/routes/project.routes.js')).projectRouter as unknown as typeof projectRouter;
   requireAuth = (await import('../src/middleware/auth.middleware.js')).requireAuth as unknown as RequestHandler;
   resetAllRateLimiters = (await import('../src/middleware/rateLimit.js')).resetAllRateLimiters;
@@ -46,7 +54,14 @@ beforeEach(() => {
   resetStore();
   resetAllRateLimiters();
 });
-afterEach(() => vi.restoreAllMocks());
+// Not restoreAllMocks: the startSession double must stay for the whole file.
+const spies: Array<{ mockRestore: () => void }> = [];
+afterEach(() => spies.splice(0).forEach((spy) => spy.mockRestore()));
+const muteErrors = () => {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  spies.push(spy);
+  return spy;
+};
 
 const sign = (user: Row, extra: Row = {}) =>
   jwt.sign({ userId: user._id, email: user.email, name: user.name, tv: user.tokenVersion, ...extra }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
@@ -60,9 +75,13 @@ const call = (method: Method, url: string, user?: Row, body?: object) => {
 };
 
 const NOT_FOUND = { message: 'Project not found' };
-const WRITE_CALLS = ['Project.create', 'Project.findOneAndUpdate', 'ProjectMember.create'];
+// 'Project.lock' is not listed: a refused transaction takes the lock and rolls it back, which the snapshot shows.
+const WRITE_CALLS = [
+  'Project.create', 'Project.findOneAndUpdate', 'ProjectMember.create', 'ProjectMember.updateOne', 'ProjectInvite.create',
+  'ProjectInvite.findOneAndUpdate', 'ProjectInvite.updateOne', 'ProjectInvite.updateMany',
+];
 const writes = () => store.calls.filter((entry) => WRITE_CALLS.includes(entry));
-const snapshot = () => JSON.stringify([store.projects, store.members]);
+const snapshot = () => JSON.stringify([store.projects, store.members, store.invites]);
 
 // ── The isolation matrix ────────────────────────────────────────────────────────────────────────
 // Every route on the router must be listed in exactly one of the two tables (checked by introspection below).
@@ -74,15 +93,32 @@ const COLLECTION_ROUTES: Array<{ method: Method; path: string; body?: object }> 
 ];
 
 type Expected = { active: number; archived: number };
-const PROJECT_ROUTES: Array<{ method: Method; path: string; body?: object; owner: Expected; member: Expected }> = [
+/** Ids a route can point at: another member of the same project, and a pending invitation of it. */
+type Targets = { otherId: string; inviteId: string };
+const PROJECT_ROUTES: Array<{
+  method: Method;
+  path: string;
+  body?: object | ((targets: Targets) => object);
+  /** The `code` of a 409, when it is not PROJECT_ARCHIVED. */
+  conflict?: string;
+  owner: Expected;
+  member: Expected;
+}> = [
   { method: 'get', path: '/:projectId', owner: { active: 200, archived: 200 }, member: { active: 200, archived: 200 } },
   { method: 'patch', path: '/:projectId', body: { name: 'Renamed' }, owner: { active: 200, archived: 409 }, member: { active: 403, archived: 403 } },
   { method: 'post', path: '/:projectId/archive', owner: { active: 200, archived: 200 }, member: { active: 403, archived: 403 } },
   { method: 'post', path: '/:projectId/unarchive', owner: { active: 200, archived: 200 }, member: { active: 403, archived: 403 } },
   { method: 'get', path: '/:projectId/members', owner: { active: 200, archived: 200 }, member: { active: 200, archived: 200 } },
+  { method: 'post', path: '/:projectId/invitations', body: { email: 'new@x.test' }, owner: { active: 201, archived: 409 }, member: { active: 403, archived: 403 } },
+  { method: 'get', path: '/:projectId/invitations', owner: { active: 200, archived: 409 }, member: { active: 403, archived: 403 } },
+  { method: 'delete', path: '/:projectId/invitations/:inviteId', owner: { active: 204, archived: 409 }, member: { active: 403, archived: 403 } },
+  { method: 'post', path: '/:projectId/leave', conflict: 'OWNER_CANNOT_LEAVE', owner: { active: 409, archived: 409 }, member: { active: 204, archived: 204 } },
+  { method: 'delete', path: '/:projectId/members/:userId', owner: { active: 204, archived: 409 }, member: { active: 403, archived: 403 } },
+  { method: 'post', path: '/:projectId/transfer-ownership', body: (t) => ({ userId: t.otherId }), owner: { active: 204, archived: 409 }, member: { active: 403, archived: 403 } },
 ];
 
-const urlFor = (path: string, id: string) => `/api/projects${path.replace(':projectId', id)}`;
+const urlFor = (path: string, id: string, targets: Targets = { otherId: nextId(), inviteId: nextId() }) =>
+  `/api/projects${path.replace(':projectId', id).replace(':userId', targets.otherId).replace(':inviteId', targets.inviteId)}`;
 
 describe('the matrix covers the whole router', () => {
   it('every mounted route is listed, and nothing but requireAuth is mounted outside a route', () => {
@@ -105,11 +141,15 @@ describe('the matrix covers the whole router', () => {
   });
 });
 
-describe.each([...COLLECTION_ROUTES, ...PROJECT_ROUTES])('anonymous: $method $path', ({ method, path, body }) => {
+const bodyOf = (body: object | ((targets: Targets) => object) | undefined, targets: Targets = { otherId: nextId(), inviteId: nextId() }) =>
+  typeof body === 'function' ? body(targets) : body;
+
+describe.each([...COLLECTION_ROUTES, ...PROJECT_ROUTES])('anonymous: $method $path', ({ method, path, body: routeBody }) => {
   it('401 without a token, with a bad token and with a revoked session; no project model is read', async () => {
     const owner = addUser('Owner');
     const target = addProject(owner);
     const url = urlFor(path, target._id);
+    const body = bodyOf(routeBody);
     const stale = as(owner);
     owner.tokenVersion = 1;
 
@@ -120,13 +160,19 @@ describe.each([...COLLECTION_ROUTES, ...PROJECT_ROUTES])('anonymous: $method $pa
   });
 });
 
-describe.each(PROJECT_ROUTES)('isolation: $method $path', ({ method, path, body, owner: ownerWants, member: memberWants }) => {
+describe.each(PROJECT_ROUTES)('isolation: $method $path', ({ method, path, body: routeBody, conflict, owner: ownerWants, member: memberWants }) => {
+  // Real targets, so that only authorization stands between a caller and the change.
+  let body: object | undefined;
   const world = (status: 'active' | 'archived') => {
     const owner = addUser('Owner');
     const target = addProject(owner, { status });
     const member = addUser('Member');
     addMember(target, member, 'member');
-    return { owner, member, target, url: urlFor(path, target._id) };
+    const other = addUser('Other');
+    addMember(target, other, 'member');
+    const targets = { otherId: other._id as string, inviteId: addInvite(target, 'pending@x.test')._id as string };
+    body = bodyOf(routeBody, targets);
+    return { owner, member, target, url: urlFor(path, target._id, targets) };
   };
 
   const expectHidden = async (user: Row, url: string) => {
@@ -166,7 +212,7 @@ describe.each(PROJECT_ROUTES)('isolation: $method $path', ({ method, path, body,
   });
 
   it.each(['%', '%ff', '%zz', '%E0%A4%A'])('undecodable id %j: the same 404 once signed in, 401 before, and nothing is logged', async (id) => {
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const logged = muteErrors();
     const { owner } = world('active');
     await expectHidden(owner, urlFor(path, id));
     expect((await call(method, urlFor(path, id), undefined, body)).status).toBe(401);
@@ -191,7 +237,7 @@ describe.each(PROJECT_ROUTES)('isolation: $method $path', ({ method, path, body,
     const res = await call(method, w.url, w[role], body);
     expect(res.status).toBe(expected);
     if (expected === 403) expect(res.body.code).toBe('FORBIDDEN');
-    if (expected === 409) expect(res.body.code).toBe('PROJECT_ARCHIVED');
+    if (expected === 409) expect(res.body.code).toBe(conflict ?? 'PROJECT_ARCHIVED');
     if (expected >= 400) {
       expect(writes()).toEqual([]);
       expect(snapshot()).toBe(before);
@@ -244,7 +290,7 @@ describe('membership is read on every request, never from the token', () => {
   });
 
   it('a failed membership lookup fails closed with 500', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    muteErrors();
     const owner = addUser('Owner');
     const target = addProject(owner);
     store.fault.memberRead = true;
@@ -275,7 +321,7 @@ describe('POST /api/projects', () => {
   });
 
   it('if the membership write fails, the project left behind is unreachable and unlisted, and does not use up the limit', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    muteErrors();
     const user = addUser('Owner');
     store.fault.memberCreate = true;
     expect((await call('post', '/api/projects', user, { name: 'Orphan' })).status).toBe(500);

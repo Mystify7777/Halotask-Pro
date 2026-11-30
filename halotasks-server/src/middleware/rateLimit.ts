@@ -112,6 +112,13 @@ export const emailAndIpKey: KeyFn = (req) => {
   return email === null ? null : `${email}|${ipKey(req)}`;
 };
 
+/** The authenticated user AND the submitted e-mail together; null when either is missing. */
+export const userAndEmailKey: KeyFn = (req) => {
+  const user = userKey(req);
+  const email = emailKey(req);
+  return user === null || email === null ? null : `${user}|${email}`;
+};
+
 export type LimiterOptions = {
   /** Clock override for tests. */
   now?: () => number;

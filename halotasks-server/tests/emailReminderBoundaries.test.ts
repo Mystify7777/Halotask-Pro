@@ -43,7 +43,7 @@ describe('email delivery is not part of task CRUD or any other feature path', ()
     expect(read(path.join(SERVER_SRC, file))).not.toMatch(/emailService|emailLedger|emailReminder|EmailDelivery/);
   });
 
-  it('only the password-reset, preferences and trigger controllers (and the run, by type) touch the email service', () => {
+  it('only the password-reset, preferences and trigger controllers, the run (by type) and project invitations touch the email service', () => {
     const users = walk(SERVER_SRC)
       .filter((f) => f.endsWith('.ts') && /from '(?:\.\.?\/)+(?:services\/)?emailService'/.test(read(f)))
       .map(rel)
@@ -53,6 +53,8 @@ describe('email delivery is not part of task CRUD or any other feature path', ()
       'controllers/emailReminders.controller.ts',
       'controllers/user.controller.ts',
       'services/emailReminderRun.ts',
+      // D11: project invitations are delivered by the same service.
+      'services/projectInvites.ts',
     ]);
   });
 });
