@@ -1325,6 +1325,14 @@ No TypeScript errors or warnings.
 - `CHANGELOG_GUIDE.md` — Complete documentation and best practices
 - `.githooks/post-commit` — Optional git hook for auto-logging commits
 
+### December 2026
+
+#### Signing in returns you to the page you came from
+
+**2026-12-01 · Bugfix · completed · Priority: medium**
+
+A signed-out visit to a protected page now returns there after sign-in, keeping the query and fragment. Before, every such sign-in ended at /dashboard: the sign-in route's own redirect overrode the sign-in page's navigation, and only the pathname was saved. The saved destination is treated as untrusted: only /dashboard, its insights, reminders and settings pages, and /onboarding are allowed; anything else goes to /dashboard. When a session ends while a protected page is open (sign out, rejected or expired token), no destination is saved for the next account. Deferred on purpose and pinned by tests: registration and the register and forgot-password links do not carry the destination. Not covered: since it is not tied to an account, the browser Back button after sign-out, a reload after the stored session was removed, or reopening a tab whose token has expired can still send the next account to the same page address (it shows that account's own data). Client only. Tested locally: client suite 109 files / 2208 tests passed and build clean; the final route tests on the previous components give 11 failed, 20 passed (the two new link tests fail there only because the previous code saved the pathname alone); 15 mutation checks, all caught. A browser run (headless Chromium, faked API, dev server and production build) passed all 17 checks with the fix; the same checks on the previous code failed 9 of 9 return runs. Not tested against a real server or deployment.
+
 ### November 2026
 
 #### Project invitations and membership lifecycle behind PROJECTS_ENABLED (Team/Projects P3)

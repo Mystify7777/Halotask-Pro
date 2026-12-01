@@ -2,6 +2,7 @@ import { FormEvent, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AxiosError } from 'axios';
 import BackendWarmup from '../components/BackendWarmup';
+import { returnPathFrom } from '../launch/returnPath';
 import { authService } from '../services/authService';
 import { useAuthStore } from '../store/authStore';
 import styles from './AuthPages.module.css';
@@ -16,8 +17,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const from = (location.state as { from?: string } | null)?.from ?? '/dashboard';
-
+  const from = returnPathFrom(location.state);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

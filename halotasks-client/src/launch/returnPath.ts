@@ -1,0 +1,39 @@
+// Where sign-in may send someone back to. The destination travels in router state (`{ from }`), set by ProtectedRoute, and
+// is treated as untrusted: only an in-app page on this list is ever navigated to, so it cannot become an open redirect.
+// A new protected page that should be returned to has to be added here.
+
+export const DEFAULT_RETURN_PATH = '/dashboard';
+
+const RETURN_PATHNAMES: ReadonlySet<string> = new Set([
+  '/dashboard',
+  '/dashboard/insights',
+  '/dashboard/reminders',
+  '/dashboard/settings',
+  '/onboarding',
+]);
+
+// Never contacted: it only gives `URL` something to resolve a path against, so that another origin can be detected.
+const BASE = 'http://app.invalid';
+
+/**
+ * The destination held in a location's router state, as an in-app `path?query#fragment`, or the dashboard when there is none
+ * or it is not allowed. The pathname is matched after URL normalisation ("..", backslashes and control characters are
+ * resolved first), and the result is rebuilt from the parsed parts, never the original string.
+ */
+export function returnPathFrom(state: unknown): string {
+  const from = (state as { from?: unknown } | null | undefined)?.from;
+  if (typeof from !== 'string' || !from.startsWith('/')) return DEFAULT_RETURN_PATH;
+
+  let url: URL;
+  try {
+    url = new URL(from, BASE);
+  } catch {
+    return DEFAULT_RETURN_PATH;
+  }
+  if (url.origin !== BASE) return DEFAULT_RETURN_PATH;
+
+  const pathname = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
+  if (!RETURN_PATHNAMES.has(pathname)) return DEFAULT_RETURN_PATH;
+
+  return `${pathname}${url.search}${url.hash}`;
+}
