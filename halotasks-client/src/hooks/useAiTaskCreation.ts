@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { aiService, type ParsedAiTask } from '../services/aiService';
 import { getApiErrorMessage } from '../services/api';
 import { taskService } from '../services/taskService';
+import { useAuthStore } from '../store/authStore';
 import type { Priority, Task, TaskCreatePayload } from '../types/task';
 import { sanitizeTags } from '../utils/tagHelpers';
 
@@ -111,8 +112,13 @@ export function useAiTaskCreation({
     setCreatedCount(0);
 
     const created: Task[] = [];
+    // The drafts belong to the session that asked for them: each request goes out with whatever token is current, so if that
+    // session is replaced or ended, the rest are not sent and nothing is added to the list.
+    const { sessionGeneration } = useAuthStore.getState();
+    const sameSession = () => useAuthStore.getState().sessionGeneration === sessionGeneration;
 
     for (const draft of drafts) {
+      if (!sameSession()) return;
       const payload: TaskCreatePayload = {
         title: draft.title,
         priority: draft.priority,
@@ -130,6 +136,8 @@ export function useAiTaskCreation({
         // Skip failed drafts so users can retry or edit them manually.
       }
     }
+
+    if (!sameSession()) return;
 
     if (created.length > 0) {
       persistTasks((current) => [...[...created].reverse(), ...current]);

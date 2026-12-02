@@ -2,7 +2,8 @@ import { offlineDb } from './db';
 import { useAuthStore } from '../store/authStore';
 import { applyActionToQueue, newMutationId, newQueueId, type QueueActionInput } from './queueActions';
 import { baseForDelta, canonicalBase, type BaseValues } from './conflicts';
-import { resetStoreLock, TASKS_KEY, withStoreLock } from './storeLock';
+import { resetStoreLock, withStoreLock } from './storeLock';
+import { readTaskList, writeTaskList } from './taskList';
 import { derivePending } from './taskReconcile';
 import type { Task } from '../types/task';
 
@@ -200,9 +201,9 @@ export const settleSyncQueueAndTasks = async (
       }
 
       await tx.put(keyFor(ownerId), next);
-      const stored = await tx.get<Task[]>(TASKS_KEY);
+      const stored = await readTaskList(tx, ownerId);
       const tasks = stored ? derivePending(stored, next) : null;
-      if (tasks) await tx.put(TASKS_KEY, tasks);
+      if (tasks) await writeTaskList(tx, ownerId, tasks);
       return { queue: next, tasks };
     }),
   );

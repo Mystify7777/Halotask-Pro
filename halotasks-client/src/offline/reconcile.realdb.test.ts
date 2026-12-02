@@ -40,6 +40,7 @@ const load = async (userId = 'user-1') => {
   return {
     commit,
     cache: await import('./cache'),
+    db: await import('./db'),
     queue: await import('./syncQueue'),
     processor: await import('./queueProcessor'),
     reconcile: await import('./taskReconcile'),
@@ -233,7 +234,8 @@ describe('pendingSync is true iff a durable queue entry names the task, includin
     serverAnswers(m, () => applied(makeTask({ _id: 's1', title: 'B', updatedAt: T(5) })));
     let during: Promise<[Task, SyncQueueRecord[]]> | null = null;
     gate.afterAdopt = () => {
-      during = Promise.all([stored(m, 's1'), queueOf(m)]);
+      // One read of the stored list, queued right behind the adoption (the account-checked reader takes three reads, by which time the settle has run).
+      during = Promise.all([m.db.offlineDb.get<Task[]>('tasks').then((list) => list!.find((t) => t._id === 's1')!), queueOf(m)]);
     };
     const shown: Task[][] = [];
     await run(m, { onTasksStored: (tasks: Task[]) => shown.push(tasks) });

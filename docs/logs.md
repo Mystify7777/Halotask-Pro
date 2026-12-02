@@ -1327,6 +1327,12 @@ No TypeScript errors or warnings.
 
 ### December 2026
 
+#### The offline personal task list belongs to one account (Team/Projects P4a-0)
+
+**2026-12-02 · Bugfix · completed · Priority: high**
+
+The offline personal task list (the tasks key) had no owner: after signing out of A and into B, B saw A's tasks while offline, and a late response, local change or AI creation begun for A could be stored for B. The list now records its owner (tasks_owner, written in the same transaction). Reads and writes go through readTaskList/writeTaskList in offline/taskList.ts, which only act for the signed-in account and, for reads, the stored owner; the cache, local mutations, reconcile, adoption, settle and the sync queue all use them. A list stored before owners existed is claimed on startup by the restored session (auth hydrates synchronously from localStorage) or emptied when nobody is signed in. Late work is dropped by identity: fetchFreshTasks compares sessionGeneration after the network answer and after the store, reportRejections after the settle, getCachedTasks re-checks the account after its reads, AI task creation checks the session before each draft and before storing, and useDashboardTasks pins the account and sessionGeneration it mounted with (persistTasks and commits are refused and never reach React state, the ref or the snapshot for another session). Intentional tradeoff: one slot with an owner label, not a per-account store, so when B writes, A's cached list is gone (A's sync queue is separate and survives). Isolation is guaranteed, not per-account offline retention. No server change; project data will use account-tagged project:<userId>:<projectId>:... keys, never this key. Tested locally on fake-indexeddb: client suite 112 files / 2237 tests passed, tsc and build clean, patch passes git apply --check on a clean origin/main; mutation checks on the account guards, all caught except two redundant guards (the first generation check in fetchFreshTasks, and the owner id passed to reconcileServerTasks) now covered by later checks. Not run: a real-browser account-switch pass, a real server, deployment; CI is the owner's gate.
+
 #### Signing in returns you to the page you came from
 
 **2026-12-01 · Bugfix · completed · Priority: medium**

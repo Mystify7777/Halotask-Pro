@@ -50,6 +50,7 @@ let tasks: Task[] = [];
 const persistTasks = (updater: (current: Task[]) => Task[]) => {
   tasks = updater(tasks);
   db.store.set('tasks', structuredClone(tasks));
+  db.store.set('tasks_owner', USER.id);
 };
 
 beforeEach(() => {
@@ -84,6 +85,7 @@ describe('reminder identity across the offline create -> server id change', () =
     const local = makeTask({ _id: LOCAL_ID, title: 'Pay rent', dueDate: '2026-10-20T00:00:00.000Z', dueTime: '12:30', pendingSync: true });
     const synced = makeTask({ _id: 'srv-1', title: 'Pay rent', dueDate: '2026-10-20T00:00:00.000Z', dueTime: '12:30' });
     tasks = [local];
+    db.store.set('tasks_owner', USER.id);
     db.store.set('tasks', structuredClone([local])); // the list the offline commit stored (the sync run now adopts into the STORED list, Issue #61)
     await enqueueSyncAction({ type: 'create', taskId: LOCAL_ID, payload: { title: 'Pay rent', priority: 'medium', dueDate: '2026-10-20', dueTime: '12:30' } });
     vi.mocked(taskService.createTask).mockResolvedValue({ task: synced });

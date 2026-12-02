@@ -22,6 +22,7 @@ import { dateKeyInZone } from '../utils/timeZone';
 import { sanitizeTags, tryAddTag } from '../utils/tagHelpers';
 import { getSubtasks, prepareSubtasks, sameSubtasks, subtaskCopyLines, withSubtaskCompleted } from '../utils/subtasks';
 import { updateCachedTasks } from '../offline/cache';
+import { useAuthStore } from '../store/authStore';
 import { updateTodaySnapshot } from '../offline/history';
 import type { TaskEditState } from '../components/dashboard/types';
 
@@ -89,6 +90,13 @@ export function useDashboardTasks({
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editState, setEditState] = useState<TaskEditState | null>(null);
   const latestTasksRef = useRef(tasks);
+  // The account this page was opened for. Work it started may finish after another account has signed in.
+  const accountRef = useRef(useAuthStore.getState().user?.id || null);
+  // The session this page was opened in: the same account signing out and in again is a new session, and work begun in the
+  // old one is stale too.
+  const generationRef = useRef(useAuthStore.getState().sessionGeneration);
+  const isOwnAccount = () =>
+    (useAuthStore.getState().user?.id || null) === accountRef.current && useAuthStore.getState().sessionGeneration === generationRef.current;
   /** A deep, private copy of the description and checklist as the edit sheet OPENED: the baseline for "did the user change it?". */
   const editSnapshotRef = useRef<{ description: string; subtasks: Subtask[] } | null>(null);
   useEffect(() => {
@@ -124,20 +132,24 @@ export function useDashboardTasks({
    * put back a list that a committed mutation has already replaced (Issue #57). State follows what was stored.
    */
   const persistTasks = (updater: (current: Task[]) => Task[], skipSnapshot = false) => {
-    void updateCachedTasks(updater, latestTasksRef.current)
+    void updateCachedTasks(updater, latestTasksRef.current, accountRef.current)
       .then((next) => {
+        // A page opened for another account must not show, or snapshot, what this call stored (or failed to store).
+        if (!isOwnAccount()) return;
         latestTasksRef.current = next;
         setTasks(next);
         if (!skipSnapshot) void updateTodaySnapshot(next); // keep 7-day history in sync
       })
       .catch(() => {
         // Storage is unavailable: still show the change; the next load shows what was really stored.
+        if (!isOwnAccount()) return;
         setTasks((current) => updater(current));
       });
   };
 
   /** Shows a list the sync run has just stored (Issue #61): state, the ref the next commit seeds from, and the 7-day snapshot. */
   const showStoredTasks = (next: Task[]) => {
+    if (!isOwnAccount()) return;
     latestTasksRef.current = next;
     setTasks(next);
     void updateTodaySnapshot(next);
@@ -149,6 +161,8 @@ export function useDashboardTasks({
    * shown. Online, the queue is then drained in the background; offline the entries wait.
    */
   const commitMutation = async (mutation: LocalMutation, options: { skipSnapshot?: boolean } = {}): Promise<CommitResult> => {
+    // A change begun on this page must not be queued under whoever signed in while it was being prepared.
+    if (!isOwnAccount()) throw new Error('The signed-in account changed before this change was saved');
     const result = await commitLocalMutation({ seed: latestTasksRef.current, ...mutation });
     latestTasksRef.current = result.tasks;
     setTasks(result.tasks);

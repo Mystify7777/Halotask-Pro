@@ -2067,6 +2067,21 @@ D4 has no action for listing, revoking, transfer or leaving, so the existing one
 
 **Tests.** `projectInvitations.routes.test.ts` and `invitationMessage.test.ts` use strict doubles whose transaction rolls back but never conflicts. Atomicity, the lock and the unique indexes are gated by `projectInvitations.realmongo.test.ts` (one-node replica set) and `projectTransactions.standalone.realmongo.test.ts`.
 
+## Personal Task List Ownership (Team/Projects P4a-0)
+
+The offline personal task list (`tasks` key) used to be unowned: after sign-out and sign-in as another account, the next account saw the previous one's tasks while offline, and a late response for the first account could be stored for the second.
+
+- `src/offline/taskList.ts` owns the rules. The list is stored with a `tasks_owner` key written in the same transaction. `readTaskList(tx, accountId)` returns nothing unless that account is the signed-in account and the stored owner (so naming an account is not a key to its list; `getCachedTasks` follows the same rule). Anything that must read another account's list needs its own deliberately named primitive. `writeTaskList` refuses unless the account is the signed-in account, whether or not the next account has stored anything yet (the rule does not depend on who reached the slot first).
+- `getCachedTasks`, `setCachedTasks`, `updateCachedTasks`, `commitLocalMutation`, `reconcileServerTasks`, settle and the sync queue all go through these helpers; none reads `tasks` directly.
+- A list stored before owners existed is claimed on startup by the restored session (`claimLegacyTaskList` in `main.tsx`), or emptied when nobody is signed in.
+- Late work is dropped by identity: `fetchFreshTasks` and AI creation compare `sessionGeneration`; `useDashboardTasks` pins the account it mounted with and refuses to commit for a different one.
+- Intentional tradeoff: this is ONE slot with an owner label (`tasks` + `tasks_owner`), not a per-account store. When B writes, B takes the slot and A's cached list is gone; A's durable sync queue is separate (`sync_queue:<userId>`) and is not lost. Isolation, not per-account offline retention, is what this guarantees. A `tasks:<userId>` layout is a possible later change if keeping each account's offline list is wanted.
+- Startup claim relies on auth hydration being synchronous: `authStore` reads token and user from localStorage while the store is created, so `useAuthStore.getState()` in `main.tsx` is already the restored session.
+- `useDashboardTasks` pins the account AND the `sessionGeneration` it mounted with, so the same account signing out and in again also makes its unfinished work stale. `persistTasks` checks that again when its store finishes, before touching React state, the ref or the snapshot (a store begun for A that completes after B signed in is not shown).
+- Project data (P4a) must not use the `tasks` key; it uses account-tagged `project:<userId>:<projectId>:...` keys.
+- Results are checked again where they are consumed: `fetchFreshTasks` compares `sessionGeneration` after the network answer AND after `reconcileServerTasks` (the store can wait on the lock, and a refused store still returns a list), `reportRejections` does the same around `settleRejectedLocalState`, and `getCachedTasks` re-checks the signed-in account after its reads.
+- Known equivalent mutants (defence in depth, no test can tell them apart now): the first `sessionGeneration` check in `fetchFreshTasks` and passing `ownerId` to `reconcileServerTasks`; the later checks and the refused write cover the same cases.
+
 ## Documentation System
 
 The main documentation index is:

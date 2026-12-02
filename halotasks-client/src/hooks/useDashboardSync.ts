@@ -11,6 +11,7 @@ import { getSyncQueue } from '../offline/syncQueue';
 import { announceQueueChanged, onQueueChanged } from '../offline/queueSignal';
 import { deriveSyncState, type BlockedReason } from '../offline/syncState';
 import { taskService } from '../services/taskService';
+import { useAuthStore } from '../store/authStore';
 import type { Task } from '../types/task';
 import { keepReminderIdentity } from '../reminders/identity';
 import type { GrowthResult } from '../growth/treeTypes';
@@ -178,7 +179,10 @@ export function useDashboardSync({
     const message = describeRejections(rejected, titleOf);
     if (message) setRejectionNotices((current) => [...current, { message, count: rejected.length }]);
     try {
-      setTasks(await settleRejectedLocalState());
+      const generation = useAuthStore.getState().sessionGeneration;
+      const settled = await settleRejectedLocalState();
+      if (useAuthStore.getState().sessionGeneration !== generation) return;
+      setTasks(settled);
       await fetchFreshTasks();
     } catch {
       // Offline or the server is down: the tasks no longer claim to be pending, and the message above stays.
@@ -219,11 +223,19 @@ export function useDashboardSync({
   };
 
   const fetchFreshTasks = async () => {
+    // The answer belongs to the session that asked (Issue #34's generation). If that session was replaced or ended while it
+    // was out (or between two of its pages), none of it is stored or shown.
+    const { sessionGeneration, user } = useAuthStore.getState();
+    const ownerId = user?.id || null;
     const response = await taskService.getTasks();
+    if (useAuthStore.getState().sessionGeneration !== sessionGeneration) return;
     // Read, merge and store happen in ONE transaction (Issue #57): a task with work still queued keeps its local copy, so a
     // list fetched while the user was editing can never wipe out a change they already saw. The server does not know the
     // local id a task was created under; keepReminderIdentity carries it over from the stored copy.
-    const merged = await reconcileServerTasks(response.tasks, (serverTask, local) => keepReminderIdentity(serverTask, local));
+    const merged = await reconcileServerTasks(response.tasks, (serverTask, local) => keepReminderIdentity(serverTask, local), ownerId);
+    // The store can take a while (it waits for the lock); the session may have been replaced meanwhile, and what came back
+    // belongs to the old one.
+    if (useAuthStore.getState().sessionGeneration !== sessionGeneration) return;
     setTasks(merged);
 
     // A successful read, and only then: it confirms the device if the queue is empty right after it (work committed while the

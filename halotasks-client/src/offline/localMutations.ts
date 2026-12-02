@@ -2,7 +2,8 @@ import type { Task } from '../types/task';
 import { offlineDb } from './db';
 import { applyActionToQueue, type QueueActionInput } from './queueActions';
 import { getCurrentQueueOwner, purgeLegacySyncQueueOnce, queueKeyFor, type SyncQueueRecord } from './syncQueue';
-import { TASKS_KEY, withStoreLock } from './storeLock';
+import { withStoreLock } from './storeLock';
+import { readTaskList, writeTaskList } from './taskList';
 import { derivePending, isOlderSnapshot, withRevision } from './taskReconcile';
 import { captureBase } from './conflicts';
 
@@ -42,7 +43,7 @@ export const commitLocalMutation = (mutation: LocalMutation): Promise<CommitResu
   return withStoreLock(async () => {
     await purgeLegacySyncQueueOnce();
     return offlineDb.transaction(async (tx) => {
-      const stored = (await tx.get<Task[]>(TASKS_KEY)) ?? mutation.seed ?? [];
+      const stored = (await readTaskList(tx, ownerId)) ?? mutation.seed ?? [];
       const queue = (await tx.get<SyncQueueRecord[]>(queueKeyFor(ownerId))) ?? [];
       const { tasks, actions } = mutation.derive(stored);
       // Issue #62B: an edit of a task the server has carries the server-derived value of each field it changes (D11). `stored` is the
@@ -53,7 +54,7 @@ export const commitLocalMutation = (mutation: LocalMutation): Promise<CommitResu
           : action,
       );
       const nextQueue = withBases.reduce<SyncQueueRecord[]>((current, action) => applyActionToQueue(current, action), queue);
-      await tx.put(TASKS_KEY, tasks);
+      await writeTaskList(tx, ownerId, tasks);
       await tx.put(queueKeyFor(ownerId), nextQueue);
       return { tasks, queue: nextQueue };
     });
@@ -73,7 +74,7 @@ export const reconcileServerTasks = (
 ): Promise<Task[]> =>
   withStoreLock(() =>
     offlineDb.transaction(async (tx) => {
-      const stored = (await tx.get<Task[]>(TASKS_KEY)) ?? [];
+      const stored = (await readTaskList(tx, ownerId)) ?? [];
       const queue = ownerId ? ((await tx.get<SyncQueueRecord[]>(queueKeyFor(ownerId))) ?? []) : [];
 
       const queuedIds = new Set(queue.flatMap((entry) => (entry.taskId ? [entry.taskId] : [])));
@@ -109,7 +110,7 @@ export const reconcileServerTasks = (
       }
 
       const derived = derivePending(next, queue);
-      await tx.put(TASKS_KEY, derived);
+      await writeTaskList(tx, ownerId, derived);
       return derived;
     }),
   );
@@ -123,14 +124,14 @@ export const reconcileServerTasks = (
 export const settleRejectedLocalState = (ownerId: string | null = getCurrentQueueOwner()): Promise<Task[]> =>
   withStoreLock(() =>
     offlineDb.transaction(async (tx) => {
-      const stored = (await tx.get<Task[]>(TASKS_KEY)) ?? [];
+      const stored = (await readTaskList(tx, ownerId)) ?? [];
       const queue = ownerId ? ((await tx.get<SyncQueueRecord[]>(queueKeyFor(ownerId))) ?? []) : [];
       const queuedIds = new Set(queue.flatMap((entry) => (entry.taskId ? [entry.taskId] : [])));
       const next = derivePending(
         stored.filter((task) => queuedIds.has(task._id) || !task._id.startsWith('local-')),
         queue,
       );
-      await tx.put(TASKS_KEY, next);
+      await writeTaskList(tx, ownerId, next);
       return next;
     }),
   );
@@ -163,7 +164,7 @@ export type AdoptionResult = { tasks: Task[]; stale: boolean };
 export const adoptServerAnswer = (request: AdoptionRequest): Promise<AdoptionResult> =>
   withStoreLock(() =>
     offlineDb.transaction(async (tx) => {
-      const stored = await tx.get<Task[]>(TASKS_KEY);
+      const stored = await readTaskList(tx, request.ownerId);
       const queue = (await tx.get<SyncQueueRecord[]>(queueKeyFor(request.ownerId))) ?? [];
       const stale =
         request.alsoStale === true ||
@@ -175,7 +176,7 @@ export const adoptServerAnswer = (request: AdoptionRequest): Promise<AdoptionRes
       if (!Array.isArray(applied)) throw new TypeError('adoptServerAnswer: apply must be synchronous and return the task list');
       const next = derivePending(applied as Task[], queue);
       // Nothing stored and nothing to store: do not create the key.
-      if (stored || next.length > 0) await tx.put(TASKS_KEY, next);
+      if (stored || next.length > 0) await writeTaskList(tx, request.ownerId, next);
       return { tasks: next, stale };
     }),
   );

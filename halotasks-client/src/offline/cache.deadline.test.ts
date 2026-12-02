@@ -36,8 +36,13 @@ vi.mock('./db', () => ({
 }));
 
 import { getCachedTasks, setCachedTasks } from './cache';
+import { useAuthStore } from '../store/authStore';
 
-beforeEach(() => db.store.clear());
+// The task list is stored for the signed-in account (offline/taskList.ts).
+beforeEach(() => {
+  db.store.clear();
+  useAuthStore.setState({ token: 'tok', user: { id: 'user-1', name: 'T', email: 't@x.test' } });
+});
 
 describe('cached tasks keep their time fields', () => {
   it('round-trips a task with a due time and a start time, byte for byte', async () => {
