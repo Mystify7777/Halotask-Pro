@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
+import { useProjectsFeature } from '../projects/projectsFeature';
 import { useTheme } from '../App';
 import LaunchStatusLine from './LaunchStatusLine';
 import styles from './AppLayout.module.css';
@@ -65,6 +66,8 @@ export default function AppLayout({ children }: AppLayoutProps) {
   const user = useAuthStore((s) => s.user);
   const clearAuth = useAuthStore((s) => s.clearAuth);
   const { theme } = useTheme();
+  // Shown only once the server has said projects exist (or this account has a saved project list): see projectsFeature.ts.
+  const projectsEnabled = useProjectsFeature() === 'enabled';
 
   const [orbTooltipVisible, setOrbTooltipVisible] = useState(false);
   const [tooltipTimer, setTooltipTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
@@ -142,6 +145,11 @@ export default function AppLayout({ children }: AppLayoutProps) {
         </nav>
 
         <div className="user-actions">
+          {projectsEnabled ? (
+            <button type="button" onClick={() => navigate('/projects')}>
+              Projects
+            </button>
+          ) : null}
           <button
             type="button"
             className={styles.logoutBtn}

@@ -5,6 +5,10 @@ import AuthEntryRoute from './components/AuthEntryRoute';
 import ProtectedRoute from './components/ProtectedRoute';
 import SmartEntryGate from './components/SmartEntryGate';
 import LaunchProvider from './launch/LaunchProvider';
+import ProjectDetailPage from './projects/ProjectDetailPage';
+import ProjectLayout from './projects/ProjectLayout';
+import ProjectMembersPage from './projects/ProjectMembersPage';
+import ProjectsListPage from './projects/ProjectsListPage';
 import DashboardPage from './pages/DashboardPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import HomePage from './pages/HomePage';
@@ -88,6 +92,18 @@ export default function App() {
                 </ProtectedRoute>
               }
             />
+            <Route
+              path="/projects"
+              element={
+                <ProtectedRoute>
+                  <ProjectLayout />
+                </ProtectedRoute>
+              }
+            >
+              <Route index element={<ProjectsListPage />} />
+              <Route path=":projectId" element={<ProjectDetailPage />} />
+              <Route path=":projectId/members" element={<ProjectMembersPage />} />
+            </Route>
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </LaunchProvider>

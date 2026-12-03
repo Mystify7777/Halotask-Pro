@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { clearCachedAuthUser, setCachedAuthUser } from '../offline/cache';
+import { clearProjectCache } from '../projects/projectCache';
 import { AuthResponse, AuthUser } from '../types/auth';
 import { isSessionTokenValid, markKnownUser } from '../utils/authSession';
 import { isUsableTimeZone, setPreferredTimeZone } from '../utils/timeZone';
@@ -84,6 +85,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     localStorage.setItem(USER_KEY, JSON.stringify(payload.user));
     markKnownUser();
     void setCachedAuthUser(payload.user);
+    // Project copies of any other account go with the old session; this account's own may stay (offline reads).
+    void clearProjectCache(payload.user.id).catch(() => undefined);
 
     set((state) => ({
       token: payload.token,
@@ -108,6 +111,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     void clearCachedAuthUser();
+    void clearProjectCache().catch(() => undefined);
 
     set((state) => ({
       token: null,

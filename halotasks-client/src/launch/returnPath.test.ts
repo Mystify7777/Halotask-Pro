@@ -15,6 +15,10 @@ describe('returnPathFrom', () => {
     ['/dashboard#//evil.test', '/dashboard#//evil.test'],
     // Dot segments are resolved before the allow-list is consulted.
     ['/dashboard/insights/../settings', '/dashboard/settings'],
+    ['/projects', '/projects'],
+    ['/projects/', '/projects'],
+    [`/projects/${'a1'.repeat(12)}`, `/projects/${'a1'.repeat(12)}`],
+    [`/projects/${'A1'.repeat(12)}/members?x=1#top`, `/projects/${'A1'.repeat(12)}/members?x=1#top`],
   ])('allows %j', (value, expected) => {
     expect(from(value)).toBe(expected);
   });
@@ -41,6 +45,18 @@ describe('returnPathFrom', () => {
     '/login',
     '/register',
     '/dashboard/unknown',
+    // Projects: only the list, one project by id and its members. Never another shape or a project action.
+    '/projects/new',
+    '/projects/abc',
+    `/projects/${'a'.repeat(23)}`,
+    `/projects/${'a'.repeat(25)}`,
+    `/projects/${'g'.repeat(24)}`,
+    `/projects/${'a'.repeat(24)}/invitations`,
+    `/projects/${'a'.repeat(24)}/members/extra`,
+    `/projects/${'a'.repeat(24)}/../../login`,
+    '/projects/../login',
+    '/projectsx',
+    '//evil.test/projects',
     '/dashboard/settings/extra',
     '/dashboard/../login',
     '/dashboard/%2e%2e/login',

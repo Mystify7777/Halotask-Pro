@@ -85,4 +85,13 @@ export const offlineDb = {
     const database = await dbPromise;
     await database.delete(CACHE_STORE, key);
   },
+  /** Removes every entry whose key satisfies `shouldRemove`, in one transaction. */
+  removeWhere: async (shouldRemove: (key: string) => boolean): Promise<void> => {
+    const database = await dbPromise;
+    const transaction = database.transaction(CACHE_STORE, 'readwrite');
+    for (const key of await transaction.store.getAllKeys()) {
+      if (typeof key === 'string' && shouldRemove(key)) await transaction.store.delete(key);
+    }
+    await transaction.done;
+  },
 };

@@ -17,6 +17,38 @@
   ],
   "entries": [
     {
+      "date": "2026-12-03",
+      "category": "Feature",
+      "title": "Read-only project pages with an account-scoped offline read cache (Team/Projects P4a)",
+      "description": "Client only. New routes /projects, /projects/:projectId and /projects/:projectId/members behind ProtectedRoute, in a ProjectLayout of their own (the dashboard status line says changes are saved and sync later, which is false for projects). Reads go to the server first; a saved copy is shown only when the server cannot answer or the browser is offline, labelled with when it was saved and as read only. A 404/403 on a project beats any copy: its saved copies are removed and never shown; a 404 'Route ... not found' means projects are off. Feature detection is GET /api/projects: 200 enabled, 404 disabled (saved copies removed), a network failure, 5xx or 429 is unknown and never 'disabled'; with a saved list the feature counts as enabled so it stays readable offline. The Projects entry in the dashboard header shows only when enabled. The cache uses keys project:<userId>:list and project:<userId>:<projectId>:detail|members (never the tasks key); each value repeats its account; read, write and removal only act for the signed-in account and re-check after the IndexedDB step. clearAuth removes every project copy and setAuth removes every copy of another account, so there is no second auth lifecycle; late answers are dropped by sessionGeneration (also for the same account signing out and in again). returnPathFrom allows exactly /projects, /projects/<24 hex> and /projects/<24 hex>/members. Consequence: a session that ended (sign-out, 401) cannot read projects offline afterwards. Not in P4a: invitations and acceptance, create/rename/archive, leave/remove/transfer, project tasks, activity, My Work, notifications, offline project writes, MCP, a project switcher. Tested locally: client suite 115 files / 2299 tests passed, tsc and build clean; 19 mutation checks on the cache, read hook, feature detection, auth-store hooks and return path, all caught except three redundant guards; a real-Chromium run (headless, faked API, dev server and production build) passed all 28 checks, covering enabled, disabled, offline reading, network/503/429, server beats saved copy, sign-out removing copies, B offline seeing nothing of A, a late answer for A never reaching B, return to a project members page after sign-in, and phone width; a control run with the guards removed failed the sign-out check. In the browser a page for A is unmounted when A signs out, so the late-response guard itself is exercised by the unit tests with the page kept mounted. Not run against a real server or deployment, Safari/Firefox, screen readers, or a real offline reload; CI is the owner's gate.",
+      "files": [
+        "docs/context.md",
+        "halotasks-client/src/App.tsx",
+        "halotasks-client/src/components/AppLayout.tsx",
+        "halotasks-client/src/launch/returnPath.ts",
+        "halotasks-client/src/launch/returnPath.test.ts",
+        "halotasks-client/src/offline/db.ts",
+        "halotasks-client/src/store/authStore.ts",
+        "halotasks-client/src/projects/types.ts",
+        "halotasks-client/src/projects/projectService.ts",
+        "halotasks-client/src/projects/projectCache.ts",
+        "halotasks-client/src/projects/projectsFeature.ts",
+        "halotasks-client/src/projects/useProjectRead.ts",
+        "halotasks-client/src/projects/ProjectLayout.tsx",
+        "halotasks-client/src/projects/ProjectsListPage.tsx",
+        "halotasks-client/src/projects/ProjectDetailPage.tsx",
+        "halotasks-client/src/projects/ProjectMembersPage.tsx",
+        "halotasks-client/src/projects/ReadNotice.tsx",
+        "halotasks-client/src/projects/projects.module.css",
+        "halotasks-client/src/projects/projectCache.test.ts",
+        "halotasks-client/src/projects/projectsFeature.test.ts",
+        "halotasks-client/src/projects/ProjectPages.test.tsx",
+        "halotasks-client/src/projects/testSupport.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-02",
       "category": "Bugfix",
       "title": "The offline personal task list belongs to one account (Team/Projects P4a-0)",
@@ -2215,5 +2247,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-02T15:32:08.600Z"
+  "lastUpdated": "2026-12-03T06:47:29.986Z"
 }

@@ -12,6 +12,9 @@ const RETURN_PATHNAMES: ReadonlySet<string> = new Set([
   '/onboarding',
 ]);
 
+// /projects, one project and its members (ids are 24 hex digits). Never a project action or anything with another shape.
+const PROJECT_PATH = /^\/projects(\/[0-9a-fA-F]{24}(\/members)?)?$/;
+
 // Never contacted: it only gives `URL` something to resolve a path against, so that another origin can be detected.
 const BASE = 'http://app.invalid';
 
@@ -33,7 +36,7 @@ export function returnPathFrom(state: unknown): string {
   if (url.origin !== BASE) return DEFAULT_RETURN_PATH;
 
   const pathname = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
-  if (!RETURN_PATHNAMES.has(pathname)) return DEFAULT_RETURN_PATH;
+  if (!RETURN_PATHNAMES.has(pathname) && !PROJECT_PATH.test(pathname)) return DEFAULT_RETURN_PATH;
 
   return `${pathname}${url.search}${url.hash}`;
 }
