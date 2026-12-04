@@ -1,0 +1,15 @@
+{
+  "_about": "POST /api/invitations/accept, as the P3 server answers it. Read by BOTH tests/projectInvitations.routes.test.ts (the real app must produce exactly this) and halotasks-client/src/invitations/invitationContract.test.ts (the real client must read exactly this). Change it only when the server contract changes; either side drifting fails a test.",
+  "request": { "method": "POST", "path": "/api/invitations/accept", "body": { "token": "<43 base64url chars>" } },
+  "responses": {
+    "joined": { "status": 200, "alreadyMember": false, "role": "member", "projectKeys": ["archivedAt", "createdAt", "createdBy", "description", "id", "name", "role", "status", "updatedAt"] },
+    "alreadyMember": { "status": 200, "alreadyMember": true },
+    "wrongAccount": { "status": 400, "body": { "code": "INVITATION_INVALID", "message": "This invitation is invalid or has expired" } },
+    "invalidToken": { "status": 400, "body": { "code": "INVITATION_INVALID", "message": "This invitation is invalid or has expired" } },
+    "expired": { "status": 400, "body": { "code": "INVITATION_INVALID", "message": "This invitation is invalid or has expired" } },
+    "archived": { "status": 409, "body": { "code": "PROJECT_ARCHIVED", "message": "This project is archived and read only" } },
+    "full": { "status": 409, "body": { "code": "MEMBER_LIMIT_REACHED", "message": "This project already has 25 members" } },
+    "unavailable": { "status": 503, "body": { "code": "TRANSACTIONS_UNAVAILABLE", "message": "This change is not available on this server" } },
+    "rateLimited": { "status": 429 }
+  }
+}

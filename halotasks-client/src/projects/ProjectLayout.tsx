@@ -1,4 +1,5 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { signOut } from '../auth/signOut';
 import { useAuthStore } from '../store/authStore';
 import styles from './projects.module.css';
 
@@ -9,7 +10,6 @@ import styles from './projects.module.css';
 export default function ProjectLayout() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
-  const clearAuth = useAuthStore((s) => s.clearAuth);
 
   return (
     <div className={styles.shell}>
@@ -22,7 +22,7 @@ export default function ProjectLayout() {
         <button
           type="button"
           onClick={() => {
-            clearAuth();
+            signOut();
             navigate('/login', { replace: true });
           }}
         >

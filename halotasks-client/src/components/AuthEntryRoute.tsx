@@ -1,5 +1,6 @@
 import { ReactElement, ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import { afterRegistrationPath } from '../invitations/pendingInvitation';
 import { useLaunch } from '../launch/launchContext';
 import { returnPathFrom } from '../launch/returnPath';
 import LaunchHoldPage from '../pages/LaunchHoldPage';
@@ -18,7 +19,8 @@ type AuthEntryRouteProps = {
  * It renders what `decision.access` allows and decides nothing else; the pages themselves hold no launch policy.
  *   app           already in (including just now, on this page): go to the stored destination, or the dashboard. This
  *                 redirect runs as soon as the session appears and wins over a navigation the page makes itself, so the
- *                 return path has to be honoured here. Registration ignores it (onboarding first).
+ *                 return path has to be honoured here. Registration ignores it (onboarding first), except that a held
+ *                 invitation (P4b) is accepted first.
  *   hold          the quiet "checking" screen
  *   waiting-room  the waiting room: an unverified session is never shown a form while the server is unavailable
  *   login         the sign-in page (signed out, rejected, or an unconfirmed session the server has answered for)
@@ -29,7 +31,7 @@ export default function AuthEntryRoute({ children, onboardingAware = false }: Au
 
   switch (decision.access) {
     case 'app':
-      if (onboardingAware) return <Navigate to={hasCompletedOnboarding() ? '/dashboard' : '/onboarding'} replace />;
+      if (onboardingAware) return <Navigate to={afterRegistrationPath(hasCompletedOnboarding() ? '/dashboard' : '/onboarding')} replace />;
       return <Navigate to={returnPathFrom(location.state)} replace />;
     case 'hold':
       return <LaunchHoldPage />;

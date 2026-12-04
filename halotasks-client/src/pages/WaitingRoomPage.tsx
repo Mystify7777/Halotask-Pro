@@ -4,7 +4,7 @@ import ColdStartOverlay from '../components/dashboard/ColdStartOverlay';
 import { usePlayWhileYouWait } from '../hooks/usePlayWhileYouWait';
 import { useLaunch } from '../launch/launchContext';
 import type { UnavailableCause } from '../launch/launchState';
-import { useAuthStore } from '../store/authStore';
+import { signOut as endSession } from '../auth/signOut';
 import styles from './AuthPages.module.css';
 
 const COPY: Record<UnavailableCause, { title: string; body: string }> = {
@@ -37,7 +37,6 @@ const COPY: Record<UnavailableCause, { title: string; body: string }> = {
 export default function WaitingRoomPage() {
   const { decision, readiness } = useLaunch();
   const navigate = useNavigate();
-  const clearAuth = useAuthStore((s) => s.clearAuth);
   // Opening, closing and the focus on return are the shared rule (the game never opens by itself).
   const { playing, play, close, playRef } = usePlayWhileYouWait();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -47,7 +46,7 @@ export default function WaitingRoomPage() {
   const offline = decision.unavailable === 'browser-offline';
 
   const signOut = () => {
-    clearAuth();
+    endSession();
     navigate('/login', { replace: true });
   };
 

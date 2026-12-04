@@ -1,0 +1,5 @@
+/* The accept page stands alone: it is reached from an e-mail, signed in or not, before any project exists for the person. */
+.page { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: var(--space-5); box-sizing: border-box; }
+.card { max-width: 30rem; width: 100%; padding: var(--space-5); border: 1px solid currentColor; border-radius: 12px; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-4); align-items: center; }
+.muted { opacity: 0.75; }

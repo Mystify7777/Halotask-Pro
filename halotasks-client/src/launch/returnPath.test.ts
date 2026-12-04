@@ -16,6 +16,10 @@ describe('returnPathFrom', () => {
     // Dot segments are resolved before the allow-list is consulted.
     ['/dashboard/insights/../settings', '/dashboard/settings'],
     ['/projects', '/projects'],
+    ['/invitations/accept', '/invitations/accept'],
+    // Only the path: the invitation lives in session storage, and a token must never ride along in an address or state.
+    ['/invitations/accept#token=abc', '/invitations/accept'],
+    ['/invitations/accept?x=1#token=abc', '/invitations/accept'],
     ['/projects/', '/projects'],
     [`/projects/${'a1'.repeat(12)}`, `/projects/${'a1'.repeat(12)}`],
     [`/projects/${'A1'.repeat(12)}/members?x=1#top`, `/projects/${'A1'.repeat(12)}/members?x=1#top`],
@@ -46,6 +50,9 @@ describe('returnPathFrom', () => {
     '/register',
     '/dashboard/unknown',
     // Projects: only the list, one project by id and its members. Never another shape or a project action.
+    '/invitations',
+    '/invitations/accept/extra',
+    '/invitations/preview',
     '/projects/new',
     '/projects/abc',
     `/projects/${'a'.repeat(23)}`,

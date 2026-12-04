@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { AxiosError } from 'axios';
 import BackendWarmup from '../components/BackendWarmup';
 import { authService } from '../services/authService';
+import { afterRegistrationPath } from '../invitations/pendingInvitation';
 import { useAuthStore } from '../store/authStore';
 import { hasCompletedOnboarding } from '../utils/authSession';
 import styles from './AuthPages.module.css';
@@ -60,7 +61,7 @@ export default function RegisterPage() {
     try {
       const result = await authService.register({ name: name.trim(), email: email.trim(), password });
       setAuth(result);
-      navigate('/onboarding', { replace: true });
+      navigate(afterRegistrationPath('/onboarding'), { replace: true });
     } catch (err) {
       const axiosErr = err as AxiosError<{ message?: string }>;
       setError(axiosErr.response?.data?.message ?? 'Registration failed. Please try again.');

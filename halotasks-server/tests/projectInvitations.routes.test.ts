@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import type { Express, RequestHandler } from 'express';
@@ -951,5 +952,86 @@ describe('ownership transfer', () => {
     await transfer(w, alice._id).expect(204);
     await leave(w, w.owner).expect(204);
     await accept(carol, token).expect(200);
+  });
+});
+
+// The client's P4b invitation page is verified against THIS file's answers: tests/contracts/invitationAccept.json is the
+// canonical contract. Here the real app must produce it exactly; halotasks-client/src/invitations/invitationContract.test.ts
+// feeds the same file through the real client code. Neither side can drift without one of the two failing.
+describe('the accept contract the client relies on', () => {
+  const contract = JSON.parse(readFileSync(new URL('./contracts/invitationAccept.json', import.meta.url), 'utf8')).responses;
+  const answers = (res: request.Response) => [res.status, res.body];
+  const sentBy = JSON.parse(readFileSync(new URL('./contracts/invitationAccept.json', import.meta.url), 'utf8')).request;
+
+  it('the request is the canonical one: its method, its path, and a body of exactly the canonical keys', async () => {
+    expect(sentBy.method).toBe('POST');
+    expect(sentBy.path).toBe('/api/invitations/accept');
+    expect(Object.keys(sentBy.body)).toEqual(['token']);
+    const w = world();
+    const alice = addUser('Alice');
+    const token = await invitedToken(w, alice);
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/); // the shape the file documents
+    // Sent exactly as the contract describes, built from the file rather than from the test's own helper.
+    const body = Object.fromEntries(Object.keys(sentBy.body).map((key) => [key, token]));
+    const res = await (request(app) as any)[sentBy.method.toLowerCase()](sentBy.path).set(as(alice)).send(body);
+    expect(res.status).toBe(contract.joined.status);
+  });
+
+  it('valid invited account: 200 with the project view and alreadyMember', async () => {
+    const w = world();
+    const alice = addUser('Alice');
+    const res = await accept(alice, await invitedToken(w, alice));
+    expect(res.status).toBe(contract.joined.status);
+    expect(Object.keys(res.body).sort()).toEqual(['alreadyMember', 'project']);
+    expect(res.body.alreadyMember).toBe(contract.joined.alreadyMember);
+    expect(Object.keys(res.body.project).sort()).toEqual(contract.joined.projectKeys);
+    expect(res.body.project.role).toBe(contract.joined.role);
+  });
+
+  it('a second accept by a member: 200 with alreadyMember true', async () => {
+    const w = world();
+    const alice = addUser('Alice');
+    const token = await invitedToken(w, alice);
+    await accept(alice, token).expect(200);
+    const res = await accept(alice, token);
+    expect([res.status, res.body.alreadyMember]).toEqual([contract.alreadyMember.status, contract.alreadyMember.alreadyMember]);
+  });
+
+  it('wrong account, garbage token and expired token: the same 400 INVITATION_INVALID', async () => {
+    const w = world();
+    const alice = addUser('Alice');
+    const token = await invitedToken(w, alice);
+    expect(answers(await accept(addUser('Bob'), token))).toEqual([contract.wrongAccount.status, contract.wrongAccount.body]);
+    expect(answers(await accept(alice, 'nope'))).toEqual([contract.invalidToken.status, contract.invalidToken.body]);
+    store.invites[0].expiresAt = new Date(Date.now() - 1);
+    expect(answers(await accept(alice, token))).toEqual([contract.expired.status, contract.expired.body]);
+  });
+
+  it('archived and full are two distinct 409s', async () => {
+    const w = world();
+    const alice = addUser('Alice');
+    const token = await invitedToken(w, alice);
+    w.target.status = 'archived';
+    expect(answers(await accept(alice, token))).toEqual([contract.archived.status, contract.archived.body]);
+    w.target.status = 'active';
+
+    const f = world();
+    for (let i = 0; i < 24; i += 1) addMember(f.target, addUser(`M${i}`), 'member');
+    const bob = addUser('Bob');
+    const t = await invitedToken(f, bob);
+    addMember(f.target, addUser('Last'), 'member');
+    expect(answers(await accept(bob, t))).toEqual([contract.full.status, contract.full.body]);
+  });
+
+  it('standalone database 503 and the per-user rate limit 429', async () => {
+    const w = world();
+    const alice = addUser('Alice');
+    const token = await invitedToken(w, alice);
+    store.fault.standalone = true;
+    expect(answers(await accept(alice, token))).toEqual([contract.unavailable.status, contract.unavailable.body]);
+    store.fault.standalone = false;
+    const user = addUser('U');
+    for (let i = 0; i < 20; i += 1) await accept(user, 'nope').expect(400);
+    expect((await accept(user, 'nope')).status).toBe(contract.rateLimited.status);
   });
 });

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { signOut } from '../auth/signOut';
 import { useAuthStore } from '../store/authStore';
 import { useProjectsFeature } from '../projects/projectsFeature';
 import { useTheme } from '../App';
@@ -64,7 +65,6 @@ export default function AppLayout({ children }: AppLayoutProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const user = useAuthStore((s) => s.user);
-  const clearAuth = useAuthStore((s) => s.clearAuth);
   const { theme } = useTheme();
   // Shown only once the server has said projects exist (or this account has a saved project list): see projectsFeature.ts.
   const projectsEnabled = useProjectsFeature() === 'enabled';
@@ -92,7 +92,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
   })();
 
   const handleLogout = () => {
-    clearAuth();
+    signOut();
     navigate('/login', { replace: true });
   };
 

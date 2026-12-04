@@ -4,6 +4,10 @@
 
 export const DEFAULT_RETURN_PATH = '/dashboard';
 
+// The invitation page (P4b). Only the path: the invitation itself is held in sessionStorage, and a token must never be carried
+// through router state or an address.
+const INVITATION_ACCEPT = '/invitations/accept';
+
 const RETURN_PATHNAMES: ReadonlySet<string> = new Set([
   '/dashboard',
   '/dashboard/insights',
@@ -36,6 +40,7 @@ export function returnPathFrom(state: unknown): string {
   if (url.origin !== BASE) return DEFAULT_RETURN_PATH;
 
   const pathname = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
+  if (pathname === INVITATION_ACCEPT) return INVITATION_ACCEPT;
   if (!RETURN_PATHNAMES.has(pathname) && !PROJECT_PATH.test(pathname)) return DEFAULT_RETURN_PATH;
 
   return `${pathname}${url.search}${url.hash}`;

@@ -69,7 +69,7 @@ describe('the trouble signal', () => {
 describe('wantsServerReadiness: only pages that use the answer ask for it', () => {
   const none = { kind: 'none' } as const;
   it('an anonymous visitor probes only on the pages that talk to the server', () => {
-    for (const path of ['/login', '/register', '/forgot-password', '/reset-password', '/login/']) {
+    for (const path of ['/login', '/register', '/forgot-password', '/reset-password', '/login/', '/invitations/accept']) {
       expect(wantsServerReadiness(path, none)).toBe(true);
     }
     for (const path of ['/', '/home', '/nowhere', '/dashboard']) expect(wantsServerReadiness(path, none)).toBe(false);

@@ -4,6 +4,7 @@ import AppLayout from './components/AppLayout';
 import AuthEntryRoute from './components/AuthEntryRoute';
 import ProtectedRoute from './components/ProtectedRoute';
 import SmartEntryGate from './components/SmartEntryGate';
+import InvitationAcceptPage from './invitations/InvitationAcceptPage';
 import LaunchProvider from './launch/LaunchProvider';
 import ProjectDetailPage from './projects/ProjectDetailPage';
 import ProjectLayout from './projects/ProjectLayout';
@@ -92,6 +93,7 @@ export default function App() {
                 </ProtectedRoute>
               }
             />
+            <Route path="/invitations/accept" element={<InvitationAcceptPage />} />
             <Route
               path="/projects"
               element={
