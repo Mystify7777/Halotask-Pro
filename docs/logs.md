@@ -1327,6 +1327,12 @@ No TypeScript errors or warnings.
 
 ### December 2026
 
+#### History canonical tests stay stable across local midnight
+
+**2026-12-06 · Bugfix · completed · Priority: medium**
+
+Pinned the completion-history route tests to a stable local-noon clock and derived the real-MongoDB fixture's expected local day from the exact completion timestamp. This prevents history assertions in IST from flipping to yesterday or disagreeing between setup and expectations during the first minutes after local midnight, while keeping Date as the only faked timer input.
+
 #### Project settings and write infrastructure (Team/Projects P4c Patch A)
 
 **2026-12-05 · Feature · completed · Priority: high**

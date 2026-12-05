@@ -17,6 +17,18 @@
   ],
   "entries": [
     {
+      "date": "2026-12-06",
+      "category": "Bugfix",
+      "title": "History canonical tests stay stable across local midnight",
+      "description": "Pinned the completion-history route tests to a stable local-noon clock and derived the real-MongoDB fixture's expected local day from the exact completion timestamp. This prevents history assertions in IST from flipping to yesterday or disagreeing between setup and expectations during the first minutes after local midnight, while keeping Date as the only faked timer input.",
+      "files": [
+        "halotasks-server/tests/completionRecord.realmongo.test.ts",
+        "halotasks-server/tests/historyCanonical.routes.test.ts"
+      ],
+      "priority": "medium",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-05",
       "category": "Feature",
       "title": "Project settings and write infrastructure (Team/Projects P4c Patch A)",
@@ -2338,5 +2350,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-05T18:30:13.084Z"
+  "lastUpdated": "2026-12-06T00:28:37.441Z"
 }

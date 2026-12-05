@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
-import { addDays, getToday, localDateAt } from '../src/utils/calendarDate';
+import { addDays, localDateAt } from '../src/utils/calendarDate';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -449,12 +449,15 @@ describe('real MongoDB: opposing transitions (Issue #47, Phase 1B)', () => {
   it('HISTORY (Phase 2A): a deleted task stays in GET /api/history; canonical days win, legacy days fall back, per day (real indexes and $in)', async () => {
     const owner = await makeAccount('history');
     const IST = 330;
-    const today = getToday(IST);
+    // The completion is "now" and "today" is the local day of that same instant, so the test cannot straddle local midnight (a
+    // completion one minute ago is on yesterday for the first minute of every local day).
+    const completedAt = new Date();
+    const today = localDateAt(completedAt, IST);
     const get = () => request(app).get(`/api/history?days=7&endDate=${today}&utcOffsetMinutes=${IST}`).set(owner.auth);
     const task = await Task.create({ userId: owner.id, title: 'Write report', estimatedMinutes: 30 });
     await request(app).put(`/api/tasks/${task.id}`).set(owner.auth).send({
       completed: true,
-      completionEvent: { completionId: 'h1', completedAt: new Date(Date.now() - MIN).toISOString(), utcOffsetMinutes: IST },
+      completionEvent: { completionId: 'h1', completedAt: completedAt.toISOString(), utcOffsetMinutes: IST },
     });
     await Task.deleteOne({ _id: task._id });
     // a legacy snapshot for today (must lose to the canonical day) and for two days ago (must be served as stored)
@@ -469,11 +472,11 @@ describe('real MongoDB: opposing transitions (Issue #47, Phase 1B)', () => {
 
     expect(res.status).toBe(200);
     const byDate = new Map<string, { completedTasks: { title: string }[]; completedCount: number; source: string }>(res.body.history.map((e: { date: string }) => [e.date, e]));
-    expect(byDate.get(localDateAt(new Date(Date.now() - MIN), IST))?.completedTasks.map((t) => t.title)).toEqual(['Write report']);
+    expect(byDate.get(today)?.completedTasks.map((t) => t.title)).toEqual(['Write report']);
     expect(byDate.get(addDays(today, -2))?.completedTasks.map((t) => t.title)).toEqual(['Legacy older']);
     expect(byDate.get(addDays(today, -1))?.completedCount).toBe(0);
     // Phase 2C: each day says which source answered it
-    expect(byDate.get(localDateAt(new Date(Date.now() - MIN), IST))?.source).toBe('canonical');
+    expect(byDate.get(today)?.source).toBe('canonical');
     expect(byDate.get(addDays(today, -2))?.source).toBe('legacy');
     expect(byDate.get(addDays(today, -1))?.source).toBe('none');
   });

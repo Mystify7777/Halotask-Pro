@@ -18,6 +18,10 @@ const IST = 330;
 const DAY = 24 * 60 * 60 * 1000;
 const MIN = 60 * 1000;
 const as = (userId: string) => ({ Authorization: `Bearer ${jwt.sign({ userId, email: `${userId}@x.test`, name: userId }, SECRET)}` });
+// The tests place completions seconds and minutes before "now" and expect them on today's local day. Run in the first minutes after
+// local midnight (00:02 in IST) that put "five minutes ago" on yesterday, so the clock is pinned to local noon. Only Date is faked:
+// timers, promises and I/O stay real.
+const NOON_IST = new Date('2026-12-05T06:30:00.000Z');
 const emptyTree = () => ({ xp: 0, leaves: 0, streakDays: 0, lastActiveDate: null, health: 'dead', stage: 'seed', awardedTaskIds: [] });
 
 let users: UserStore;
@@ -27,6 +31,8 @@ let legacy: LegacyStore;
 let app: Express;
 
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOON_IST);
   users = createUserStore();
   tasks = createTaskStore();
   records = createCompletionStore();
@@ -39,6 +45,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   unmockModels();
 });
