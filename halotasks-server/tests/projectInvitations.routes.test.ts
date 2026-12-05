@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import type { Express, RequestHandler } from 'express';
@@ -959,9 +960,10 @@ describe('ownership transfer', () => {
 // canonical contract. Here the real app must produce it exactly; halotasks-client/src/invitations/invitationContract.test.ts
 // feeds the same file through the real client code. Neither side can drift without one of the two failing.
 describe('the accept contract the client relies on', () => {
-  const contract = JSON.parse(readFileSync(new URL('./contracts/invitationAccept.json', import.meta.url), 'utf8')).responses;
+  const canonical = JSON.parse(readFileSync(path.join(__dirname, 'contracts', 'invitationAccept.json'), 'utf8'));
+  const contract = canonical.responses;
   const answers = (res: request.Response) => [res.status, res.body];
-  const sentBy = JSON.parse(readFileSync(new URL('./contracts/invitationAccept.json', import.meta.url), 'utf8')).request;
+  const sentBy = canonical.request;
 
   it('the request is the canonical one: its method, its path, and a body of exactly the canonical keys', async () => {
     expect(sentBy.method).toBe('POST');

@@ -1,0 +1,15 @@
+{
+  "_about": "POST /api/projects (create a project), as the P2 server answers it. Read by BOTH tests/projects.routes.test.ts and tests/projects.flag.test.ts (the real app must produce exactly this) and halotasks-client/src/projects/projectCreate.contract.test.ts (the real client must read exactly this). Change it only when the server contract changes; either side drifting fails a test. A response that matches none of these shapes is UNKNOWN to the client and is never acted on destructively.",
+  "request": { "method": "POST", "path": "/api/projects", "bodyKeys": ["name", "description"], "required": ["name"] },
+  "responses": {
+    "created": { "status": 201, "bodyKeys": ["project"], "projectKeys": ["archivedAt", "createdAt", "createdBy", "description", "id", "name", "role", "status", "updatedAt"], "role": "owner", "projectStatus": "active" },
+    "nameRequired": { "status": 400, "body": { "message": "name is required" } },
+    "nameLength": { "status": 400, "body": { "message": "name must be 1 to 80 characters" } },
+    "descriptionLength": { "status": 400, "body": { "message": "description must be at most 1000 characters" } },
+    "unknownKey": { "status": 400, "body": { "message": "Only name and description can be set" } },
+    "limitReached": { "status": 409, "body": { "code": "PROJECT_LIMIT_REACHED", "message": "You can own at most 10 active projects. Archive one to create another." } },
+    "rateLimited": { "status": 429, "body": { "message": "Too many requests. Please try again later." } },
+    "routeMissing": { "status": 404, "body": { "message": "Route /api/projects not found" } },
+    "serverError": { "status": 500, "bodyKeys": ["message"] }
+  }
+}

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import type { Express, RequestHandler } from 'express';
@@ -554,5 +556,95 @@ describe('GET /api/projects/:projectId/members', () => {
     ]);
     for (const entry of res.body.members) expect(Object.keys(entry).sort()).toEqual(['joinedAt', 'name', 'role', 'userId']);
     expect(JSON.stringify(res.body)).not.toMatch(/@|secret-hash|tokenVersion/);
+  });
+});
+
+// The client's New project form is verified against THIS file's answers: tests/contracts/projectCreate.json is the canonical
+// contract. Here the real app must produce it exactly; halotasks-client/src/projects/projectCreate.contract.test.ts feeds the
+// same file through the real client code.
+describe('the create contract the client relies on', () => {
+  const canonical = JSON.parse(readFileSync(path.join(__dirname, 'contracts', 'projectCreate.json'), 'utf8'));
+  const contract = canonical.responses;
+  const answers = (res: request.Response) => [res.status, res.body];
+
+  const send = (body: Record<string, unknown>, user = addUser('Owner')) =>
+    (request(app) as any)[canonical.request.method.toLowerCase()](canonical.request.path).set(as(user)).send(body);
+  const bodyOf = (keys: string[]) => Object.fromEntries(keys.map((key) => [key, key === 'name' ? 'Apollo' : 'Moon']));
+
+  it('the request is the canonical one: the method, the path, and exactly the body keys it documents', async () => {
+    expect(canonical.request.method).toBe('POST');
+    expect(canonical.request.path).toBe('/api/projects');
+    expect([...canonical.request.bodyKeys].sort()).toEqual(['description', 'name']);
+    expect(canonical.request.required).toEqual(['name']);
+    for (const key of canonical.request.required) expect(canonical.request.bodyKeys).toContain(key);
+    const res = await send(bodyOf(canonical.request.bodyKeys));
+    expect(res.status).toBe(contract.created.status);
+    expect(res.body.project.name).toBe('Apollo');
+    expect(res.body.project.description).toBe('Moon'); // every documented key is read by the server
+  });
+
+  it('the required keys alone are a complete request; the optional keys may be left out', async () => {
+    const optional = canonical.request.bodyKeys.filter((key: string) => !canonical.request.required.includes(key));
+    const res = await send(bodyOf(canonical.request.required));
+    expect(res.status).toBe(contract.created.status);
+    expect(optional).toEqual(['description']);
+    expect(res.body.project.description).toBeNull();
+  });
+
+  it('leaving out any required key is the pinned refusal, and nothing is created', async () => {
+    const user = addUser('Owner');
+    for (const key of canonical.request.required) {
+      const body = bodyOf(canonical.request.bodyKeys);
+      delete body[key];
+      expect(answers(await send(body, user))).toEqual([contract.nameRequired.status, contract.nameRequired.body]);
+    }
+    const list = await call('get', '/api/projects', user);
+    expect(list.body.projects).toEqual([]);
+  });
+
+  it('keys outside the documented request are refused, not read: the documented keys are the whole request', async () => {
+    const user = addUser('Owner');
+    for (const extra of ['status', 'role', 'createdBy', 'id']) {
+      expect(answers(await send({ ...bodyOf(canonical.request.bodyKeys), [extra]: 'x' }, user))).toEqual([contract.unknownKey.status, contract.unknownKey.body]);
+    }
+    expect((await call('get', '/api/projects', user)).body.projects).toEqual([]);
+  });
+
+  it('created: 201 with exactly {project}, the canonical project keys, the caller as owner of an active project', async () => {
+    const res = await call('post', '/api/projects', addUser('Owner'), { name: 'Apollo' });
+    expect(res.status).toBe(contract.created.status);
+    expect(Object.keys(res.body)).toEqual(contract.created.bodyKeys);
+    expect(Object.keys(res.body.project).sort()).toEqual(contract.created.projectKeys);
+    expect(res.body.project.role).toBe(contract.created.role);
+    expect(res.body.project.status).toBe(contract.created.projectStatus);
+  });
+
+  it('the three validation refusals, by their exact bodies', async () => {
+    const user = addUser('Owner');
+    expect(answers(await call('post', '/api/projects', user, {}))).toEqual([contract.nameRequired.status, contract.nameRequired.body]);
+    expect(answers(await call('post', '/api/projects', user, { name: 'a'.repeat(81) }))).toEqual([contract.nameLength.status, contract.nameLength.body]);
+    expect(answers(await call('post', '/api/projects', user, { name: 'A', description: 'd'.repeat(1001) }))).toEqual([
+      contract.descriptionLength.status,
+      contract.descriptionLength.body,
+    ]);
+  });
+
+  it('the ownership limit, the rate limit and a server failure, by their exact bodies', async () => {
+    muteErrors();
+    const user = addUser('Owner');
+    for (let i = 0; i < MAX_OWNED; i += 1) addProject(user);
+    expect(answers(await call('post', '/api/projects', user, { name: 'One more' }))).toEqual([contract.limitReached.status, contract.limitReached.body]);
+
+    const failing = addUser('Failing');
+    store.fault.memberCreate = true;
+    const failed = await call('post', '/api/projects', failing, { name: 'Orphan' });
+    expect(failed.status).toBe(contract.serverError.status);
+    expect(Object.keys(failed.body)).toEqual(contract.serverError.bodyKeys); // the text differs between development and production
+    store.fault.memberCreate = false;
+
+    resetAllRateLimiters();
+    const busy = addUser('Busy');
+    for (let i = 0; i < 20; i += 1) await call('post', '/api/projects', busy, {});
+    expect(answers(await call('post', '/api/projects', busy, { name: 'A' }))).toEqual([contract.rateLimited.status, contract.rateLimited.body]);
   });
 });

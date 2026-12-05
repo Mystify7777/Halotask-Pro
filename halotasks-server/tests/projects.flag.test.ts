@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import request from 'supertest';
@@ -126,5 +128,17 @@ describe('PROJECTS_ENABLED="true"', () => {
     const res = await request(app).delete(`/api/projects/${ID}`).set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(404);
     expect(res.body).toEqual({ message: `Route /api/projects/${ID} not found` });
+  });
+});
+
+describe('the create contract, flag off', () => {
+  it('POST /api/projects is exactly the canonical route-missing answer (the only 404 the client reads as "projects are off")', async () => {
+    const canonical = JSON.parse(readFileSync(path.join(__dirname, 'contracts', 'projectCreate.json'), 'utf8'));
+    const contract = canonical.responses;
+    const app = await appWithFlag(undefined);
+    const token = jwt.sign({ userId: ID, email: 'a@x.test', name: 'A', tv: 0 }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+    const body = Object.fromEntries(canonical.request.bodyKeys.map((key: string) => [key, 'x'])); // the canonical request, every documented key
+    const res = await (request(app) as any)[canonical.request.method.toLowerCase()](canonical.request.path).set('Authorization', `Bearer ${token}`).send(body);
+    expect([res.status, res.body]).toEqual([contract.routeMissing.status, contract.routeMissing.body]);
   });
 });

@@ -35,10 +35,20 @@ type Options<T> = {
   projectId?: string;
 };
 
-export function useProjectRead<T>({ cacheKey, fetch, scope, projectId }: Options<T>): { state: ReadState<T>; reload: () => void } {
+/** The last answer the SERVER itself gave for this read (not a saved copy), with the session it was obtained for. */
+export type FreshSnapshot<T> = { generation: number; data: T };
+
+export function useProjectRead<T>({ cacheKey, fetch, scope, projectId }: Options<T>): { state: ReadState<T>; reload: () => void; fresh: FreshSnapshot<T> | null } {
   // A read belongs to a session: a new one (even for the same account) starts over.
   const sessionGeneration = useAuthStore((s) => s.sessionGeneration);
-  const [state, setState] = useState<ReadState<T>>({ kind: 'loading' });
+  // Every state is tagged with the session it was obtained for. For the one render between a session change and the effect that
+  // restarts the read, the previous account's state must not be shown (or acted on) as if it were the new account's.
+  // `fresh` is the last server answer of THIS session: kept across a re-read (so a screen can stay up while it reloads), replaced
+  // by a newer answer, and dropped with the session. It is state, not a ref, so it is never mutated during render.
+  const [tagged, setTagged] = useState<{ generation: number; state: ReadState<T>; fresh: T | null }>({ generation: sessionGeneration, state: { kind: 'loading' }, fresh: null });
+  const current_ = tagged.generation === sessionGeneration;
+  const state: ReadState<T> = current_ ? tagged.state : { kind: 'loading' };
+  const fresh: FreshSnapshot<T> | null = current_ && tagged.fresh !== null ? { generation: sessionGeneration, data: tagged.fresh } : null;
   const [attempt, setAttempt] = useState(0);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
 
@@ -60,6 +70,12 @@ export function useProjectRead<T>({ cacheKey, fetch, scope, projectId }: Options
     const accountId = user?.id || null;
     let cancelled = false;
     const current = () => !cancelled && useAuthStore.getState().sessionGeneration === generation;
+    const setState = (next: ReadState<T>) =>
+      setTagged((previous) => ({
+        generation,
+        state: next,
+        fresh: next.kind === 'fresh' ? next.data : previous.generation === generation ? previous.fresh : null,
+      }));
     setState({ kind: 'loading' });
 
     const showSaved = async (reason: 'offline' | 'unreachable') => {
@@ -106,5 +122,5 @@ export function useProjectRead<T>({ cacheKey, fetch, scope, projectId }: Options
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, scope, attempt, online, sessionGeneration]);
 
-  return { state, reload };
+  return { state, reload, fresh };
 }

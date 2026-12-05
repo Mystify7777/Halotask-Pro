@@ -11,3 +11,6 @@
 .meta { opacity: 0.75; font-size: 0.9em; }
 .badge { display: inline-block; padding: 0 var(--space-2); border: 1px solid currentColor; border-radius: 999px; font-size: 0.8em; margin-left: var(--space-2); }
 .section { margin-top: var(--space-4); }
+.form { display: grid; gap: var(--space-3); max-width: 32rem; }
+.field { display: grid; gap: var(--space-1); }
+.field input, .field textarea { font: inherit; padding: var(--space-2); }
