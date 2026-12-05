@@ -142,3 +142,24 @@ describe('the create contract, flag off', () => {
     expect([res.status, res.body]).toEqual([contract.routeMissing.status, contract.routeMissing.body]);
   });
 });
+
+describe('the settings and read contract, flag off', () => {
+  it('every settings and read request is exactly the standard route-missing answer for the URL that was sent (the only 404 read as "projects are off")', async () => {
+    const admin = JSON.parse(readFileSync(path.join(__dirname, 'contracts', 'projectAdmin.json'), 'utf8'));
+    const app = await appWithFlag(undefined);
+    const token = jwt.sign({ userId: ID, email: 'a@x.test', name: 'A', tv: 0 }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+    const pid = 'f'.repeat(24);
+    const cases: Array<[string, string, object | undefined]> = [
+      ['get', admin.urls.list, undefined],
+      ['get', admin.urls.detail.replace('{projectId}', pid), undefined],
+      [admin.operations.update.method.toLowerCase(), admin.urls.update.replace('{projectId}', pid), { name: 'x' }],
+      [admin.operations.archive.method.toLowerCase(), admin.urls.archive.replace('{projectId}', pid), undefined],
+      [admin.operations.unarchive.method.toLowerCase(), admin.urls.unarchive.replace('{projectId}', pid), undefined],
+    ];
+    for (const [method, url, body] of cases) {
+      const t = (request(app) as any)[method](url).set('Authorization', `Bearer ${token}`);
+      const res = await (body ? t.send(body) : t);
+      expect([res.status, res.body]).toEqual([admin.responses.routeMissing.status, { message: admin.responses.routeMissing.messageTemplate.replace('{url}', url) }]);
+    }
+  });
+});

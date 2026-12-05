@@ -1,0 +1,35 @@
+{
+  "_about": "The project settings and read answers the P2 server gives (GET/PATCH /api/projects/:projectId, POST .../archive and .../unarchive, GET /api/projects), as Patch A of P4c relies on them. Read by tests/projects.routes.test.ts and tests/projects.flag.test.ts (the real app must produce exactly this) and by halotasks-client/src/projects/projectAdmin.contract.test.ts (the real client must read exactly this, and its production constants must equal this file). Change it only when the server contract changes. A response that matches none of these shapes is UNKNOWN to the client: it is never acted on destructively (no cache removal, no feature status).",
+  "urls": {
+    "list": "/api/projects?includeArchived=true",
+    "detail": "/api/projects/{projectId}",
+    "update": "/api/projects/{projectId}",
+    "archive": "/api/projects/{projectId}/archive",
+    "unarchive": "/api/projects/{projectId}/unarchive"
+  },
+  "operations": {
+    "update": { "method": "PATCH", "bodyKeys": ["name", "description"], "needsOneOf": ["name", "description"] },
+    "archive": { "method": "POST", "bodyKeys": [] },
+    "unarchive": { "method": "POST", "bodyKeys": [] }
+  },
+  "project": { "keys": ["archivedAt", "createdAt", "createdBy", "description", "id", "name", "role", "status", "updatedAt"] },
+  "responses": {
+    "ok": { "status": 200, "bodyKeys": ["project"] },
+    "notFound": { "status": 404, "body": { "message": "Project not found" } },
+    "forbidden": { "status": 403, "body": { "code": "FORBIDDEN", "message": "You do not have permission to do that in this project" } },
+    "archived": { "status": 409, "body": { "code": "PROJECT_ARCHIVED", "message": "This project is archived and read only" } },
+    "validation": {
+      "status": 400,
+      "bodies": [
+        { "message": "Request body must be a JSON object." },
+        { "message": "Only name and description can be set" },
+        { "message": "name must be a string" },
+        { "message": "name must be 1 to 80 characters" },
+        { "message": "description must be a string or null" },
+        { "message": "description must be at most 1000 characters" },
+        { "message": "Provide name or description" }
+      ]
+    },
+    "routeMissing": { "status": 404, "messageTemplate": "Route {url} not found" }
+  }
+}

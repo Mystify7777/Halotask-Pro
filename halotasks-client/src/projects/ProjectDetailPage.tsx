@@ -1,6 +1,9 @@
 import { Link, useParams } from 'react-router-dom';
-import { projectKeys } from './projectCache';
+import { useAuthStore } from '../store/authStore';
+import { projectKeys, saveProjectAnswer } from './projectCache';
+import ProjectSettings from './ProjectSettings';
 import { projectService } from './projectService';
+import { projectUrl } from './projectUrls';
 import { CachedNotice, ReadProblem } from './ReadNotice';
 import type { Project } from './types';
 import { useProjectRead } from './useProjectRead';
@@ -8,13 +11,22 @@ import styles from './projects.module.css';
 
 export default function ProjectDetailPage() {
   const { projectId = '' } = useParams();
-  const { state, reload } = useProjectRead<Project>({
+  const { state, reload, fresh, adopt } = useProjectRead<Project>({
     scope: 'project',
+    routeUrl: projectUrl(projectId),
     projectId,
     cacheKey: (account) => projectKeys.detail(account, projectId),
     fetch: () => projectService.get(projectId),
   });
   const project = state.kind === 'fresh' || state.kind === 'cached' ? state.data : null;
+  // Owner controls come only from what the SERVER answered in this session (`fresh`), never from a saved copy or a role remembered
+  // earlier. They stay on screen while the page re-reads (so a pending write or a message is not lost) but cannot send then.
+  const owner = fresh !== null && fresh.data.role === 'owner' && (state.kind === 'fresh' || state.kind === 'loading');
+  const savedOwnerNote = state.kind === 'cached' && state.data.role === 'owner';
+  const changed = (next: Project) => {
+    adopt(next);
+    void saveProjectAnswer(useAuthStore.getState().user?.id ?? null, next);
+  };
 
   return (
     <section>
@@ -32,6 +44,8 @@ export default function ProjectDetailPage() {
           <p><Link to={`/projects/${project.id}/members`}>Members</Link></p>
         </>
       ) : null}
+      {owner && fresh ? <ProjectSettings key={fresh.data.id} project={fresh.data} canWrite={state.kind === 'fresh'} onChanged={changed} onReload={reload} /> : null}
+      {savedOwnerNote ? <p className={styles.notice} role="status">Changes aren't available while this is a saved copy.</p> : null}
     </section>
   );
 }

@@ -135,5 +135,66 @@ describe('the copy follows the session', () => {
     await m.cache.writeProjectCache('a', m.cache.projectKeys.detail('a', other), makeProject({ id: other }));
     await m.cache.removeProjectCopies('a', PID);
     expect(await allKeys(m)).toEqual([`project:a:${other}:detail`, 'project:a:list']);
+    expect(((await m.cache.readProjectCache('a', m.cache.projectKeys.list('a'))) as { data: unknown[] }).data).toEqual([]); // the list had no entry for PID
+  });
+});
+
+describe('saved list entries follow what the server said', () => {
+  const other = 'b'.repeat(24);
+  const listOf = async (m: Awaited<ReturnType<typeof load>>, account = 'a') => ((await m.cache.readProjectCache(account, m.cache.projectKeys.list(account))) as { data: Array<{ id: string; name: string }>; savedAt: string } | null);
+
+  it('removing a project removes its entry from the saved list, and only that one; the list keeps its savedAt', async () => {
+    const m = await load();
+    m.signIn('a');
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.list('a'), [makeProject(), makeProject({ id: other, name: 'Other' })]);
+    const before = (await listOf(m))!.savedAt;
+    await flush();
+    await m.cache.removeProjectCopies('a', PID);
+    const after = (await listOf(m))!;
+    expect(after.data.map((p) => p.id)).toEqual([other]);
+    expect(after.savedAt).toBe(before);
+  });
+
+  it('removing a project when there is no saved list creates none', async () => {
+    const m = await load();
+    m.signIn('a');
+    await m.cache.removeProjectCopies('a', PID);
+    expect(await allKeys(m)).toEqual([]);
+  });
+
+  it('another account\'s saved list is never pruned: the account named is not a key', async () => {
+    const m = await load();
+    m.signIn('b');
+    await flush(); // signing in clears what is left of other accounts; plant A's list after that
+    await m.db.offlineDb.set('project:a:list', { accountId: 'a', savedAt: 'x', data: [makeProject()] });
+    await m.cache.removeProjectCopies('a', PID);
+    expect(((await m.db.offlineDb.get('project:a:list')) as { data: unknown[] }).data).toHaveLength(1);
+  });
+
+  it('saving the server\'s answer replaces the detail and the matching list entry, adds no entry and no list', async () => {
+    const m = await load();
+    m.signIn('a');
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.list('a'), [makeProject(), makeProject({ id: other, name: 'Other' })]);
+    const before = (await listOf(m))!.savedAt;
+    await flush();
+    expect(await m.cache.saveProjectAnswer('a', makeProject({ name: 'Renamed' }))).toBe(true);
+    const list = (await listOf(m))!;
+    expect(list.data.map((p) => p.name)).toEqual(['Renamed', 'Other']);
+    expect(list.savedAt).toBe(before);
+    expect(((await m.cache.readProjectCache('a', m.cache.projectKeys.detail('a', PID))) as { data: { name: string } }).data.name).toBe('Renamed');
+
+    const stranger = makeProject({ id: 'c'.repeat(24), name: 'Not in the list' });
+    await m.cache.saveProjectAnswer('a', stranger);
+    expect((await listOf(m))!.data).toHaveLength(2);
+  });
+
+  it('saving creates no list when there was none, and writes nothing for an account that is not signed in', async () => {
+    const m = await load();
+    m.signIn('a');
+    await m.cache.saveProjectAnswer('a', makeProject());
+    expect(await allKeys(m)).toEqual([m.cache.projectKeys.detail('a', PID)]);
+    expect(await m.cache.saveProjectAnswer('b', makeProject())).toBe(false);
+    expect(await m.cache.saveProjectAnswer(null, makeProject())).toBe(false);
+    expect(await allKeys(m)).toEqual([m.cache.projectKeys.detail('a', PID)]);
   });
 });

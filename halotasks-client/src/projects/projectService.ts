@@ -1,9 +1,18 @@
 import { apiClient, type BoundSession, type SessionRequestConfig } from '../services/api';
+import { LIST_URL, projectUrl } from './projectUrls';
 import type { Project, ProjectMemberRow } from './types';
 
 // Reads (P4a) and, since P4c, writes. A read is "as the current session"; callers compare `sessionGeneration` before they use the
 // answer. A write is BOUND to the session that asked: if the account changed before the request is built, nothing is sent.
 export type CreateProjectInput = { name: string; description?: string };
+/** What a settings change sends: only what changed; a null description clears it (the server also clears on a blank one). */
+export type UpdateProjectInput = { name?: string; description?: string | null };
+
+const bound = (session: BoundSession | null | undefined): SessionRequestConfig => {
+  // A write is always bound. Without a session nothing is sent (an unbound request would simply use whoever is signed in now).
+  if (!session) throw new Error('A project write needs the session that asked for it.');
+  return { session };
+};
 export const projectService = {
   /** 200 = projects are enabled on this server; 404 = they are not (the route is not mounted). */
   list: async (session?: BoundSession | null): Promise<Project[]> => {
@@ -13,18 +22,37 @@ export const projectService = {
   },
   /** 201 `{project}`. NOT idempotent: sending it twice makes two projects. Never retried by the caller; see createProjectOutcome. */
   create: async (input: CreateProjectInput, session: BoundSession): Promise<{ status: number; data: unknown }> => {
-    // A write is always bound. Without a session nothing is sent (an unbound request would simply use whoever is signed in now).
-    if (!session) throw new Error('A project write needs the session that asked for it.');
-    const config: SessionRequestConfig = { session };
-    const response = await apiClient.post<unknown>('/api/projects', input, config);
+    const response = await apiClient.post<unknown>('/api/projects', input, bound(session));
     return { status: response.status, data: response.data }; // read by createProjectOutcome, which does not trust the shape
   },
-  get: async (projectId: string): Promise<Project> => {
-    const response = await apiClient.get<{ project: Project }>(`/api/projects/${encodeURIComponent(projectId)}`);
+  get: async (projectId: string, session?: BoundSession | null): Promise<Project> => {
+    const config: SessionRequestConfig = session ? { session } : {};
+    const response = await apiClient.get<{ project: Project }>(projectUrl(projectId), config);
     return response.data.project;
   },
+  /**
+   * The project as the server answered it: the WHOLE response, envelope included, for a re-read that must prove the answer
+   * is exactly `{project}` (a write's reconciliation). `get` unwraps and is for display only.
+   */
+  getAnswer: async (projectId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.get<unknown>(projectUrl(projectId), bound(session));
+    return { status: response.status, data: response.data };
+  },
+  /** Settings. All three answer 200 `{project}`; rename is the only one with a body. Read by projectWriteOutcome, which does not trust the shape. */
+  update: async (projectId: string, input: UpdateProjectInput, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.patch<unknown>(projectUrl(projectId), input, bound(session));
+    return { status: response.status, data: response.data };
+  },
+  archive: async (projectId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.post<unknown>(projectUrl(projectId, '/archive'), undefined, bound(session));
+    return { status: response.status, data: response.data };
+  },
+  unarchive: async (projectId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.post<unknown>(projectUrl(projectId, '/unarchive'), undefined, bound(session));
+    return { status: response.status, data: response.data };
+  },
   members: async (projectId: string): Promise<ProjectMemberRow[]> => {
-    const response = await apiClient.get<{ members: ProjectMemberRow[] }>(`/api/projects/${encodeURIComponent(projectId)}/members`);
+    const response = await apiClient.get<{ members: ProjectMemberRow[] }>(projectUrl(projectId, '/members'));
     return response.data.members;
   },
 };

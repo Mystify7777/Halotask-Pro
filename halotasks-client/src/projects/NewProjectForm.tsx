@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { captureSession, isSameSession } from '../services/api';
 import { useAuthStore } from '../store/authStore';
 import { outcomeOfCreate, outcomeOfReread, type CreateRefusal } from './createProjectOutcome';
 import { projectService } from './projectService';
+import { useOnline } from './useOnline';
 import styles from './projects.module.css';
 
 // Client-side limits mirror the server's (name 1-80, description at most 1000, after trimming). The server's answer is the
@@ -30,21 +31,6 @@ const blank = (generation: number): FormState => ({ generation, name: '', descri
 const REFUSAL_TEXT: Partial<Record<CreateRefusal, string>> = {
   'rate-limited': 'Too many projects created just now. Try again later.',
   unavailable: "Projects aren't available on this server.",
-};
-
-const useOnline = (): boolean => {
-  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
-  useEffect(() => {
-    const on = () => setOnline(true);
-    const off = () => setOnline(false);
-    window.addEventListener('online', on);
-    window.addEventListener('offline', off);
-    return () => {
-      window.removeEventListener('online', on);
-      window.removeEventListener('offline', off);
-    };
-  }, []);
-  return online;
 };
 
 /**

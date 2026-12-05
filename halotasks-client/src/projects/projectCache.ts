@@ -46,12 +46,45 @@ export function writeProjectCache<T>(accountId: string | null, key: string, data
   );
 }
 
-/** The server said this project is not this account's (or is gone): its copies go too. Same rule as every other access. */
+/**
+ * The server said (by its exact "Project not found") that this project is not this account's, or the account left it: its copies go
+ * too, including its entry in the saved project LIST. Otherwise a removed member who is offline would still see the project's name.
+ * Same rule as every other access: only for the signed-in account, serialized with every other cache operation.
+ */
 export function removeProjectCopies(accountId: string | null, projectId: string): Promise<void> {
   return withStoreLock(async () => {
     if (!accountId || signedIn() !== accountId) return;
     await offlineDb.removeWhere((key) => key === projectKeys.detail(accountId, projectId) || key === projectKeys.members(accountId, projectId));
+    await offlineDb.transaction(async (tx) => {
+      if (signedIn() !== accountId) return;
+      const listKey = projectKeys.list(accountId);
+      const list = await tx.get<Entry<Array<{ id: string }>>>(listKey);
+      if (!list || list.accountId !== accountId || !Array.isArray(list.data)) return;
+      const kept = list.data.filter((project) => project?.id !== projectId);
+      if (kept.length !== list.data.length) await tx.put(listKey, { ...list, data: kept } satisfies Entry<unknown>);
+    });
   });
+}
+
+/**
+ * The server just answered with this project (a settings change): its saved detail is replaced and its entry in the saved list is
+ * updated in the same transaction, so the list shows it at once. Always from the SERVER's answer, never from the form's values.
+ * The list keeps its own savedAt (the rest of it is no fresher than before); a missing list is not created. False when nothing was
+ * written (not the signed-in account).
+ */
+export function saveProjectAnswer(accountId: string | null, project: { id: string }): Promise<boolean> {
+  return withStoreLock(() =>
+    offlineDb.transaction(async (tx) => {
+      if (!accountId || signedIn() !== accountId) return false;
+      await tx.put(projectKeys.detail(accountId, project.id), { accountId, savedAt: new Date().toISOString(), data: project } satisfies Entry<unknown>);
+      const listKey = projectKeys.list(accountId);
+      const list = await tx.get<Entry<Array<{ id: string }>>>(listKey);
+      if (list && list.accountId === accountId && Array.isArray(list.data) && list.data.some((entry) => entry?.id === project.id)) {
+        await tx.put(listKey, { ...list, data: list.data.map((entry) => (entry?.id === project.id ? project : entry)) } satisfies Entry<unknown>);
+      }
+      return true;
+    }),
+  );
 }
 
 /** The server said projects are not enabled: nothing of them stays. */

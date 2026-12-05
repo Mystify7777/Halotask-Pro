@@ -8,7 +8,7 @@ vi.mock('./projectService', () => ({ projectService: svc }));
 
 import { clearProjectCache, projectKeys, readProjectCache, writeProjectCache } from './projectCache';
 import { detectProjects, useFeatureStore, useProjectsFeature } from './projectsFeature';
-import { httpError, makeProject, networkError, resetAuth, settle, signIn, signOut } from './testSupport';
+import { httpError, routeMissingError, makeProject, networkError, resetAuth, settle, signIn, signOut } from './testSupport';
 import { useAuthStore } from '../store/authStore';
 
 const status = () => {
@@ -35,10 +35,22 @@ describe('detecting whether projects exist', () => {
 
   it('404: disabled, and nothing of projects is kept', async () => {
     await writeProjectCache('a', projectKeys.list('a'), [makeProject()]);
-    svc.list.mockRejectedValue(httpError(404, 'Route /api/projects not found'));
+    svc.list.mockRejectedValue(routeMissingError('/api/projects?includeArchived=true'));
     await detectProjects();
     expect(status()).toBe('disabled');
     expect(await readProjectCache('a', projectKeys.list('a'))).toBeNull();
+  });
+
+  it.each([
+    ['a 404 with another message', httpError(404, 'Not found')],
+    ['a 404 route-missing for another URL', routeMissingError('/api/projects')],
+    ['a 404 with an extra key', Object.assign(httpError(404), { response: { status: 404, data: { message: 'Route /api/projects?includeArchived=true not found', x: 1 } } })],
+  ])('%s is unknown: the feature is not disabled and the saved projects stay', async (_label, error) => {
+    await writeProjectCache('a', projectKeys.list('a'), [makeProject()]);
+    svc.list.mockRejectedValue(error);
+    await detectProjects();
+    expect(status()).toBe('enabled'); // a saved list exists, so what was saved stays readable
+    expect(await readProjectCache('a', projectKeys.list('a'))).not.toBeNull();
   });
 
   it.each([['a network failure', networkError()], ['a 503', httpError(503)], ['a 429', httpError(429)], ['a 500', httpError(500)]])(
@@ -100,7 +112,7 @@ describe('the answer belongs to the session that asked', () => {
     await signOut();
     await signIn('b');
     await writeProjectCache('b', projectKeys.list('b'), [makeProject()]);
-    fail(httpError(404, 'Route /api/projects not found'));
+    fail(routeMissingError('/api/projects?includeArchived=true'));
     await pending;
     await settle();
     expect(status()).toBe('unknown');
@@ -120,7 +132,7 @@ describe('the hook the navigation uses', () => {
 
     await signOut();
     await signIn('b');
-    svc.list.mockRejectedValue(httpError(404, 'Route /api/projects not found'));
+    svc.list.mockRejectedValue(routeMissingError('/api/projects?includeArchived=true'));
     const off = renderHook(() => useProjectsFeature());
     await settle();
     expect(off.result.current).toBe('disabled');

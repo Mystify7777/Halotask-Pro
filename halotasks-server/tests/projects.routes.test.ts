@@ -648,3 +648,115 @@ describe('the create contract the client relies on', () => {
     expect(answers(await call('post', '/api/projects', busy, { name: 'A' }))).toEqual([contract.rateLimited.status, contract.rateLimited.body]);
   });
 });
+
+// ── The settings and read contract the client relies on (Patch A of P4c) ─────────────────────────
+// tests/contracts/projectAdmin.json is read here (the real app must answer exactly that) and by the client's contract test
+// (the real client must read exactly that). No server behaviour is changed or asserted beyond what the contract pins.
+describe('the settings and read contract the client relies on', () => {
+  const admin = JSON.parse(readFileSync(path.join(__dirname, 'contracts', 'projectAdmin.json'), 'utf8'));
+  const r = admin.responses;
+  const urlOf = (template: string, id: string) => template.replace('{projectId}', id);
+  const send = (operation: 'update' | 'archive' | 'unarchive', id: string, user: Row, body?: object) => {
+    const spec = admin.operations[operation];
+    const t = (request(app) as any)[spec.method.toLowerCase()](urlOf(admin.urls[operation], id)).set(as(user));
+    return body === undefined ? t : t.send(body);
+  };
+  const world = (extra: Row = {}) => {
+    const owner = addUser('Owner');
+    const target = addProject(owner, extra);
+    const member = addUser('Member');
+    addMember(target, member, 'member');
+    return { owner, member, target, stranger: addUser('Stranger') };
+  };
+  const exactly = (res: request.Response, expected: { status: number; body: unknown }) => expect([res.status, res.body]).toEqual([expected.status, expected.body]);
+
+  it('each operation has the documented method, path and body keys', async () => {
+    expect(admin.operations.update).toEqual({ method: 'PATCH', bodyKeys: ['name', 'description'], needsOneOf: ['name', 'description'] });
+    expect(admin.operations.archive).toMatchObject({ method: 'POST', bodyKeys: [] });
+    expect(admin.operations.unarchive).toMatchObject({ method: 'POST', bodyKeys: [] });
+    const { owner, target } = world();
+    expect((await send('update', target._id, owner, { name: 'N', description: 'D' })).status).toBe(r.ok.status);
+    expect((await send('archive', target._id, owner)).status).toBe(r.ok.status);
+    expect((await send('unarchive', target._id, owner)).status).toBe(r.ok.status);
+    expect(admin.urls.list).toBe('/api/projects?includeArchived=true');
+    expect((await call('get', admin.urls.list, owner)).status).toBe(200);
+    expect((await call('get', urlOf(admin.urls.detail, target._id), owner)).status).toBe(200);
+  });
+
+  it('ok: 200 with exactly {project}, the nine canonical keys, the caller as owner; every documented field is read', async () => {
+    const { owner, target } = world();
+    const res = await send('update', target._id, owner, { name: '  Renamed  ', description: ' Words ' });
+    expect(res.status).toBe(r.ok.status);
+    expect(Object.keys(res.body)).toEqual(r.ok.bodyKeys);
+    expect(Object.keys(res.body.project).sort()).toEqual(admin.project.keys);
+    expect(res.body.project).toMatchObject({ id: String(target._id), name: 'Renamed', description: 'Words', status: 'active', archivedAt: null, role: 'owner' });
+    const cleared = await send('update', target._id, owner, { description: null });
+    expect(cleared.body.project.description).toBeNull();
+    expect(Object.keys(cleared.body.project).sort()).toEqual(admin.project.keys);
+  });
+
+  it('archive and unarchive answer the full project in its new state, with the same keys', async () => {
+    const { owner, target } = world();
+    const archived = await send('archive', target._id, owner);
+    expect(Object.keys(archived.body)).toEqual(r.ok.bodyKeys);
+    expect(Object.keys(archived.body.project).sort()).toEqual(admin.project.keys);
+    expect(archived.body.project).toMatchObject({ id: String(target._id), status: 'archived', role: 'owner' });
+    expect(archived.body.project.archivedAt).toEqual(expect.any(String));
+    const active = await send('unarchive', target._id, owner);
+    expect(Object.keys(active.body.project).sort()).toEqual(admin.project.keys);
+    expect(active.body.project).toMatchObject({ id: String(target._id), status: 'active', archivedAt: null, role: 'owner' });
+  });
+
+  it('notFound: a stranger, a removed member and an id that cannot exist get exactly the same 404 on every operation and on reads', async () => {
+    const { owner, stranger, target } = world();
+    const removed = addUser('Removed');
+    addMember(target, removed, 'member', 'removed');
+    for (const user of [stranger, removed]) {
+      for (const operation of ['update', 'archive', 'unarchive'] as const) exactly(await send(operation, target._id, user, { name: 'x' }), r.notFound);
+      exactly(await call('get', urlOf(admin.urls.detail, target._id), user), r.notFound);
+    }
+    for (const operation of ['update', 'archive', 'unarchive'] as const) {
+      exactly(await send(operation, 'nope', owner, { name: 'x' }), r.notFound);
+      exactly(await send(operation, 'f'.repeat(24), owner, { name: 'x' }), r.notFound);
+    }
+    exactly(await call('get', urlOf(admin.urls.detail, 'f'.repeat(24)), owner), r.notFound);
+  });
+
+  it('forbidden: a member is refused every settings operation with exactly the pinned 403 (also on an archived project), and nothing is written', async () => {
+    for (const extra of [{}, { status: 'archived' }]) {
+      const { member, target } = world(extra);
+      const before = snapshot();
+      for (const operation of ['update', 'archive', 'unarchive'] as const) exactly(await send(operation, target._id, member, { name: 'x' }), r.forbidden);
+      expect(snapshot()).toBe(before);
+    }
+  });
+
+  it('archived: the owner renaming an archived project gets exactly the pinned 409 and nothing is written; archive and unarchive still work', async () => {
+    const { owner, target } = world({ status: 'archived' });
+    const before = snapshot();
+    exactly(await send('update', target._id, owner, { name: 'x' }), r.archived);
+    expect(snapshot()).toBe(before);
+    expect((await send('unarchive', target._id, owner)).status).toBe(r.ok.status);
+  });
+
+  it('validation: exactly the pinned 400 bodies, each one reachable, and nothing else is a 400 for these inputs', async () => {
+    const { owner, target } = world();
+    const cases: Array<[unknown, string]> = [
+      [[], 'Request body must be a JSON object.'],
+      [{ name: 'a', status: 'archived' }, 'Only name and description can be set'],
+      [{ name: 5 }, 'name must be a string'],
+      [{ name: ' ' }, 'name must be 1 to 80 characters'],
+      [{ name: 'a'.repeat(81) }, 'name must be 1 to 80 characters'],
+      [{ description: 5 }, 'description must be a string or null'],
+      [{ description: 'd'.repeat(1001) }, 'description must be at most 1000 characters'],
+      [{}, 'Provide name or description'],
+    ];
+    const seen = new Set<string>();
+    for (const [body, message] of cases) {
+      const res = await send('update', target._id, owner, body as object);
+      expect([res.status, res.body]).toEqual([r.validation.status, { message }]);
+      seen.add(message);
+    }
+    expect([...seen].sort()).toEqual(r.validation.bodies.map((b: { message: string }) => b.message).sort());
+  });
+});

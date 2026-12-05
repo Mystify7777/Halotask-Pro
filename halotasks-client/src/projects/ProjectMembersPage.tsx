@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { projectKeys } from './projectCache';
 import { projectService } from './projectService';
+import { projectUrl } from './projectUrls';
 import { CachedNotice, ReadProblem } from './ReadNotice';
 import type { ProjectMemberRow } from './types';
 import { useProjectRead } from './useProjectRead';
@@ -10,6 +11,7 @@ export default function ProjectMembersPage() {
   const { projectId = '' } = useParams();
   const { state, reload } = useProjectRead<ProjectMemberRow[]>({
     scope: 'project',
+    routeUrl: projectUrl(projectId, '/members'),
     projectId,
     cacheKey: (account) => projectKeys.members(account, projectId),
     fetch: () => projectService.members(projectId),

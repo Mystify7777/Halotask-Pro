@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import NewProjectForm from './NewProjectForm';
 import { projectKeys } from './projectCache';
 import { projectService } from './projectService';
+import { LIST_URL } from './projectUrls';
 import { CachedNotice, ReadProblem } from './ReadNotice';
 import type { Project } from './types';
 import { useProjectRead } from './useProjectRead';
@@ -10,6 +11,7 @@ import styles from './projects.module.css';
 export default function ProjectsListPage() {
   const { state, reload, fresh } = useProjectRead<Project[]>({
     scope: 'feature',
+    routeUrl: LIST_URL,
     cacheKey: projectKeys.list,
     fetch: projectService.list,
   });
