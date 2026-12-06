@@ -48,6 +48,12 @@ export function useProjectRead<T>({ cacheKey, fetch, scope, projectId, routeUrl 
   fresh: FreshSnapshot<T> | null;
   /** Shows an answer the server just gave (for this session and this read) without asking again. */
   adopt: (data: T) => void;
+  /**
+   * Forgets the last server answer of this read (`fresh` becomes null AT ONCE, in the same commit) and asks again. For something that
+   * is known to have changed what the answer says about the caller (an ownership transfer): nothing that depends on `fresh` is
+   * rendered again until a newer answer confirms it.
+   */
+  invalidate: () => void;
 } {
   // A read belongs to a session: a new one (even for the same account) starts over.
   const sessionGeneration = useAuthStore((s) => s.sessionGeneration);
@@ -136,5 +142,14 @@ export function useProjectRead<T>({ cacheKey, fetch, scope, projectId, routeUrl 
     [identity],
   );
 
-  return { state, reload, fresh, adopt };
+  const invalidate = useCallback(() => {
+    setTagged((previous) => {
+      const { sessionGeneration: now } = useAuthStore.getState();
+      if (previous.generation !== now || previous.identity !== identity) return previous;
+      return { generation: now, identity, state: { kind: 'loading' }, fresh: null };
+    });
+    setAttempt((n) => n + 1);
+  }, [identity]);
+
+  return { state, reload, fresh, adopt, invalidate };
 }

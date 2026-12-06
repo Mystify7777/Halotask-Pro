@@ -1,0 +1,37 @@
+{
+  "_about": "The membership answers the P3 server gives (GET /api/projects/:projectId/members, POST .../leave, DELETE .../members/:userId, POST .../transfer-ownership), as Patch B of P4c relies on them. Read by tests/projectInvitations.routes.test.ts and tests/projects.flag.test.ts (the real app must produce exactly this) and by halotasks-client/src/projects/projectMembership.contract.test.ts (the real client must read exactly this, and its production constants must equal this file). Change it only when the server contract changes. A response that matches none of these shapes is UNKNOWN to the client: it is never acted on destructively and never read as 'this did not happen'.",
+  "urls": {
+    "members": "/api/projects/{projectId}/members",
+    "leave": "/api/projects/{projectId}/leave",
+    "removeMember": "/api/projects/{projectId}/members/{userId}",
+    "transfer": "/api/projects/{projectId}/transfer-ownership"
+  },
+  "operations": {
+    "leave": { "method": "POST", "bodyKeys": [] },
+    "removeMember": { "method": "DELETE", "bodyKeys": [] },
+    "transfer": { "method": "POST", "bodyKeys": ["userId"] }
+  },
+  "member": { "keys": ["joinedAt", "name", "role", "userId"] },
+  "responses": {
+    "members": { "status": 200, "bodyKeys": ["members"] },
+    "done": { "status": 204, "body": "empty" },
+    "notFound": { "status": 404, "body": { "message": "Project not found" } },
+    "memberNotFound": { "status": 404, "body": { "message": "Member not found" } },
+    "forbidden": { "status": 403, "body": { "code": "FORBIDDEN", "message": "You do not have permission to do that in this project" } },
+    "archived": { "status": 409, "body": { "code": "PROJECT_ARCHIVED", "message": "This project is archived and read only" } },
+    "ownerCannotLeave": { "status": 409, "body": { "code": "OWNER_CANNOT_LEAVE", "message": "Transfer ownership to another member before leaving" } },
+    "cannotRemoveSelf": { "status": 409, "body": { "code": "CANNOT_REMOVE_SELF", "message": "You cannot remove yourself" } },
+    "alreadyOwner": { "status": 409, "body": { "code": "ALREADY_OWNER", "message": "You already own this project" } },
+    "unavailable": { "status": 503, "body": { "code": "TRANSACTIONS_UNAVAILABLE", "message": "This change is not available on this server" } },
+    "transferValidation": {
+      "status": 400,
+      "bodies": [
+        { "message": "Request body must be a JSON object." },
+        { "message": "Only userId can be sent" },
+        { "message": "userId must be a string" },
+        { "message": "userId must be a user id" }
+      ]
+    },
+    "routeMissing": { "status": 404, "messageTemplate": "Route {url} not found" }
+  }
+}

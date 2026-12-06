@@ -87,6 +87,31 @@ export function saveProjectAnswer(accountId: string | null, project: { id: strin
   );
 }
 
+/**
+ * The caller handed the project's ownership over (a 204, or a re-read that proves it): what is saved about its role is out of date at
+ * once. The saved detail and the saved list entry say `member` from now on, and the saved member list (which names the owner) goes.
+ * Only for the signed-in account, in one transaction. Saved copies never enable controls anyway; this keeps them from saying owner.
+ */
+export function demoteSavedProject(accountId: string | null, projectId: string): Promise<void> {
+  return withStoreLock(async () => {
+    if (!accountId || signedIn() !== accountId) return;
+    await offlineDb.transaction(async (tx) => {
+      if (signedIn() !== accountId) return;
+      const detailKey = projectKeys.detail(accountId, projectId);
+      const detail = await tx.get<Entry<{ id: string; role: string }>>(detailKey);
+      if (detail && detail.accountId === accountId && detail.data && detail.data.role === 'owner') {
+        await tx.put(detailKey, { ...detail, data: { ...detail.data, role: 'member' } } satisfies Entry<unknown>);
+      }
+      const listKey = projectKeys.list(accountId);
+      const list = await tx.get<Entry<Array<{ id: string; role: string }>>>(listKey);
+      if (list && list.accountId === accountId && Array.isArray(list.data) && list.data.some((entry) => entry?.id === projectId && entry.role === 'owner')) {
+        await tx.put(listKey, { ...list, data: list.data.map((entry) => (entry?.id === projectId ? { ...entry, role: 'member' } : entry)) } satisfies Entry<unknown>);
+      }
+    });
+    await offlineDb.removeWhere((key) => signedIn() === accountId && key === projectKeys.members(accountId, projectId));
+  });
+}
+
 /** The server said projects are not enabled: nothing of them stays. */
 export function removeAllProjectCopiesFor(accountId: string | null): Promise<void> {
   return withStoreLock(async () => {

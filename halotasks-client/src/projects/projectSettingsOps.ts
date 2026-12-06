@@ -1,8 +1,8 @@
-import { classifyWriteError, UPDATE_VALIDATION_MESSAGES, asProjectView, isObject, isProjectNotFound } from './projectResponses';
+import { classifyWriteError, UPDATE_VALIDATION_MESSAGES, asProjectView } from './projectResponses';
+import { readProjectView } from './projectEvidence';
 import { projectService, type UpdateProjectInput } from './projectService';
 import { projectUrl } from './projectUrls';
 import type { Project } from './types';
-import type { BoundSession } from '../services/api';
 import type { WriteOp, WriteResult } from './useProjectWrite';
 
 /**
@@ -15,24 +15,6 @@ type Handlers = { onDone: (project: Project) => void; onRefused: NonNullable<Wri
 
 const succeeded = (answer: { status: number; data: unknown } | { error: unknown }, project: Project | null): WriteResult<Project> | null =>
   'data' in answer && answer.status === 200 && project ? { kind: 'done', value: project } : null;
-
-/**
- * A re-read of the project as the same session, judged on the WHOLE response (`getAnswer`, not the unwrapped project): only a 200
- * whose body is exactly `{project}` with the pinned nine keys, this id and an owner's view is evidence. Anything else (another
- * status, an extra outer key, a malformed or non-owner project) throws, which keeps the write unresolved and never offers a retry
- * as "not applied". An exact "Project not found" is `gone`.
- */
-async function readProject(projectId: string, session: BoundSession): Promise<{ gone: true } | { gone: false; project: Project }> {
-  try {
-    const answer = await projectService.getAnswer(projectId, session);
-    const project = answer.status === 200 ? asProjectView(answer.data, { id: projectId }) : null;
-    if (!project) throw new Error('unreadable');
-    return { gone: false, project };
-  } catch (error) {
-    if (isProjectNotFound(error)) return { gone: true };
-    throw error;
-  }
-}
 
 export const renameOp = (projectId: string, change: UpdateProjectInput, handlers: Handlers): WriteOp<Project> => {
   const matches = (p: Project) =>
@@ -48,7 +30,7 @@ export const renameOp = (projectId: string, change: UpdateProjectInput, handlers
       return classifyWriteError(answer.error, projectUrl(projectId), UPDATE_VALIDATION_MESSAGES);
     },
     verify: async (session) => {
-      const read = await readProject(projectId, session);
+      const read = await readProjectView(projectId, session);
       if (read.gone) return { kind: 'gone' };
       const view = read.project;
       // The requested values are the evidence; the project's status is not part of the request (it may have been archived since).
@@ -66,7 +48,7 @@ export const statusOp = (projectId: string, target: 'archived' | 'active', handl
     return classifyWriteError(answer.error, projectUrl(projectId, target === 'archived' ? '/archive' : '/unarchive'));
   },
   verify: async (session) => {
-    const read = await readProject(projectId, session);
+    const read = await readProjectView(projectId, session);
     if (read.gone) return { kind: 'gone' };
     return read.project.status === target ? { kind: 'applied', value: read.project } : { kind: 'not-applied' };
   },

@@ -2,31 +2,11 @@ import { useState, type FormEvent } from 'react';
 import { DESCRIPTION_MAX, NAME_MAX } from './NewProjectForm';
 import { renameOp, statusOp } from './projectSettingsOps';
 import type { Project } from './types';
-import { useProjectWrite, type WritePhase } from './useProjectWrite';
+import { useProjectWrite } from './useProjectWrite';
+import { writePhaseText } from './writeText';
 import styles from './projects.module.css';
 
 type Draft = { base: string; name: string; description: string };
-
-const REFUSED_TEXT = {
-  forbidden: "You no longer have permission to do that.",
-  archived: 'This project is archived. Unarchive it first.',
-} as const;
-
-const phaseText = (phase: WritePhase, done: string): string | null => {
-  switch (phase.kind) {
-    case 'sending': return 'Saving…';
-    case 'done': return done;
-    case 'refused': return phase.reason === 'invalid' ? phase.message : REFUSED_TEXT[phase.reason];
-    case 'gone': return "You're no longer a member of this project.";
-    case 'feature-off': return "Projects aren't available on this server.";
-    case 'not-applied': return "That change doesn't appear to have been made. You can try again.";
-    case 'unresolved':
-      return phase.seen === 'differs'
-        ? "We checked again and the project doesn't show the change yet, but it may still arrive. "
-        : "We couldn't confirm whether the change was made. ";
-    default: return null;
-  }
-};
 
 /**
  * Settings of ONE project, for its owner, on a fresh answer only (the page decides; roles are never taken from a saved copy).
@@ -73,7 +53,7 @@ export default function ProjectSettings({ project, canWrite, onChanged, onReload
     void write.run(statusOp(project.id, target, handlers(target === 'archived' ? 'Project archived.' : 'Project is active again.')));
   };
 
-  const text = phaseText(write.phase, lastDone);
+  const text = writePhaseText(write.phase, { sending: 'Saving…', done: lastDone });
   return (
     <section aria-labelledby="project-settings" className={styles.settings}>
       <h2 id="project-settings">Settings</h2>

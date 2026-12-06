@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { captureSession, isSameSession, type BoundSession } from '../services/api';
 import { useAuthStore } from '../store/authStore';
-import type { WriteFailure } from './projectResponses';
+import type { WriteFailure, WriteRefusal } from './projectResponses';
 import { useOnline } from './useOnline';
 
 /**
@@ -42,7 +42,7 @@ export type WritePhase =
   | { kind: 'idle' }
   | { kind: 'sending' }
   | { kind: 'done' }
-  | { kind: 'refused'; reason: 'forbidden' | 'archived' | 'invalid'; message: string }
+  | { kind: 'refused'; reason: WriteRefusal; message: string }
   | { kind: 'gone' }
   | { kind: 'feature-off' }
   /** A re-read shows the effect is not there, and the op is idempotent: trying again is safe. */

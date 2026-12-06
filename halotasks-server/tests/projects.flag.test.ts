@@ -163,3 +163,26 @@ describe('the settings and read contract, flag off', () => {
     }
   });
 });
+
+describe('the membership contract, flag off', () => {
+  it('leave, remove, transfer and the member list are exactly the standard route-missing answer for the URL that was sent', async () => {
+    const membership = JSON.parse(readFileSync(path.join(__dirname, 'contracts', 'projectMembership.json'), 'utf8'));
+    const app = await appWithFlag(undefined);
+    const token = jwt.sign({ userId: ID, email: 'a@x.test', name: 'A', tv: 0 }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+    const pid = 'f'.repeat(24);
+    const uid = 'e'.repeat(24);
+    const fill = (url: string) => url.replace('{projectId}', pid).replace('{userId}', uid);
+    const cases: Array<[string, string, object | undefined]> = [
+      ['get', membership.urls.members, undefined],
+      [membership.operations.leave.method.toLowerCase(), membership.urls.leave, undefined],
+      [membership.operations.removeMember.method.toLowerCase(), membership.urls.removeMember, undefined],
+      [membership.operations.transfer.method.toLowerCase(), membership.urls.transfer, { userId: uid }],
+    ];
+    for (const [method, template, body] of cases) {
+      const url = fill(template);
+      const t = (request(app) as any)[method](url).set('Authorization', `Bearer ${token}`);
+      const res = await (body ? t.send(body) : t);
+      expect([res.status, res.body]).toEqual([membership.responses.routeMissing.status, { message: membership.responses.routeMissing.messageTemplate.replace('{url}', url) }]);
+    }
+  });
+});

@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { Project } from './types';
+import type { Project, ProjectMemberRow, ProjectRole } from './types';
 
 /**
  * The exact answers the project routes give (the PRODUCTION contract; halotasks-server/tests/contracts/projectAdmin.json is the
@@ -55,7 +55,7 @@ export const readRefusal = (error: unknown, url: string): 'route-missing' | 'pro
  * A project as the settings routes answer it: exactly the nine keys with the right types, for the project that was asked about.
  * The caller says what it expects of the state; anything else is not believed.
  */
-export const asProjectView = (data: unknown, expect: { id: string; status?: 'active' | 'archived' }): Project | null => {
+export const asProjectView = (data: unknown, expect: { id: string; status?: 'active' | 'archived'; roles?: readonly ProjectRole[] }): Project | null => {
   if (!isObject(data) || keysOf(data) !== 'project' || !isObject(data.project)) return null;
   const p = data.project;
   const ok =
@@ -69,7 +69,8 @@ export const asProjectView = (data: unknown, expect: { id: string; status?: 'act
     typeof p.createdBy === 'string' &&
     typeof p.createdAt === 'string' &&
     typeof p.updatedAt === 'string' &&
-    p.role === 'owner'; // only an owner can change settings, so only an owner can have been answered
+    // Settings: only an owner can change them, so only an owner can have been answered. Membership re-reads say which roles they accept.
+    (expect.roles ?? ['owner']).includes(p.role as ProjectRole);
   return ok ? (p as unknown as Project) : null;
 };
 
@@ -77,14 +78,71 @@ export const asProjectView = (data: unknown, expect: { id: string; status?: 'act
  * What a failed write means, for every write on a project. `refused` kinds are exact pinned answers that the server raises BEFORE
  * it writes anything, so they prove nothing changed; `gone` and `feature-off` are the exact 404s; everything else is unresolved.
  */
-export type WriteRefusal = 'forbidden' | 'archived' | 'invalid';
+export type WriteRefusal =
+  | 'forbidden'
+  | 'archived'
+  | 'invalid'
+  | 'member-not-found'
+  | 'owner-cannot-leave'
+  | 'cannot-remove-self'
+  | 'already-owner'
+  | 'unavailable';
 export type WriteFailure =
   | { kind: 'refused'; reason: WriteRefusal; message: string }
   | { kind: 'gone' }
   | { kind: 'feature-off' }
   | { kind: 'unresolved' };
 
-export function classifyWriteError(error: unknown, url: string, validation: readonly string[] = []): WriteFailure {
+/** An extra exact refusal an operation knows about (membership: halotasks-server/tests/contracts/projectMembership.json is the canonical copy). */
+export type RefusalPin = { status: number; body: Record<string, string>; reason: Exclude<WriteRefusal, 'forbidden' | 'archived' | 'invalid'> };
+export const MEMBER_NOT_FOUND = { message: 'Member not found' } as const;
+export const TRANSACTIONS_UNAVAILABLE = { code: 'TRANSACTIONS_UNAVAILABLE', message: 'This change is not available on this server' } as const;
+const OWNER_CANNOT_LEAVE = { code: 'OWNER_CANNOT_LEAVE', message: 'Transfer ownership to another member before leaving' } as const;
+const CANNOT_REMOVE_SELF = { code: 'CANNOT_REMOVE_SELF', message: 'You cannot remove yourself' } as const;
+const ALREADY_OWNER = { code: 'ALREADY_OWNER', message: 'You already own this project' } as const;
+export const TRANSFER_VALIDATION_MESSAGES = [
+  'Request body must be a JSON object.',
+  'Only userId can be sent',
+  'userId must be a string',
+  'userId must be a user id',
+] as const;
+/** Each is raised BEFORE anything is written (the transaction aborts, or nothing was started), so each proves nothing changed. */
+export const LEAVE_PINS: readonly RefusalPin[] = [
+  { status: 409, body: OWNER_CANNOT_LEAVE, reason: 'owner-cannot-leave' },
+  { status: 503, body: TRANSACTIONS_UNAVAILABLE, reason: 'unavailable' },
+];
+export const REMOVE_PINS: readonly RefusalPin[] = [
+  { status: 404, body: MEMBER_NOT_FOUND, reason: 'member-not-found' },
+  { status: 409, body: CANNOT_REMOVE_SELF, reason: 'cannot-remove-self' },
+  { status: 503, body: TRANSACTIONS_UNAVAILABLE, reason: 'unavailable' },
+];
+export const TRANSFER_PINS: readonly RefusalPin[] = [
+  { status: 404, body: MEMBER_NOT_FOUND, reason: 'member-not-found' },
+  { status: 409, body: ALREADY_OWNER, reason: 'already-owner' },
+  { status: 503, body: TRANSACTIONS_UNAVAILABLE, reason: 'unavailable' },
+];
+
+/** A success that has no body: 204, and nothing in it. Anything else (a 200 with a body, a 202) is not the pinned success. */
+export const isNoContent = (answer: { status: number; data: unknown }): boolean =>
+  answer.status === 204 && (answer.data === '' || answer.data === undefined || answer.data === null);
+
+/** The member list exactly as the server answers it: `{members}` and rows of exactly the four keys. Anything else is not believed. */
+export function asMembersView(answer: { status: number; data: unknown }): ProjectMemberRow[] | null {
+  if (answer.status !== 200 || !isObject(answer.data) || keysOf(answer.data) !== 'members' || !Array.isArray(answer.data.members)) return null;
+  const rows = answer.data.members as unknown[];
+  const valid = rows.every(
+    (row) =>
+      isObject(row) &&
+      keysOf(row) === 'joinedAt,name,role,userId' &&
+      typeof row.userId === 'string' &&
+      typeof row.name === 'string' &&
+      typeof row.joinedAt === 'string' &&
+      (row.role === 'owner' || row.role === 'member'),
+  );
+  return valid ? (rows as ProjectMemberRow[]) : null;
+}
+
+export function classifyWriteError(error: unknown, url: string, validation: readonly string[] = [], pins: readonly RefusalPin[] = []): WriteFailure {
   const answer = answerOf(error);
   if (!answer) return { kind: 'unresolved' }; // no answer at all: it may have been made
   if (isRouteMissing(error, url)) return { kind: 'feature-off' };
@@ -94,5 +152,7 @@ export function classifyWriteError(error: unknown, url: string, validation: read
   if (answer.status === 400 && validation.some((message) => isExactly(answer.data, { message }))) {
     return { kind: 'refused', reason: 'invalid', message: (answer.data as { message: string }).message };
   }
+  const pin = pins.find((candidate) => candidate.status === answer.status && isExactly(answer.data, candidate.body));
+  if (pin) return { kind: 'refused', reason: pin.reason, message: (pin.body as { message: string }).message };
   return { kind: 'unresolved' };
 }

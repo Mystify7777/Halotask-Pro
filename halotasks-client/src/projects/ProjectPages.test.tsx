@@ -120,7 +120,8 @@ describe('one project and its members', () => {
     expect(screen.getByRole('link', { name: 'Members' }).getAttribute('href')).toBe(`/projects/${PID}/members`);
   });
 
-  it('members: a read-only list with roles', async () => {
+  it('members: a read-only list with roles (a member gets no controls)', async () => {
+    svc.get.mockResolvedValue(makeProject({ role: 'member' }));
     svc.members.mockResolvedValue([makeMember(), makeMember({ userId: 'c', name: 'Cy', role: 'member' })]);
     renderAt(`/projects/${PID}/members`);
     expect(await screen.findByText('Cy')).toBeTruthy();

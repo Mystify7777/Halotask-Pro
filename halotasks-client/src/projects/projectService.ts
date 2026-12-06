@@ -51,6 +51,27 @@ export const projectService = {
     const response = await apiClient.post<unknown>(projectUrl(projectId, '/unarchive'), undefined, bound(session));
     return { status: response.status, data: response.data };
   },
+  /**
+   * Membership (P4c Patch B). Leave and remove answer 204 with no body; transfer sends `{userId}`. Read by projectMemberOps, which does not
+   * trust the shape. `membersAnswer` is the member list as the server answered it, envelope included, for a re-read that must prove
+   * something (the unwrapping `members` below is for display only).
+   */
+  leave: async (projectId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.post<unknown>(projectUrl(projectId, '/leave'), undefined, bound(session));
+    return { status: response.status, data: response.data };
+  },
+  removeMember: async (projectId: string, userId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.delete<unknown>(projectUrl(projectId, `/members/${encodeURIComponent(userId)}`), bound(session));
+    return { status: response.status, data: response.data };
+  },
+  transferOwnership: async (projectId: string, userId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.post<unknown>(projectUrl(projectId, '/transfer-ownership'), { userId }, bound(session));
+    return { status: response.status, data: response.data };
+  },
+  membersAnswer: async (projectId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.get<unknown>(projectUrl(projectId, '/members'), bound(session));
+    return { status: response.status, data: response.data };
+  },
   members: async (projectId: string): Promise<ProjectMemberRow[]> => {
     const response = await apiClient.get<{ members: ProjectMemberRow[] }>(projectUrl(projectId, '/members'));
     return response.data.members;

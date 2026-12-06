@@ -1037,3 +1037,131 @@ describe('the accept contract the client relies on', () => {
     expect((await accept(user, 'nope')).status).toBe(contract.rateLimited.status);
   });
 });
+
+// P4c Patch B: the client's leave, remove, transfer and member-list reads are verified against THIS file's answers:
+// tests/contracts/projectMembership.json is the canonical contract. Here the real app must produce it exactly;
+// halotasks-client/src/projects/projectMembership.contract.test.ts proves the real client reads exactly it.
+describe('the membership contract the client relies on', () => {
+  const canonical = JSON.parse(readFileSync(path.join(__dirname, 'contracts', 'projectMembership.json'), 'utf8'));
+  const contract = canonical.responses;
+  const fill = (url: string, w: World, user?: Row) => url.replace('{projectId}', w.target._id).replace('{userId}', user ? user._id : '');
+  const answers = (res: request.Response) => [res.status, res.body];
+  const pair = () => {
+    const w = world();
+    const alice = addUser('Alice');
+    addMember(w.target, alice, 'member');
+    return { w, alice };
+  };
+
+  it('the requests are the canonical ones: method, path and body keys', async () => {
+    const { w, alice } = pair();
+    expect(Object.keys(canonical.operations)).toEqual(['leave', 'removeMember', 'transfer']);
+    const send = async (op: string, url: string, by: Row, body?: object) => {
+      const spec = canonical.operations[op];
+      expect(Object.keys(body ?? {})).toEqual(spec.bodyKeys);
+      const req = (request(app) as any)[spec.method.toLowerCase()](url).set(as(by));
+      return body ? req.send(body) : req;
+    };
+    // The transfer first (the owner), then the member who is now the owner removes the old owner, then someone leaves.
+    expect((await send('transfer', fill(canonical.urls.transfer, w), w.owner, { userId: alice._id })).status).toBe(contract.done.status);
+    expect((await send('removeMember', fill(canonical.urls.removeMember, w, w.owner), alice)).status).toBe(contract.done.status);
+    const bob = addUser('Bob');
+    addMember(w.target, bob, 'member');
+    expect((await send('leave', fill(canonical.urls.leave, w), bob)).status).toBe(contract.done.status);
+  });
+
+  it('the member list: 200 {members} and rows of exactly the canonical keys', async () => {
+    const { w } = pair();
+    const res = await request(app).get(fill(canonical.urls.members, w)).set(as(w.owner));
+    expect(res.status).toBe(contract.members.status);
+    expect(Object.keys(res.body).sort()).toEqual(contract.members.bodyKeys);
+    expect(res.body.members).toHaveLength(2);
+    for (const row of res.body.members) expect(Object.keys(row).sort()).toEqual(canonical.member.keys);
+  });
+
+  it('every success is 204 with an empty body', async () => {
+    const { w, alice } = pair();
+    const bob = addUser('Bob');
+    addMember(w.target, bob, 'member');
+    const carol = addUser('Carol');
+    addMember(w.target, carol, 'member');
+    for (const res of [await leave(w, bob), await remove(w, carol), await transfer(w, alice._id)]) {
+      expect([res.status, res.text]).toEqual([contract.done.status, '']);
+    }
+  });
+
+  it('a non-member, a removed member and a malformed id: the same 404 for every operation', async () => {
+    const { w, alice } = pair();
+    const stranger = addUser('Stranger');
+    await remove(w, alice).expect(204);
+    for (const res of [
+      await leave(w, stranger), await leave(w, alice), await remove(w, alice, stranger), await transfer(w, alice._id, stranger),
+      await request(app).post('/api/projects/not-an-id/leave').set(as(stranger)),
+    ]) {
+      expect(answers(res)).toEqual([contract.notFound.status, contract.notFound.body]);
+    }
+  });
+
+  it('a member is refused what only an owner may do: 403, and nothing changes', async () => {
+    const { w, alice } = pair();
+    const bob = addUser('Bob');
+    addMember(w.target, bob, 'member');
+    await expectUnchanged(() => remove(w, bob, alice), contract.forbidden.status, contract.forbidden.body);
+    await expectUnchanged(() => transfer(w, bob._id, alice), contract.forbidden.status, contract.forbidden.body);
+  });
+
+  it('an archived project refuses remove and transfer (409) and still lets a member leave', async () => {
+    const { w, alice } = pair();
+    w.target.status = 'archived';
+    await expectUnchanged(() => remove(w, alice), contract.archived.status, contract.archived.body);
+    await expectUnchanged(() => transfer(w, alice._id), contract.archived.status, contract.archived.body);
+    await leave(w, alice).expect(contract.done.status);
+  });
+
+  it('the impossible requests: the owner cannot leave, remove themselves or transfer to themselves', async () => {
+    const { w } = pair();
+    await expectUnchanged(() => leave(w, w.owner), contract.ownerCannotLeave.status, contract.ownerCannotLeave.body);
+    await expectUnchanged(() => remove(w, w.owner), contract.cannotRemoveSelf.status, contract.cannotRemoveSelf.body);
+    await expectUnchanged(() => transfer(w, w.owner._id), contract.alreadyOwner.status, contract.alreadyOwner.body);
+  });
+
+  it('Member not found: someone who was never a member, and an id that is not an id', async () => {
+    const w = world();
+    const stranger = addUser('Stranger');
+    await expectUnchanged(() => remove(w, stranger), contract.memberNotFound.status, contract.memberNotFound.body);
+    await expectUnchanged(() => request(app).delete(`${w.base}/members/not-an-id`).set(as(w.owner)), contract.memberNotFound.status, contract.memberNotFound.body);
+    await expectUnchanged(() => transfer(w, stranger._id), contract.memberNotFound.status, contract.memberNotFound.body);
+  });
+
+  it('removing someone who already left is still 204 (the server repeats it harmlessly)', async () => {
+    const { w, alice } = pair();
+    await leave(w, alice).expect(204);
+    expect((await remove(w, alice)).status).toBe(contract.done.status);
+  });
+
+  it('transfer bodies: each validation message is the canonical one', async () => {
+    const w = world();
+    const bodies: Array<[string, (r: request.Test) => request.Test]> = [ // in the order of the contract's messages
+
+      ['an array', (r) => r.set('Content-Type', 'application/json').send('[]')],
+      ['an extra key', (r) => r.send({ userId: 'a'.repeat(24), role: 'owner' })],
+      ['a number', (r) => r.send({ userId: 5 })],
+      ['not an id', (r) => r.send({ userId: 'abc' })],
+    ];
+    const seen: unknown[] = [];
+    for (const [, shape] of bodies) {
+      const res = await shape(request(app).post(`${w.base}/transfer-ownership`).set(as(w.owner)));
+      expect(res.status).toBe(contract.transferValidation.status);
+      seen.push(res.body);
+    }
+    expect(seen).toEqual(contract.transferValidation.bodies);
+  });
+
+  it('a database that cannot run transactions: 503, nothing written, for every operation', async () => {
+    const { w, alice } = pair();
+    store.fault.standalone = true;
+    await expectUnchanged(() => leave(w, alice), contract.unavailable.status, contract.unavailable.body);
+    await expectUnchanged(() => remove(w, alice), contract.unavailable.status, contract.unavailable.body);
+    await expectUnchanged(() => transfer(w, alice._id), contract.unavailable.status, contract.unavailable.body);
+  });
+});

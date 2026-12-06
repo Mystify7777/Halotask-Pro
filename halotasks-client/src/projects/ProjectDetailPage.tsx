@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { projectKeys, saveProjectAnswer } from './projectCache';
+import LeaveProject from './LeaveProject';
 import ProjectSettings from './ProjectSettings';
 import { projectService } from './projectService';
 import { projectUrl } from './projectUrls';
@@ -22,6 +23,8 @@ export default function ProjectDetailPage() {
   // Owner controls come only from what the SERVER answered in this session (`fresh`), never from a saved copy or a role remembered
   // earlier. They stay on screen while the page re-reads (so a pending write or a message is not lost) but cannot send then.
   const owner = fresh !== null && fresh.data.role === 'owner' && (state.kind === 'fresh' || state.kind === 'loading');
+  // Leaving is the member's counterpart, on the same rule (a fresh answer of this session), and also for an archived project.
+  const member = fresh !== null && fresh.data.role === 'member' && (state.kind === 'fresh' || state.kind === 'loading');
   const savedOwnerNote = state.kind === 'cached' && state.data.role === 'owner';
   const changed = (next: Project) => {
     adopt(next);
@@ -45,6 +48,7 @@ export default function ProjectDetailPage() {
         </>
       ) : null}
       {owner && fresh ? <ProjectSettings key={fresh.data.id} project={fresh.data} canWrite={state.kind === 'fresh'} onChanged={changed} onReload={reload} /> : null}
+      {(owner || member) && fresh ? <LeaveProject key={`leave:${fresh.data.id}`} project={fresh.data} canWrite={state.kind === 'fresh'} onReload={reload} /> : null}
       {savedOwnerNote ? <p className={styles.notice} role="status">Changes aren't available while this is a saved copy.</p> : null}
     </section>
   );

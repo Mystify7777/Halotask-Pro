@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeProject, PID } from './testSupport';
+import { makeMember, makeProject, PID } from './testSupport';
 
 // The offline copy of project reads is account-scoped (projectCache.ts): real idb layer on fake-indexeddb, real auth store.
 // Not proven: a real browser's IndexedDB.
@@ -196,5 +196,39 @@ describe('saved list entries follow what the server said', () => {
     expect(await m.cache.saveProjectAnswer('b', makeProject())).toBe(false);
     expect(await m.cache.saveProjectAnswer(null, makeProject())).toBe(false);
     expect(await allKeys(m)).toEqual([m.cache.projectKeys.detail('a', PID)]);
+  });
+});
+
+describe('after an ownership transfer the saved copies stop saying owner', () => {
+  const other = 'c'.repeat(24);
+  const listOf = async (m: Awaited<ReturnType<typeof load>>) => ((await m.cache.readProjectCache('a', m.cache.projectKeys.list('a'))) as { data: Array<{ id: string; name: string; role: string }>; savedAt: string } | null);
+  const mine = (over: Record<string, unknown> = {}) => makeProject({ role: 'owner', ...over });
+
+  it('detail and list entry say member, the saved member list goes, other projects and the list timestamp stay', async () => {
+    const m = await load();
+    m.signIn('a');
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.list('a'), [mine(), mine({ id: other, name: 'Other' })]);
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.detail('a', PID), mine());
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.members('a', PID), [makeMember()]);
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.members('a', other), [makeMember()]);
+    const before = (await listOf(m))!.savedAt;
+    await m.cache.demoteSavedProject('a', PID);
+    const list = (await listOf(m))!;
+    expect(list.data.map((p) => [p.name, p.role])).toEqual([['Apollo', 'member'], ['Other', 'owner']]);
+    expect(list.savedAt).toBe(before);
+    expect(((await m.cache.readProjectCache('a', m.cache.projectKeys.detail('a', PID))) as { data: { role: string } }).data.role).toBe('member');
+    expect(await m.cache.readProjectCache('a', m.cache.projectKeys.members('a', PID))).toBeNull();
+    expect(await m.cache.readProjectCache('a', m.cache.projectKeys.members('a', other))).not.toBeNull();
+  });
+
+  it('creates nothing that was not saved, and writes nothing for an account that is not signed in', async () => {
+    const m = await load();
+    m.signIn('a');
+    await m.cache.demoteSavedProject('a', PID);
+    expect(await allKeys(m)).toEqual([]);
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.detail('a', PID), mine());
+    await m.cache.demoteSavedProject('b', PID);
+    await m.cache.demoteSavedProject(null, PID);
+    expect(((await m.cache.readProjectCache('a', m.cache.projectKeys.detail('a', PID))) as { data: { role: string } }).data.role).toBe('owner');
   });
 });

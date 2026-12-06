@@ -599,7 +599,7 @@ const raw = import.meta.glob('./*.{ts,tsx}', { query: '?raw', import: 'default',
 /** The argument text of every `projectService.<write>(...)` call in a file, balanced over nested parentheses. */
 function writeCalls(source: string): string[] {
   const found: string[] = [];
-  const start = /projectService\.(create|update|archive|unarchive)\(/g;
+  const start = /projectService\.(create|update|archive|unarchive|leave|removeMember|transferOwnership)\(/g;
   for (let match = start.exec(source); match; match = start.exec(source)) {
     let depth = 1;
     let i = match.index + match[0].length;
@@ -614,17 +614,29 @@ function writeCalls(source: string): string[] {
   return found;
 }
 
+describe('the evidence reads are bound to a session too', () => {
+  it('every getAnswer / membersAnswer call passes a session', () => {
+    const found: string[] = [];
+    for (const [file, text] of Object.entries(raw)) {
+      if (/\.test\.tsx?$/.test(file) || file.endsWith('testSupport.ts')) continue;
+      for (const match of text.matchAll(/projectService\.(getAnswer|membersAnswer)\(([^)]*)\)/g)) found.push(`${file}: ${match[2]}`);
+    }
+    expect(found.length).toBeGreaterThanOrEqual(2);
+    for (const call of found) expect(call).toMatch(/session/);
+  });
+});
+
 describe('the write service is only ever called bound to a session, and only by the write operations', () => {
   const sources = Object.entries(raw).filter(([file]) => !/\.test\.tsx?$/.test(file) && !file.endsWith('testSupport.ts'));
 
   it('every call to a write passes a session', () => {
     const found = sources.flatMap(([file, text]) => writeCalls(text).map((args) => ({ file, args })));
-    expect(found.length).toBeGreaterThanOrEqual(4);
+    expect(found.length).toBeGreaterThanOrEqual(7);
     for (const call of found) expect(call.args, `${call.file}: ${call.args}`).toMatch(/session/);
   });
 
   it('only the operations and the create form call a write', () => {
     const files = sources.filter(([, text]) => writeCalls(text).length > 0).map(([file]) => file).sort();
-    expect(files).toEqual(['./NewProjectForm.tsx', './projectSettingsOps.ts']);
+    expect(files).toEqual(['./NewProjectForm.tsx', './projectMemberOps.ts', './projectSettingsOps.ts']);
   });
 });

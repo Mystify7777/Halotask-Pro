@@ -18,6 +18,39 @@
   "entries": [
     {
       "date": "2026-12-06",
+      "category": "Feature",
+      "title": "Leave, member removal and ownership transfer (Team/Projects P4c Patch B)",
+      "description": "Client only (plus test-only server contract tests); no server behaviour, endpoint, authorization or schema change. A member can leave a project (also an archived one); an owner can remove a member and transfer ownership on the existing members page. Online only, nothing queued; every write runs through useProjectWrite, bound to the session that clicked, never retried automatically. Exact pinned answers only (canonical copy halotasks-server/tests/contracts/projectMembership.json, produced by the real server app in server tests and replayed by a client contract test): 204 is done; the pinned refusals (403, 409 archived / owner cannot leave / cannot remove self / already owner, 404 member not found, 503 unavailable, transfer 400s) prove nothing changed; anything else, including a lost answer, is unresolved and settled by a whole-response session-bound re-read (status 200, exact envelope and keys, this project, believable role, the caller's own row present). Leave and remove are idempotent (another try offered when the re-read shows not applied); transfer is not, so only 'target is owner and caller is a member' proves it and otherwise it stays unresolved with Check again only. A 404 never prunes saved copies except the exact 'Project not found'. After a transfer the page immediately invalidates its fresh owner state (useProjectRead.invalidate) and demotes the saved detail/list role (projectCache.demoteSavedProject, which drops the saved members copy and creates nothing), so no owner control renders until a fresh read confirms the role. Transfer needs the project name typed; confirmations name the person and focus Cancel; archived projects disable owner actions with the reason. Invitations are the next patch. Tested locally on a clean checkout of origin/main de42faf: client 128 files / 2704 tests, tsc and build clean; server 73 files / 3342 tests without the MongoDB-dependent files, typecheck and typecheck:tests clean; 23 mutation checks (1 survivor closed with a test); real Chromium 21 checks each on the dev server and the production build (faked API). The real-MongoDB suites and P3 CI are the owner's gate.",
+      "files": [
+        "docs/context.md",
+        "halotasks-client/src/projects/LeaveProject.tsx",
+        "halotasks-client/src/projects/MemberAdmin.test.tsx",
+        "halotasks-client/src/projects/ProjectDetailPage.tsx",
+        "halotasks-client/src/projects/ProjectMembersPage.tsx",
+        "halotasks-client/src/projects/ProjectPages.test.tsx",
+        "halotasks-client/src/projects/ProjectSettings.test.tsx",
+        "halotasks-client/src/projects/ProjectSettings.tsx",
+        "halotasks-client/src/projects/projectCache.test.ts",
+        "halotasks-client/src/projects/projectCache.ts",
+        "halotasks-client/src/projects/projectEvidence.ts",
+        "halotasks-client/src/projects/projectMemberOps.ts",
+        "halotasks-client/src/projects/projectMembership.contract.test.ts",
+        "halotasks-client/src/projects/projectResponses.ts",
+        "halotasks-client/src/projects/projectService.ts",
+        "halotasks-client/src/projects/projectSettingsOps.ts",
+        "halotasks-client/src/projects/useProjectRead.invalidate.test.tsx",
+        "halotasks-client/src/projects/useProjectRead.ts",
+        "halotasks-client/src/projects/useProjectWrite.ts",
+        "halotasks-client/src/projects/writeText.ts",
+        "halotasks-server/tests/contracts/projectMembership.json",
+        "halotasks-server/tests/projectInvitations.routes.test.ts",
+        "halotasks-server/tests/projects.flag.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-06",
       "category": "Bugfix",
       "title": "History canonical tests stay stable across local midnight",
       "description": "Pinned the completion-history route tests to a stable local-noon clock and derived the real-MongoDB fixture's expected local day from the exact completion timestamp. This prevents history assertions in IST from flipping to yesterday or disagreeing between setup and expectations during the first minutes after local midnight, while keeping Date as the only faked timer input.",
@@ -2350,5 +2383,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-06T00:28:37.441Z"
+  "lastUpdated": "2026-12-06T14:49:34.190Z"
 }
