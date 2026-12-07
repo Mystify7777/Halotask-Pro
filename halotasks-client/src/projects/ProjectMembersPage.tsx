@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
+import InvitationsSection from './InvitationsSection';
 import { demoteSavedProject, projectKeys } from './projectCache';
 import { removeOp, transferOp } from './projectMemberOps';
 import { projectService } from './projectService';
@@ -43,6 +44,7 @@ export default function ProjectMembersPage() {
   const [pending, setPending] = useState<{ projectId: string; value: Pending } | null>(null);
   const [typed, setTyped] = useState('');
   const [lastDone, setLastDone] = useState('');
+  const [inviting, setInviting] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
   const rows = members.state.kind === 'fresh' || members.state.kind === 'cached' ? members.state.data : null;
@@ -50,7 +52,7 @@ export default function ProjectMembersPage() {
   const shown = owner ? project.fresh!.data : null;
   const archived = shown?.status === 'archived';
   const canWrite = project.state.kind === 'fresh' && members.state.kind === 'fresh';
-  const locked = write.busy || !canWrite || !write.online || archived === true;
+  const locked = write.busy || inviting || !canWrite || !write.online || archived === true;
   // A confirmation belongs to the project it was opened for.
   const open = pending && pending.projectId === projectId ? pending.value : null;
 
@@ -133,6 +135,16 @@ export default function ProjectMembersPage() {
             );
           })}
         </ul>
+      ) : null}
+      {shown ? (
+        <InvitationsSection
+          projectId={projectId}
+          archived={archived === true}
+          disabled={write.busy || project.state.kind !== 'fresh'}
+          onBusyChange={setInviting}
+          onReloadProject={reloadBoth}
+          onMembersChanged={members.reload}
+        />
       ) : null}
       <p aria-live="polite" role="status">
         {text}

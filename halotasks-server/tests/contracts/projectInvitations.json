@@ -1,0 +1,38 @@
+{
+  "_about": "The owner-side invitation answers the P3 server gives (POST /api/projects/:projectId/invitations, which is also how an invitation is sent again; GET .../invitations; DELETE .../invitations/:inviteId), as Patch C of P4c relies on them. Read by tests/projectInvitations.routes.test.ts and tests/projects.flag.test.ts (the real app must produce exactly this) and by halotasks-client/src/projects/projectInvitations.contract.test.ts (the real client must read exactly this, and its production constants must equal this file). Change it only when the server contract changes. A response that matches none of these shapes is UNKNOWN to the client: it is never acted on destructively and never read as 'this did not happen'. The accept route is a separate contract: invitationAccept.json.",
+  "urls": {
+    "invite": "/api/projects/{projectId}/invitations",
+    "list": "/api/projects/{projectId}/invitations",
+    "revoke": "/api/projects/{projectId}/invitations/{inviteId}"
+  },
+  "operations": {
+    "invite": { "method": "POST", "bodyKeys": ["email"] },
+    "list": { "method": "GET", "bodyKeys": [] },
+    "revoke": { "method": "DELETE", "bodyKeys": [] }
+  },
+  "invitation": { "keys": ["email", "expired", "expiresAt", "id", "invitedBy", "sentAt", "status"] },
+  "responses": {
+    "invited": { "status": 201, "bodyKeys": ["delivery", "invitation"], "deliveries": ["sent", "failed", "unknown"] },
+    "list": { "status": 200, "bodyKeys": ["invitations"] },
+    "done": { "status": 204, "body": "empty" },
+    "notFound": { "status": 404, "body": { "message": "Project not found" } },
+    "invitationNotFound": { "status": 404, "body": { "message": "Invitation not found" } },
+    "forbidden": { "status": 403, "body": { "code": "FORBIDDEN", "message": "You do not have permission to do that in this project" } },
+    "archived": { "status": 409, "body": { "code": "PROJECT_ARCHIVED", "message": "This project is archived and read only" } },
+    "alreadyAccepted": { "status": 409, "body": { "code": "INVITATION_ALREADY_ACCEPTED", "message": "This invitation has already been accepted" } },
+    "inviteLimit": { "status": 409, "body": { "code": "INVITE_LIMIT_REACHED", "message": "A project can have at most 100 pending invitations" } },
+    "invitationsUnavailable": { "status": 503, "body": { "code": "INVITATIONS_UNAVAILABLE", "message": "Invitations are not available on this server" } },
+    "unavailable": { "status": 503, "body": { "code": "TRANSACTIONS_UNAVAILABLE", "message": "This change is not available on this server" } },
+    "rateLimited": { "status": 429, "body": { "message": "Too many requests. Please try again later." } },
+    "inviteValidation": {
+      "status": 400,
+      "bodies": [
+        { "message": "Request body must be a JSON object." },
+        { "message": "Only email can be sent" },
+        { "message": "email must be a string" },
+        { "message": "A valid email address is required" }
+      ]
+    },
+    "routeMissing": { "status": 404, "messageTemplate": "Route {url} not found" }
+  }
+}

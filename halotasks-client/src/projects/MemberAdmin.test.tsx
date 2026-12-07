@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const svc = vi.hoisted(() => ({
   list: vi.fn(), get: vi.fn(), getAnswer: vi.fn(), members: vi.fn(), membersAnswer: vi.fn(),
   update: vi.fn(), archive: vi.fn(), unarchive: vi.fn(), create: vi.fn(), leave: vi.fn(), removeMember: vi.fn(), transferOwnership: vi.fn(),
+  invite: vi.fn(), invitationsAnswer: vi.fn(), revokeInvitation: vi.fn(),
 }));
 vi.mock('./projectService', () => ({ projectService: svc }));
 
@@ -77,6 +78,7 @@ beforeEach(async () => {
   // By default the whole-response re-reads answer what the display reads would, wrapped in the pinned envelope.
   svc.getAnswer.mockImplementation(async (...args: unknown[]) => ({ status: 200, data: { project: await svc.get(...args) } }));
   svc.membersAnswer.mockImplementation(async (...args: unknown[]) => ({ status: 200, data: { members: await svc.members(...args) } }));
+  svc.invitationsAnswer.mockResolvedValue({ status: 200, data: { invitations: [] } }); // the invitations section has its own tests (Invitations.test.tsx)
   svc.list.mockResolvedValue([]);
   setOnline(true);
   resetAuth();
@@ -105,7 +107,9 @@ describe('members page: who is offered Remove and Make owner (only on the server
     const actions = screen.getAllByRole('button');
     expect(actions).toHaveLength(4); // Remove and Make owner for Bea and for Cy
     for (const action of actions) expect((action as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(/Unarchive it/).closest('a')?.getAttribute('href')).toBe(`/projects/${PID}`);
+    // Two notices say it (the members one and the invitations one); both link back to the project page, where Unarchive is.
+    const links = screen.getAllByText(/Unarchive it/).map((node) => node.closest('a')?.getAttribute('href'));
+    expect(links).toEqual([`/projects/${PID}`, `/projects/${PID}`]);
   });
 
   it('a saved copy (offline) shows the list and never an enabled control, even when the copy says owner', async () => {

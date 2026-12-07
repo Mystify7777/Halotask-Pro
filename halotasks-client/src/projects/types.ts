@@ -21,3 +21,17 @@ export type ProjectMemberRow = {
   role: ProjectRole;
   joinedAt: string;
 };
+
+/** A pending invitation as the owner's list answers it (halotasks-server tests/contracts/projectInvitations.json). The address is a third party's: memory only, never stored. */
+export type Invitation = {
+  id: string;
+  email: string;
+  status: 'pending';
+  expired: boolean;
+  invitedBy: string;
+  sentAt: string;
+  expiresAt: string;
+};
+
+/** What the server said about the e-mail when it sent an invitation. Only the answer to the request itself says it; nothing remembers it. */
+export type Delivery = 'sent' | 'failed' | 'unknown';

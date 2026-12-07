@@ -17,6 +17,34 @@
   ],
   "entries": [
     {
+      "date": "2026-12-07",
+      "category": "Feature",
+      "title": "Invitations: invite, resend, list pending and revoke (Team/Projects P4c Patch C)",
+      "description": "Client only (plus test-only server contract tests); no server behaviour, endpoint, authorization or schema change. A fresh owner of an active project can invite people, see the pending invitations, resend and revoke on the members page; a member sees nothing, an archived project shows the section disabled with the reason and the list is not fetched. Online only, nothing queued; every write runs through useProjectWrite, bound to the session that clicked, and a send is never repeated by the client (each send rotates the link, mails and spends rate budget). The pending list has no saved copy (useInvitations: state tagged with session AND project, rows dropped when the connection goes,  never IndexedDB/localStorage/sessionStorage/logs/URLs). Exact pinned answers only (canonical copy halotasks-server/tests/contracts/projectInvitations.json, produced by the real server app in server tests and replayed by a client contract test): 201 {invitation, delivery} and 204 are the only successes; the pinned refusals (403, 409 archived / invite limit / already accepted, 404 Invitation not found, 503 mail or transactions unavailable, the limiter's exact 429, the four validation messages) prove nothing changed; anything else is unresolved and settled by a whole-response session-bound re-read of the pending list. For an invite or resend the op compares the normalized address, invitation id and sentAt against the list at the click: a new or rotated row is evidence (not proof) it was made; anything inconclusive stays unresolved with Check again only. Revoke: an absent row means 'no longer pending', not necessarily revoked. Delivery lines come only from the answer to a send and are session-only. Resend asks first and says the previous link stops working. Tested locally on a clean checkout of origin/main 55fac2b: client 131 files / 2858 tests, tsc and production build clean; server 73 files / 3362 tests without the MongoDB-dependent files, typecheck and typecheck:tests clean; 33 mutation checks, all caught (4 survivors closed with tests, plus one for the review finding that going offline must drop the rows read while online); real Chromium 22 checks each on the dev server and the production build (faked API). The real-MongoDB suites and P3 CI are the owner's gate.",
+      "files": [
+        "docs/context.md",
+        "halotasks-client/src/projects/Invitations.test.tsx",
+        "halotasks-client/src/projects/InvitationsSection.tsx",
+        "halotasks-client/src/projects/MemberAdmin.test.tsx",
+        "halotasks-client/src/projects/ProjectMembersPage.tsx",
+        "halotasks-client/src/projects/ProjectSettings.test.tsx",
+        "halotasks-client/src/projects/projectEvidence.ts",
+        "halotasks-client/src/projects/projectInvitationOps.test.ts",
+        "halotasks-client/src/projects/projectInvitationOps.ts",
+        "halotasks-client/src/projects/projectInvitations.contract.test.ts",
+        "halotasks-client/src/projects/projectResponses.ts",
+        "halotasks-client/src/projects/projectService.ts",
+        "halotasks-client/src/projects/types.ts",
+        "halotasks-client/src/projects/useInvitations.ts",
+        "halotasks-client/src/projects/writeText.ts",
+        "halotasks-server/tests/contracts/projectInvitations.json",
+        "halotasks-server/tests/projectInvitations.routes.test.ts",
+        "halotasks-server/tests/projects.flag.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-06",
       "category": "Feature",
       "title": "Leave, member removal and ownership transfer (Team/Projects P4c Patch B)",
@@ -2383,5 +2411,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-06T14:49:34.190Z"
+  "lastUpdated": "2026-12-07T04:24:35.013Z"
 }

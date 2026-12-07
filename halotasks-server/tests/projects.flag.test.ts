@@ -186,3 +186,25 @@ describe('the membership contract, flag off', () => {
     }
   });
 });
+
+describe('the invitation contract, flag off', () => {
+  it('invite, list and revoke are exactly the standard route-missing answer for the URL that was sent', async () => {
+    const invitations = JSON.parse(readFileSync(path.join(__dirname, 'contracts', 'projectInvitations.json'), 'utf8'));
+    const app = await appWithFlag(undefined);
+    const token = jwt.sign({ userId: ID, email: 'a@x.test', name: 'A', tv: 0 }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+    const pid = 'f'.repeat(24);
+    const iid = 'd'.repeat(24);
+    const fill = (url: string) => url.replace('{projectId}', pid).replace('{inviteId}', iid);
+    const cases: Array<[string, string, object | undefined]> = [
+      [invitations.operations.invite.method.toLowerCase(), invitations.urls.invite, { email: 'b@x.test' }],
+      [invitations.operations.list.method.toLowerCase(), invitations.urls.list, undefined],
+      [invitations.operations.revoke.method.toLowerCase(), invitations.urls.revoke, undefined],
+    ];
+    for (const [method, template, body] of cases) {
+      const url = fill(template);
+      const t = (request(app) as any)[method](url).set('Authorization', `Bearer ${token}`);
+      const res = await (body ? t.send(body) : t);
+      expect([res.status, res.body]).toEqual([invitations.responses.routeMissing.status, { message: invitations.responses.routeMissing.messageTemplate.replace('{url}', url) }]);
+    }
+  });
+});

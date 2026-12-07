@@ -1,7 +1,7 @@
 import type { BoundSession } from '../services/api';
-import { asMembersView, asProjectView, isProjectNotFound } from './projectResponses';
+import { asInvitationList, asMembersView, asProjectView, isProjectNotFound } from './projectResponses';
 import { projectService } from './projectService';
-import type { Project, ProjectMemberRow, ProjectRole } from './types';
+import type { Invitation, Project, ProjectMemberRow, ProjectRole } from './types';
 
 /**
  * The re-reads that settle an ambiguous write (P4c). Each is bound to the session that wrote, and judged on the WHOLE response:
@@ -36,6 +36,21 @@ export async function readMemberRows(projectId: string, session: BoundSession): 
   try {
     const rows = asMembersView(await projectService.membersAnswer(projectId, session));
     if (!rows || !rows.some((row) => row.userId === session.userId)) throw new Error('unreadable');
+    return { gone: false, rows };
+  } catch (error) {
+    if (isProjectNotFound(error)) return { gone: true };
+    throw error;
+  }
+}
+
+/**
+ * The pending invitations of the project, judged on the whole response (200, exactly `{invitations}`, every row valid). Anything else
+ * (another status, including the 409 of an archived project and the 403 of a member, or an invalid list) THROWS: no evidence.
+ */
+export async function readInvitationList(projectId: string, session: BoundSession): Promise<Gone | { gone: false; rows: Invitation[] }> {
+  try {
+    const rows = asInvitationList(await projectService.invitationsAnswer(projectId, session));
+    if (!rows) throw new Error('unreadable');
     return { gone: false, rows };
   } catch (error) {
     if (isProjectNotFound(error)) return { gone: true };

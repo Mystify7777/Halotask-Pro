@@ -1165,3 +1165,192 @@ describe('the membership contract the client relies on', () => {
     await expectUnchanged(() => transfer(w, alice._id), contract.unavailable.status, contract.unavailable.body);
   });
 });
+
+// P4c Patch C: the client's invite, resend, list and revoke are verified against THIS file's answers:
+// tests/contracts/projectInvitations.json is the canonical contract. Here the real app must produce it exactly;
+// halotasks-client/src/projects/projectInvitations.contract.test.ts proves the real client reads exactly it.
+describe('the owner-side invitation contract the client relies on', () => {
+  const canonical = JSON.parse(readFileSync(path.join(__dirname, 'contracts', 'projectInvitations.json'), 'utf8'));
+  const contract = canonical.responses;
+  const fill = (url: string, w: World, inviteId = '') => url.replace('{projectId}', w.target._id).replace('{inviteId}', inviteId);
+  const answers = (res: request.Response) => [res.status, res.body];
+  const list = (w: World, by: Row = w.owner) => request(app).get(fill(canonical.urls.list, w)).set(as(by));
+  const revoke = (w: World, id: string, by: Row = w.owner) => request(app).delete(fill(canonical.urls.revoke, w, id)).set(as(by));
+
+  it('the requests are the canonical ones: method, path and body keys', async () => {
+    const w = world();
+    expect(Object.keys(canonical.operations)).toEqual(['invite', 'list', 'revoke']);
+    const send = (op: string, url: string, body?: object) => {
+      const spec = canonical.operations[op];
+      expect(Object.keys(body ?? {})).toEqual(spec.bodyKeys);
+      const req = (request(app) as any)[spec.method.toLowerCase()](url).set(as(w.owner));
+      return body ? req.send(body) : req;
+    };
+    const sent = await send('invite', fill(canonical.urls.invite, w), { email: 'a@x.test' });
+    expect(sent.status).toBe(contract.invited.status);
+    expect((await send('invite', fill(canonical.urls.invite, w), { email: 'a@x.test' })).status).toBe(contract.invited.status); // a resend is the same request
+    expect((await send('list', fill(canonical.urls.list, w))).status).toBe(contract.list.status);
+    expect((await send('revoke', fill(canonical.urls.revoke, w, sent.body.invitation.id))).status).toBe(contract.done.status);
+  });
+
+  it('an invitation: 201 {invitation, delivery}, exactly the canonical keys, the address as the server normalized it', async () => {
+    const w = world();
+    const res = await invite(w, '  Alice@X.Test ');
+    expect(res.status).toBe(contract.invited.status);
+    expect(Object.keys(res.body).sort()).toEqual(contract.invited.bodyKeys);
+    expect(Object.keys(res.body.invitation).sort()).toEqual(canonical.invitation.keys);
+    expect(res.body.invitation).toMatchObject({ email: 'alice@x.test', status: 'pending', expired: false });
+    expect(res.body.delivery).toBe('sent');
+  });
+
+  it.each([
+    [{ status: 'sent', provider: 'smtp' }, 'sent'],
+    [{ status: 'failed', codes: ['smtp:EAUTH'] }, 'failed'],
+    [{ status: 'unknown', codes: ['smtp:ETIMEDOUT'] }, 'unknown'],
+  ] as const)('a send result of %j is reported as %s, and the canonical file lists exactly these three', async (result, delivery) => {
+    const w = world();
+    mail.result = result as unknown as SendResult;
+    expect((await invite(w, 'a@x.test')).body.delivery).toBe(delivery);
+    expect([...contract.invited.deliveries].sort()).toEqual(['failed', 'sent', 'unknown']);
+  });
+
+  it('a resend is the same request: one pending row for the address, a new sentAt, the same id, and the list says so', async () => {
+    const w = world();
+    const first = await invite(w, 'a@x.test');
+    const before = store.invites[0].issuedAt.getTime();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const second = await invite(w, 'A@x.test');
+    expect(second.status).toBe(contract.invited.status);
+    expect(second.body.invitation.id).toBe(first.body.invitation.id);
+    expect(second.body.invitation.sentAt).not.toBe(first.body.invitation.sentAt);
+    expect(store.invites).toHaveLength(1);
+    expect(store.invites[0].issuedAt.getTime()).toBeGreaterThan(before);
+    const res = await list(w);
+    expect(res.body.invitations.map((i: Row) => [i.id, i.sentAt])).toEqual([[second.body.invitation.id, second.body.invitation.sentAt]]);
+  });
+
+  it('the list: 200 {invitations}, rows of exactly the canonical keys, pending only, expired ones marked', async () => {
+    const w = world();
+    addInvite(w.target, 'old@x.test', { issuedAt: new Date(Date.now() - 8 * DAY), expiresAt: new Date(Date.now() - DAY) });
+    addInvite(w.target, 'new@x.test');
+    addInvite(w.target, 'done@x.test', { status: 'accepted' });
+    addInvite(w.target, 'no@x.test', { status: 'revoked' });
+    const res = await list(w);
+    expect(res.status).toBe(contract.list.status);
+    expect(Object.keys(res.body)).toEqual(contract.list.bodyKeys);
+    expect(res.body.invitations.map((i: Row) => [i.email, i.status, i.expired])).toEqual([['new@x.test', 'pending', false], ['old@x.test', 'pending', true]]);
+    for (const row of res.body.invitations) expect(Object.keys(row).sort()).toEqual(canonical.invitation.keys);
+  });
+
+  it('revoke is 204 with an empty body, repeating it is also 204, and the row leaves the pending list', async () => {
+    const w = world();
+    const id = (await invite(w, 'a@x.test')).body.invitation.id;
+    for (const res of [await revoke(w, id), await revoke(w, id)]) expect([res.status, res.text]).toEqual([contract.done.status, '']);
+    expect((await list(w)).body.invitations).toEqual([]);
+  });
+
+  it('a non-member, a removed member and a malformed project id: the same 404 for every operation', async () => {
+    const w = world();
+    const stranger = addUser('Stranger');
+    const id = (await invite(w, 'a@x.test')).body.invitation.id;
+    for (const res of [
+      await invite(w, 'b@x.test', stranger), await list(w, stranger), await revoke(w, id, stranger),
+      await request(app).post('/api/projects/not-an-id/invitations').set(as(stranger)).send({ email: 'b@x.test' }),
+    ]) {
+      expect(answers(res)).toEqual([contract.notFound.status, contract.notFound.body]);
+    }
+  });
+
+  it('a member is refused every owner-side operation: 403, and nothing changes', async () => {
+    const w = world();
+    const alice = addUser('Alice');
+    addMember(w.target, alice, 'member');
+    const id = (await invite(w, 'a@x.test')).body.invitation.id;
+    await expectUnchanged(() => invite(w, 'b@x.test', alice), contract.forbidden.status, contract.forbidden.body);
+    await expectUnchanged(() => list(w, alice), contract.forbidden.status, contract.forbidden.body);
+    await expectUnchanged(() => revoke(w, id, alice), contract.forbidden.status, contract.forbidden.body);
+  });
+
+  it('an archived project refuses invite, list and revoke (409) and changes nothing', async () => {
+    const w = world();
+    const id = (await invite(w, 'a@x.test')).body.invitation.id;
+    w.target.status = 'archived';
+    await expectUnchanged(() => invite(w, 'b@x.test'), contract.archived.status, contract.archived.body);
+    await expectUnchanged(() => list(w), contract.archived.status, contract.archived.body);
+    await expectUnchanged(() => revoke(w, id), contract.archived.status, contract.archived.body);
+  });
+
+  it('Invitation not found: another project\'s invitation and an id that is not an id', async () => {
+    const w = world();
+    const other = addProject(w.owner);
+    const theirs = addInvite(other, 'a@x.test');
+    await expectUnchanged(() => revoke(w, theirs._id), contract.invitationNotFound.status, contract.invitationNotFound.body);
+    await expectUnchanged(() => revoke(w, 'not-an-id'), contract.invitationNotFound.status, contract.invitationNotFound.body);
+  });
+
+  it('revoking an invitation that was accepted: 409, and it stays accepted', async () => {
+    const w = world();
+    const row = addInvite(w.target, 'a@x.test', { status: 'accepted' });
+    await expectUnchanged(() => revoke(w, row._id), contract.alreadyAccepted.status, contract.alreadyAccepted.body);
+    expect(row.status).toBe('accepted');
+  });
+
+  it('the 100 pending limit: 409, nothing created and nothing mailed', async () => {
+    const w = world();
+    for (let i = 0; i < 100; i += 1) addInvite(w.target, `p${i}@x.test`);
+    await expectUnchanged(() => invite(w, 'b@x.test'), contract.inviteLimit.status, contract.inviteLimit.body);
+    expect(mail.sent).toHaveLength(0);
+  });
+
+  it('a server that cannot deliver mail: 503, checked BEFORE anything is created', async () => {
+    const w = world();
+    mail.configured = false;
+    await expectUnchanged(() => invite(w, 'a@x.test'), contract.invitationsUnavailable.status, contract.invitationsUnavailable.body);
+    expect(mail.sent).toHaveLength(0);
+  });
+
+  it('a database that cannot run transactions: 503, nothing written, for invite and revoke', async () => {
+    const w = world();
+    const id = addInvite(w.target, 'a@x.test')._id;
+    store.fault.standalone = true;
+    await expectUnchanged(() => invite(w, 'b@x.test'), contract.unavailable.status, contract.unavailable.body);
+    await expectUnchanged(() => revoke(w, id), contract.unavailable.status, contract.unavailable.body);
+    expect(mail.sent).toHaveLength(0);
+  });
+
+  it('invite bodies: each validation message is the canonical one, in the canonical order', async () => {
+    const w = world();
+    const bodies: Array<(r: request.Test) => request.Test> = [
+      (r) => r.set('Content-Type', 'application/json').send('[]'),
+      (r) => r.send({ email: 'a@x.test', role: 'owner' }),
+      (r) => r.send({ email: 5 }),
+      (r) => r.send({ email: 'not-an-email' }),
+    ];
+    const seen: unknown[] = [];
+    for (const shape of bodies) {
+      const res = await shape(request(app).post(fill(canonical.urls.invite, w)).set(as(w.owner)));
+      expect(res.status).toBe(contract.inviteValidation.status);
+      seen.push(res.body);
+    }
+    expect(seen).toEqual(contract.inviteValidation.bodies);
+    expect(store.invites).toHaveLength(0);
+  });
+
+  it('the rate limit: 429 with exactly the canonical body, nothing created, and a refused request (400) still spends budget', async () => {
+    const w = world();
+    for (let i = 0; i < 20; i += 1) await request(app).post(fill(canonical.urls.invite, w)).set(as(w.owner)).send({ email: `not-an-email-${i}` }).expect(400);
+    const before = snapshot();
+    const res = await invite(w, 'a@x.test');
+    expect(answers(res)).toEqual([contract.rateLimited.status, contract.rateLimited.body]);
+    expect(snapshot()).toBe(before);
+    expect(mail.sent).toHaveLength(0);
+  });
+
+  it('the invitation addresses are not written to the console by any of this', async () => {
+    const w = world();
+    const id = (await invite(w, 'secret-person@x.test')).body.invitation.id;
+    await list(w);
+    await revoke(w, id);
+    expect(output.join('\n')).not.toContain('secret-person');
+  });
+});

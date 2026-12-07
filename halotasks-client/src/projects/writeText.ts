@@ -9,9 +9,17 @@ export const REFUSAL_TEXT = {
   'cannot-remove-self': "You can't remove yourself.",
   'already-owner': 'You already own this project.',
   unavailable: "This change isn't available on this server right now.",
+  'invitation-not-found': 'That invitation is no longer pending.',
+  'already-accepted': 'That invitation was already accepted.',
+  'invite-limit': 'This project has 100 pending invitations. Revoke some first.',
+  'invitations-unavailable': "Inviting isn't set up on this server.",
+  'rate-limited': 'Too many invitations for now. Try again later.',
 } as const;
 
-export function writePhaseText(phase: WritePhase, words: { sending: string; done: string; gone?: string }): string | null {
+export function writePhaseText(
+  phase: WritePhase,
+  words: { sending: string; done: string; gone?: string; unresolved?: { unread: string; differs: string } },
+): string | null {
   switch (phase.kind) {
     case 'sending': return words.sending;
     case 'done': return words.done;
@@ -21,8 +29,8 @@ export function writePhaseText(phase: WritePhase, words: { sending: string; done
     case 'not-applied': return "That change doesn't appear to have been made. You can try again.";
     case 'unresolved':
       return phase.seen === 'differs'
-        ? "We checked again and the project doesn't show the change yet, but it may still arrive. "
-        : "We couldn't confirm whether the change was made. ";
+        ? words.unresolved?.differs ?? "We checked again and the project doesn't show the change yet, but it may still arrive. "
+        : words.unresolved?.unread ?? "We couldn't confirm whether the change was made. ";
     default: return null;
   }
 }

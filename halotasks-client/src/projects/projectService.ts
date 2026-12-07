@@ -72,6 +72,22 @@ export const projectService = {
     const response = await apiClient.get<unknown>(projectUrl(projectId, '/members'), bound(session));
     return { status: response.status, data: response.data };
   },
+  /**
+   * Invitations (P4c Patch C). The address in a send is a third party's: it travels in the body only (never a URL) and is never kept.
+   * Resending is the same request. All three answers are read by projectInvitationOps / projectEvidence, which do not trust the shape.
+   */
+  invite: async (projectId: string, email: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.post<unknown>(projectUrl(projectId, '/invitations'), { email }, bound(session));
+    return { status: response.status, data: response.data };
+  },
+  invitationsAnswer: async (projectId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.get<unknown>(projectUrl(projectId, '/invitations'), bound(session));
+    return { status: response.status, data: response.data };
+  },
+  revokeInvitation: async (projectId: string, inviteId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.delete<unknown>(projectUrl(projectId, `/invitations/${encodeURIComponent(inviteId)}`), bound(session));
+    return { status: response.status, data: response.data };
+  },
   members: async (projectId: string): Promise<ProjectMemberRow[]> => {
     const response = await apiClient.get<{ members: ProjectMemberRow[] }>(projectUrl(projectId, '/members'));
     return response.data.members;

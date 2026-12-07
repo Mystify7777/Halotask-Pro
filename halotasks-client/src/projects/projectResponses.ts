@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { Project, ProjectMemberRow, ProjectRole } from './types';
+import type { Delivery, Invitation, Project, ProjectMemberRow, ProjectRole } from './types';
 
 /**
  * The exact answers the project routes give (the PRODUCTION contract; halotasks-server/tests/contracts/projectAdmin.json is the
@@ -86,7 +86,12 @@ export type WriteRefusal =
   | 'owner-cannot-leave'
   | 'cannot-remove-self'
   | 'already-owner'
-  | 'unavailable';
+  | 'unavailable'
+  | 'invitation-not-found'
+  | 'already-accepted'
+  | 'invite-limit'
+  | 'invitations-unavailable'
+  | 'rate-limited';
 export type WriteFailure =
   | { kind: 'refused'; reason: WriteRefusal; message: string }
   | { kind: 'gone' }
@@ -121,6 +126,78 @@ export const TRANSFER_PINS: readonly RefusalPin[] = [
   { status: 409, body: ALREADY_OWNER, reason: 'already-owner' },
   { status: 503, body: TRANSACTIONS_UNAVAILABLE, reason: 'unavailable' },
 ];
+
+// Invitations (P4c Patch C). halotasks-server/tests/contracts/projectInvitations.json is the canonical copy.
+export const INVITATION_NOT_FOUND = { message: 'Invitation not found' } as const;
+const INVITATION_ALREADY_ACCEPTED = { code: 'INVITATION_ALREADY_ACCEPTED', message: 'This invitation has already been accepted' } as const;
+const INVITE_LIMIT_REACHED = { code: 'INVITE_LIMIT_REACHED', message: 'A project can have at most 100 pending invitations' } as const;
+const INVITATIONS_UNAVAILABLE = { code: 'INVITATIONS_UNAVAILABLE', message: 'Invitations are not available on this server' } as const;
+/** The limiter's own answer. It is raised before the route runs, so it proves nothing was written; only this exact body is believed (a proxy's 429 is unknown). */
+const RATE_LIMITED = { message: 'Too many requests. Please try again later.' } as const;
+export const INVITE_VALIDATION_MESSAGES = [
+  'Request body must be a JSON object.',
+  'Only email can be sent',
+  'email must be a string',
+  'A valid email address is required',
+] as const;
+export const INVITE_PINS: readonly RefusalPin[] = [
+  { status: 409, body: INVITE_LIMIT_REACHED, reason: 'invite-limit' },
+  { status: 503, body: INVITATIONS_UNAVAILABLE, reason: 'invitations-unavailable' },
+  { status: 503, body: TRANSACTIONS_UNAVAILABLE, reason: 'unavailable' },
+  { status: 429, body: RATE_LIMITED, reason: 'rate-limited' },
+];
+export const REVOKE_PINS: readonly RefusalPin[] = [
+  { status: 404, body: INVITATION_NOT_FOUND, reason: 'invitation-not-found' },
+  { status: 409, body: INVITATION_ALREADY_ACCEPTED, reason: 'already-accepted' },
+  { status: 503, body: TRANSACTIONS_UNAVAILABLE, reason: 'unavailable' },
+];
+export const INVITATION_KEYS = ['email', 'expired', 'expiresAt', 'id', 'invitedBy', 'sentAt', 'status'] as const;
+export const DELIVERIES: readonly Delivery[] = ['sent', 'failed', 'unknown'];
+
+/** The address as the server keeps it (it trims and lower-cases). Used to compare, never to display. */
+export const normalizeAddress = (raw: string): string => raw.trim().toLowerCase();
+
+const isDateText = (value: unknown): value is string => typeof value === 'string' && !Number.isNaN(Date.parse(value));
+
+/** One invitation exactly as the server answers it: the seven keys with the right types, and `pending`. Anything else is not believed. */
+export function asInvitation(value: unknown): Invitation | null {
+  if (!isObject(value) || keysOf(value) !== [...INVITATION_KEYS].sort().join(',')) return null;
+  const ok =
+    typeof value.id === 'string' && /^[a-f0-9]{24}$/i.test(value.id) &&
+    typeof value.email === 'string' && value.email !== '' &&
+    value.status === 'pending' &&
+    typeof value.expired === 'boolean' &&
+    typeof value.invitedBy === 'string' &&
+    isDateText(value.sentAt) &&
+    isDateText(value.expiresAt);
+  return ok ? (value as unknown as Invitation) : null;
+}
+
+/**
+ * The pending list exactly as the server answers it: 200, `{invitations}` and nothing else, every row valid, and no id or address twice
+ * (the server keeps one pending row per address; a list that says otherwise is not believed, because a comparison by address would be
+ * ambiguous). Anything else is not believed.
+ */
+export function asInvitationList(answer: { status: number; data: unknown }): Invitation[] | null {
+  if (answer.status !== 200 || !isObject(answer.data) || keysOf(answer.data) !== 'invitations' || !Array.isArray(answer.data.invitations)) return null;
+  const rows: Invitation[] = [];
+  for (const value of answer.data.invitations as unknown[]) {
+    const row = asInvitation(value);
+    if (!row) return null;
+    rows.push(row);
+  }
+  const unique = new Set(rows.map((row) => row.id)).size === rows.length && new Set(rows.map((row) => normalizeAddress(row.email))).size === rows.length;
+  return unique ? rows : null;
+}
+
+/** The answer to a send: 201, exactly `{invitation, delivery}`, a pending invitation for the address that was asked for. */
+export function asInviteAnswer(answer: { status: number; data: unknown }, address: string): { invitation: Invitation; delivery: Delivery } | null {
+  const body = answer.data;
+  if (answer.status !== 201 || !isObject(body) || keysOf(body) !== 'delivery,invitation') return null;
+  const invitation = asInvitation(body.invitation);
+  const delivery = DELIVERIES.find((candidate) => candidate === body.delivery);
+  return invitation && delivery && normalizeAddress(invitation.email) === normalizeAddress(address) ? { invitation, delivery } : null;
+}
 
 /** A success that has no body: 204, and nothing in it. Anything else (a 200 with a body, a 202) is not the pinned success. */
 export const isNoContent = (answer: { status: number; data: unknown }): boolean =>
