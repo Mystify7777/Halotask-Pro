@@ -8,6 +8,7 @@ import {
   addInvite, addMember, addProject, addUser, nextId, ProjectDouble, ProjectInviteDouble, ProjectMemberDouble, resetStore,
   startSessionDouble, store, UserDouble, type Row,
 } from './helpers/projectDoubles';
+import { addTask, ProjectTaskDouble, resetTaskStore, taskStore } from './helpers/projectTaskDoubles';
 import { TEST_JWT_SECRET as SECRET } from './testConfig';
 
 // Issue #70: /api/projects against the REAL app (flag on, requireAuth, limiter, middleware, controller, service) with
@@ -32,6 +33,7 @@ beforeAll(async () => {
   vi.doMock('../src/models/Project.model', () => ({ default: ProjectDouble }));
   vi.doMock('../src/models/ProjectMember.model', () => ({ default: ProjectMemberDouble }));
   vi.doMock('../src/models/ProjectInvite.model', () => ({ default: ProjectInviteDouble }));
+  vi.doMock('../src/models/ProjectTask.model', () => ({ default: ProjectTaskDouble }));
   vi.doMock('../src/models/User.model', () => ({ default: UserDouble }));
   for (const model of ['Task', 'CompletionRecord', 'DayHistory']) vi.doMock(`../src/models/${model}.model`, () => ({ default: {} }));
   app = ((await import('../src/app.js')) as unknown as { default: Express }).default;
@@ -54,6 +56,7 @@ afterAll(() => {
 
 beforeEach(() => {
   resetStore();
+  resetTaskStore();
   resetAllRateLimiters();
 });
 // Not restoreAllMocks: the startSession double must stay for the whole file.
@@ -82,8 +85,9 @@ const WRITE_CALLS = [
   'Project.create', 'Project.findOneAndUpdate', 'ProjectMember.create', 'ProjectMember.updateOne', 'ProjectInvite.create',
   'ProjectInvite.findOneAndUpdate', 'ProjectInvite.updateOne', 'ProjectInvite.updateMany',
 ];
-const writes = () => store.calls.filter((entry) => WRITE_CALLS.includes(entry));
-const snapshot = () => JSON.stringify([store.projects, store.members, store.invites]);
+const TASK_WRITE_CALLS = ['ProjectTask.create', 'ProjectTask.findOneAndUpdate'];
+const writes = () => [...store.calls.filter((entry) => WRITE_CALLS.includes(entry)), ...taskStore.calls.filter((entry) => TASK_WRITE_CALLS.includes(entry))];
+const snapshot = () => JSON.stringify([store.projects, store.members, store.invites, taskStore.tasks]);
 
 // ── The isolation matrix ────────────────────────────────────────────────────────────────────────
 // Every route on the router must be listed in exactly one of the two tables (checked by introspection below).
@@ -96,7 +100,7 @@ const COLLECTION_ROUTES: Array<{ method: Method; path: string; body?: object }> 
 
 type Expected = { active: number; archived: number };
 /** Ids a route can point at: another member of the same project, and a pending invitation of it. */
-type Targets = { otherId: string; inviteId: string };
+type Targets = { otherId: string; inviteId: string; taskId: string };
 const PROJECT_ROUTES: Array<{
   method: Method;
   path: string;
@@ -117,10 +121,20 @@ const PROJECT_ROUTES: Array<{
   { method: 'post', path: '/:projectId/leave', conflict: 'OWNER_CANNOT_LEAVE', owner: { active: 409, archived: 409 }, member: { active: 204, archived: 204 } },
   { method: 'delete', path: '/:projectId/members/:userId', owner: { active: 204, archived: 409 }, member: { active: 403, archived: 403 } },
   { method: 'post', path: '/:projectId/transfer-ownership', body: (t) => ({ userId: t.otherId }), owner: { active: 204, archived: 409 }, member: { active: 403, archived: 403 } },
+  // Project tasks (P5a). A member may do every task action; restore carries the extra Owner-only rule (C1a), which the service
+  // answers with 403 once the project is active (an archived project is refused first, with 409).
+  { method: 'get', path: '/:projectId/tasks', owner: { active: 200, archived: 200 }, member: { active: 200, archived: 200 } },
+  { method: 'post', path: '/:projectId/tasks', body: { mutationId: 'create-0001', title: 'New task' }, owner: { active: 201, archived: 409 }, member: { active: 201, archived: 409 } },
+  { method: 'get', path: '/:projectId/tasks/:taskId', owner: { active: 200, archived: 200 }, member: { active: 200, archived: 200 } },
+  { method: 'patch', path: '/:projectId/tasks/:taskId', body: { mutationId: 'patch-0001', title: 'Renamed' }, owner: { active: 200, archived: 409 }, member: { active: 200, archived: 409 } },
+  { method: 'post', path: '/:projectId/tasks/:taskId/close', body: { mutationId: 'close-0001' }, owner: { active: 200, archived: 409 }, member: { active: 200, archived: 409 } },
+  { method: 'post', path: '/:projectId/tasks/:taskId/reopen', body: { mutationId: 'reopen-0001' }, owner: { active: 200, archived: 409 }, member: { active: 200, archived: 409 } },
+  { method: 'post', path: '/:projectId/tasks/:taskId/delete', body: { mutationId: 'delete-0001' }, owner: { active: 200, archived: 409 }, member: { active: 200, archived: 409 } },
+  { method: 'post', path: '/:projectId/tasks/:taskId/restore', body: { mutationId: 'restore-0001' }, owner: { active: 200, archived: 409 }, member: { active: 403, archived: 409 } },
 ];
 
-const urlFor = (path: string, id: string, targets: Targets = { otherId: nextId(), inviteId: nextId() }) =>
-  `/api/projects${path.replace(':projectId', id).replace(':userId', targets.otherId).replace(':inviteId', targets.inviteId)}`;
+const urlFor = (path: string, id: string, targets: Targets = { otherId: nextId(), inviteId: nextId(), taskId: nextId() }) =>
+  `/api/projects${path.replace(':projectId', id).replace(':userId', targets.otherId).replace(':inviteId', targets.inviteId).replace(':taskId', targets.taskId)}`;
 
 describe('the matrix covers the whole router', () => {
   it('every mounted route is listed, and nothing but requireAuth is mounted outside a route', () => {
@@ -143,7 +157,7 @@ describe('the matrix covers the whole router', () => {
   });
 });
 
-const bodyOf = (body: object | ((targets: Targets) => object) | undefined, targets: Targets = { otherId: nextId(), inviteId: nextId() }) =>
+const bodyOf = (body: object | ((targets: Targets) => object) | undefined, targets: Targets = { otherId: nextId(), inviteId: nextId(), taskId: nextId() }) =>
   typeof body === 'function' ? body(targets) : body;
 
 describe.each([...COLLECTION_ROUTES, ...PROJECT_ROUTES])('anonymous: $method $path', ({ method, path, body: routeBody }) => {
@@ -172,7 +186,7 @@ describe.each(PROJECT_ROUTES)('isolation: $method $path', ({ method, path, body:
     addMember(target, member, 'member');
     const other = addUser('Other');
     addMember(target, other, 'member');
-    const targets = { otherId: other._id as string, inviteId: addInvite(target, 'pending@x.test')._id as string };
+    const targets = { otherId: other._id as string, inviteId: addInvite(target, 'pending@x.test')._id as string, taskId: addTask(target._id, owner._id)._id as string };
     body = bodyOf(routeBody, targets);
     return { owner, member, target, url: urlFor(path, target._id, targets) };
   };

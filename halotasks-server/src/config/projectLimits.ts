@@ -25,3 +25,23 @@ export const MAX_PENDING_INVITES = 100;
 
 /** How long an invitation link works (D11). */
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+// -- Project tasks (P5a, D13) ----------------------------------------------------------------------------------------
+
+/**
+ * The most OPEN (not closed, not deleted) tasks a project may hold, checked when a task is created, reopened or restored.
+ * An abuse bound, not a data invariant: concurrent requests can overshoot it, like the owned-projects limit.
+ */
+export const MAX_OPEN_PROJECT_TASKS = 500;
+
+/**
+ * How many applied mutations a project task remembers (D5: sized to writers; 25 members is the member cap). Idempotency holds
+ * while the id is still in the window.
+ */
+export const PROJECT_TASK_MARKER_WINDOW = 50;
+
+/** How many times an edit carrying `base` re-reads and re-checks when another request changes a checked field under it. */
+export const PROJECT_TASK_MAX_BASE_ATTEMPTS = 4;
+
+/** `mutationId`: chosen by the client, one per intended change, resent unchanged when the same change is retried. */
+export const MUTATION_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;

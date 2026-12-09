@@ -2162,6 +2162,44 @@ Client only (plus test-only server contract tests); no server behaviour, endpoin
 - **Not in this patch:** project tasks and later milestones; polling (other owners' views update on their next read); changing the server's CORS, limiter or answers.
 - Tests: `projectInvitations.contract.test.ts`, `projectInvitationOps.test.ts` (the click-time baseline and the revoke re-read), `Invitations.test.tsx` (who sees it, every read outcome, every refusal and unresolved path, resend and revoke, one write at a time, the transfer, account and project switches, the stored-contents and source guards), additions to `MemberAdmin.test.tsx` and the write-service guards in `ProjectSettings.test.tsx`, and the server contract blocks in `projectInvitations.routes.test.ts` and `projects.flag.test.ts`.
 
+## Project Tasks, Server (Team/Projects P5a)
+
+Server only, behind `PROJECTS_ENABLED` like every project route (the router is loaded lazily, so with the flag off the `ProjectTask` model is never registered). No personal file changed (D2): `Task.model`, `taskMutations`, `taskSync`, `taskCompletion`, `treeAward`, `completionRecords`, `taskConflict`, `taskValidators` and `mutationFingerprint` are byte-identical. No client, assignment, activity or notification code (P5b-P5e, P6, P8).
+
+**Data.** `ProjectTask` is its own collection (D1) and has no `userId`, so no personal `{ userId }` query can match a project task. Fields: `projectId` (immutable), `title`, `description`, `priority`, `tags`, `dueDate`, `dueTime`, `status` (`open`/`closed`), `closedAt`/`closedBy`, soft delete `deletedAt`/`deletedBy` (D12: nothing is ever removed), `createdBy` (immutable), `createMutationId`/`createFp` (create idempotency), `appliedMutations` (never returned), `rev` (never returned). No subtasks, start time, estimate or reminder (Q2). Indexes: `(projectId, status, deletedAt, createdAt)` for lists, unique partial `(projectId, createdBy, createMutationId)`, `(projectId, rev)`.
+
+**Routes** (all under `/api/projects/:projectId`, all start with the membership check; non-members, removed members and malformed ids get the same 404 as everywhere else; an archived project is 409 `PROJECT_ARCHIVED` for writes):
+
+| Route | Action | Notes |
+|---|---|---|
+| `GET /tasks?status=open\|closed\|deleted&known=&page=&limit=` | `project.read` | open: one list (not paged), newest first, with `version`; closed/deleted: paged (`parsePagination`); deleted is Owner only (403) |
+| `POST /tasks` | `task.create` | `{mutationId, title, description?, priority?, tags?, dueDate?, dueTime?}`; 201, replay 200 |
+| `GET /tasks/:taskId` | `project.read` | a deleted task is 404 except for an Owner |
+| `PATCH /tasks/:taskId` | `task.update` | `{mutationId, base?, <fields>}`, at least one field; closed tasks stay editable |
+| `POST /tasks/:taskId/close`, `/reopen` | `task.close` | `{mutationId}`; compare-and-set on `status`; already in the wanted state = 200, no field changes, the no-op is recorded |
+| `POST /tasks/:taskId/delete` | `task.delete` | `{mutationId}`; soft; any member |
+| `POST /tasks/:taskId/restore` | `task.delete` + Owner rule (C1a) | `{mutationId}`; 403 for a member; a task that is not deleted = 200 no-op, recorded |
+
+Every body is strict (an unknown key is a 400 naming the allowed keys). The canonical contract is `halotasks-server/tests/contracts/projectTasks.json`, produced by the real app in `tests/projectTasks.routes.test.ts`; the P5c client will replay it.
+
+**Per-task rules** (`utils/projectTaskRules.ts`, pure, on top of `can()`): edit and delete, any member; close/reopen, the creator, a current assignee, an Owner, or any member while nobody is assigned (P5a has no assignments, so any member); restore and seeing deleted tasks, Owner only.
+
+**Idempotency (Q4).** `mutationId` (8-64 of `A-Za-z0-9_-`) is required on create and on every task write. A create is deduplicated by the unique partial index; the same id with the same payload answers 200 with the same task, with a different payload 409 `MUTATION_ID_REUSED`. Every other write pushes `{id, fp, by}` onto `appliedMutations` (window 50) in the SAME single-document write as the change, and a task that already holds THIS member's marker for the id matches nothing (markers are scoped to (id, member): another member's identical id is an independent mutation), so a replay writes nothing and answers 200 with the current task. A successful no-op (close of a closed task, reopen of an open one, restore of a task that is not deleted, including one produced by a concurrent request) is recorded in the same way (marker and `rev`, no business field), so its id stays a replay after the state changes again. A retry of an applied delete answers with the deleted task; any other request for a deleted task is "Task not found".
+
+**Conflicts (#62, Q5).** An edit that carries `base` is judged by the personal `evaluateBase`, unchanged, over the six shared fields; the write filter pins the observed values, a pinned value that changed is re-judged (at most 4 times, then 503 `TASK_BUSY`), and a conflict (409 `TASK_FIELD_CONFLICT`) writes nothing and leaves no marker. Close/reopen is a compare-and-set on `status`; `status` is not added to the personal `CHECKED_FIELDS`.
+
+**Version token (R2).** `version` is `1.<membershipRevision>.<taskCount>.<sumOfRev>`: integers only, never a timestamp. Every committed change to a task increments its `rev` in the same write (the write module adds the `$inc` itself), documents are never removed, so two different committed states never share a token with any interleaving and any number of servers. The token is computed BEFORE the open list is read and that pre-read value is returned (a write in between costs one harmless extra refetch). `?known=<version>` answers `{unchanged: true, version}`. The client only compares it for equality. Cost: one `(projectId, rev)`-covered aggregate per poll, linear in the project's task count including closed and deleted ones; not measured, and closed tasks are not capped.
+
+**One write module (Q13).** Only `services/projectTaskWrites.ts` creates or updates a `ProjectTask` (a structure test enforces it, and the model refuses every other write path), so P6 adds the activity append in one place. No activity or outbox code exists yet.
+
+**Limits.** At most 500 open tasks per project (checked at create, reopen and restore; an abuse bound that concurrent requests can overshoot), 120 task writes per minute per user (after the permission check), the marker window of 50.
+
+**Known limits.** A task write can land one request after an archive or a member removal (Q9: no transaction on task writes; membership and project status are read per request). The unique index, the conditional writes and the concurrency claims are covered by `tests/projectTasks.realmongo.test.ts` (real MongoDB, CI); the in-memory doubles in the default suite cannot prove them.
+
+### Project task due times
+
+A project task's `dueDate` is a calendar day: requests accept only a real `YYYY-MM-DD` (a timestamp or an impossible date is a 400; `base` may also echo the canonical instant the server returned), and it is stored and returned as the `00:00:00.000Z` instant of that day. The personal parser is not used for it and is unchanged and its `dueTime` is a wall-clock `HH:mm` that belongs to no time zone. The server stores and returns exactly what it validated and never converts either; a test reads the same task under several `TZ` values and asserts identical output. Members in different zones therefore see the same clock string, and a deadline "17:30" is a different real moment for each member's zone: a team spanning zones has to agree what zone it means (for example by writing it in the title or description). Clients must show a project task's due time as entered and must never build an instant from its date and time. No reminder or notification uses it (D9). P7 (My Work) will read it in the viewer's zone with the personal rules (D8.3); that decision must repeat this limitation, not hide it. A project time zone field, `startTime` and reminders are out of scope.
+
 ## Documentation System
 
 The main documentation index is:

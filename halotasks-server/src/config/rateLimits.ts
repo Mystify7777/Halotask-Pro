@@ -64,6 +64,10 @@ export const RATE_LIMITS = {
   projectInviteIp: { windowMs: 60 * MINUTE, max: 60 },
   projectInviteRecipient: { windowMs: 60 * MINUTE, max: 3 },
 
+  // Project task writes (P5a, Q14): create, edit, close, reopen, delete, restore. Per user, counted per request, after the
+  // permission check. Project tasks are shared state, and the personal single-task routes have no limit of their own.
+  projectTaskWriteUser: { windowMs: MINUTE, max: 120 },
+
   // Accepting an invitation (P3). The token is 256 random bits, so this bounds load, not guessing odds.
   invitationAcceptUser: { windowMs: 15 * MINUTE, max: 20 },
   invitationAcceptIp: { windowMs: 15 * MINUTE, max: 60 },

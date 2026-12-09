@@ -16,9 +16,19 @@ import {
   revokeInvitation,
   transferOwnership,
 } from '../controllers/projectMembership.controller';
+import {
+  closeProjectTask,
+  createProjectTask,
+  deleteProjectTask,
+  getProjectTask,
+  listProjectTasks,
+  reopenProjectTask,
+  restoreProjectTask,
+  updateProjectTask,
+} from '../controllers/projectTask.controller';
 import { authenticated, requireAuth } from '../middleware/auth.middleware';
 import { PROJECT_NOT_FOUND, requireProjectAccess, withProject } from '../middleware/projectAccess.middleware';
-import { projectCreateLimiter, projectInviteLimiter } from '../middleware/rateLimiters';
+import { projectCreateLimiter, projectInviteLimiter, projectTaskWriteLimiter } from '../middleware/rateLimiters';
 
 // /api/projects (Issue #70). Mounted only when PROJECTS_ENABLED is "true" (app.ts).
 // Every route with :projectId MUST start with requireProjectAccess(<action>). tests/projects.routes.test.ts reads this
@@ -48,6 +58,18 @@ router.delete('/:projectId/invitations/:inviteId', requireProjectAccess('member.
 router.post('/:projectId/leave', requireProjectAccess('project.read'), withProject(leaveProject));
 router.delete('/:projectId/members/:userId', requireProjectAccess('member.remove'), withProject(removeMember));
 router.post('/:projectId/transfer-ownership', requireProjectAccess('member.remove'), withProject(transferOwnership));
+
+// Project tasks (P5a). Per-task rules (who may close, who may restore) are applied by the service on top of `can()`. Deleting
+// and restoring are POST actions so that, like every task write, they carry a body with the mutationId. Restore asks for
+// `task.delete` and adds the Owner-only rule (C1a). The limiter runs after the permission check (Q14), on writes only.
+router.get('/:projectId/tasks', requireProjectAccess('project.read'), withProject(listProjectTasks));
+router.post('/:projectId/tasks', requireProjectAccess('task.create'), projectTaskWriteLimiter, withProject(createProjectTask));
+router.get('/:projectId/tasks/:taskId', requireProjectAccess('project.read'), withProject(getProjectTask));
+router.patch('/:projectId/tasks/:taskId', requireProjectAccess('task.update'), projectTaskWriteLimiter, withProject(updateProjectTask));
+router.post('/:projectId/tasks/:taskId/close', requireProjectAccess('task.close'), projectTaskWriteLimiter, withProject(closeProjectTask));
+router.post('/:projectId/tasks/:taskId/reopen', requireProjectAccess('task.close'), projectTaskWriteLimiter, withProject(reopenProjectTask));
+router.post('/:projectId/tasks/:taskId/delete', requireProjectAccess('task.delete'), projectTaskWriteLimiter, withProject(deleteProjectTask));
+router.post('/:projectId/tasks/:taskId/restore', requireProjectAccess('task.delete'), projectTaskWriteLimiter, withProject(restoreProjectTask));
 
 // A :projectId that is not valid percent-encoding ("%ff") fails while the router decodes it, before any route runs. It is a
 // malformed id like any other, so it gets the same 404 (requireAuth has already run: anonymous callers get 401).

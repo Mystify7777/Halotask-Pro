@@ -1,0 +1,61 @@
+{
+  "_about": "The project task answers the P5a server gives (GET/POST /api/projects/:projectId/tasks, GET/PATCH .../tasks/:taskId, POST .../tasks/:taskId/close|reopen|delete|restore), as the P5c-P5e clients will rely on them. Test-only canonical contract: read by tests/projectTasks.routes.test.ts (the real app must produce exactly this) and, from P5c, by a client contract test (the real client must read exactly this, and its production constants must equal this file). Change it only when the server contract changes. A response that matches none of these shapes is UNKNOWN to the client: it is never acted on destructively and never read as 'this did not happen'. Assignments (P5b) extend the task view additively with `assignees`; a client treats an absent field as none.",
+  "urls": {
+    "list": "/api/projects/{projectId}/tasks",
+    "create": "/api/projects/{projectId}/tasks",
+    "get": "/api/projects/{projectId}/tasks/{taskId}",
+    "update": "/api/projects/{projectId}/tasks/{taskId}",
+    "close": "/api/projects/{projectId}/tasks/{taskId}/close",
+    "reopen": "/api/projects/{projectId}/tasks/{taskId}/reopen",
+    "delete": "/api/projects/{projectId}/tasks/{taskId}/delete",
+    "restore": "/api/projects/{projectId}/tasks/{taskId}/restore"
+  },
+  "operations": {
+    "list": { "method": "GET", "queryKeys": ["status", "known", "page", "limit"], "bodyKeys": [] },
+    "create": { "method": "POST", "bodyKeys": ["mutationId", "title", "description", "priority", "tags", "dueDate", "dueTime"], "required": ["mutationId", "title"] },
+    "get": { "method": "GET", "bodyKeys": [] },
+    "update": { "method": "PATCH", "bodyKeys": ["mutationId", "base", "title", "description", "priority", "tags", "dueDate", "dueTime"], "required": ["mutationId"], "baseKeys": ["title", "description", "priority", "tags", "dueDate", "dueTime"] },
+    "close": { "method": "POST", "bodyKeys": ["mutationId"], "required": ["mutationId"] },
+    "reopen": { "method": "POST", "bodyKeys": ["mutationId"], "required": ["mutationId"] },
+    "delete": { "method": "POST", "bodyKeys": ["mutationId"], "required": ["mutationId"] },
+    "restore": { "method": "POST", "bodyKeys": ["mutationId"], "required": ["mutationId"] }
+  },
+  "mutationId": { "pattern": "^[A-Za-z0-9_-]{8,64}$", "note": "One id per intended change, chosen by the client and resent UNCHANGED when the same change is retried. Ids are scoped to the member: the same id from the SAME member with a different payload is 409 MUTATION_ID_REUSED; another member using the same id is an independent mutation and is neither a replay nor a conflict." },
+  "task": {
+    "keys": ["closedAt", "closedBy", "createdAt", "createdBy", "deletedAt", "deletedBy", "description", "dueDate", "dueTime", "id", "priority", "projectId", "status", "tags", "title", "updatedAt"],
+    "statuses": ["open", "closed"],
+    "priorities": ["low", "medium", "high"],
+    "fieldNotes": {
+      "dueDate": "A calendar day, or null. Requests send ONLY a real date in YYYY-MM-DD form (2026-02-30, timestamps and other shapes are 400, so the contract does not depend on client discipline); the server stores it as that day's 00:00:00.000Z instant and returns that canonical instant. It is a day, not an instant. In `base` a client may also echo the canonical instant it received (YYYY-MM-DDT00:00:00.000Z); any other instant is 400.",
+      "dueTime": "A wall-clock time HH:mm (24-hour) that belongs to NO time zone, or null. The server stores and returns exactly what it validated and never converts it. Members in different zones see the same clock string, so a deadline 17:30 is a different real moment for each member's zone: a client shows it as entered and never builds an instant from a project task's date and time, and a team spanning zones has to agree what zone it means. No reminder uses it. A dueTime never exists without a dueDate.",
+      "deletedAt": "Non-null only in the Owner's deleted list, in an Owner's GET of a deleted task, and in the answer to a retry of the delete that was applied."
+    }
+  },
+  "limits": { "maxOpenTasks": 500, "markerWindow": 50, "maxBaseAttempts": 4, "titleMaxLength": 200, "descriptionMaxLength": 2000, "tagsMaxCount": 20, "tagMaxLength": 50, "defaultPageSize": 200, "maxPageSize": 200, "writesPerMinutePerUser": 120 },
+  "versionPattern": "^[A-Za-z0-9.]{1,64}$",
+  "responses": {
+    "created": { "status": 201, "bodyKeys": ["task"] },
+    "replayed": { "status": 200, "bodyKeys": ["task"], "note": "The same member sending the same mutationId with the same payload again: the current task, nothing written (also for a no-op that was recorded)." },
+    "task": { "status": 200, "bodyKeys": ["task"] },
+    "openList": { "status": 200, "bodyKeys": ["tasks", "version"], "note": "Newest first, open and not deleted, not paged." },
+    "unchanged": { "status": 200, "body": { "unchanged": true }, "bodyKeys": ["unchanged", "version"], "note": "Only for ?status=open&known=<version> when the version is still current." },
+    "pagedList": { "status": 200, "bodyKeys": ["hasMore", "limit", "page", "tasks", "total"], "note": "status=closed or status=deleted (Owner only), newest first." },
+    "notFound": { "status": 404, "body": { "message": "Task not found" } },
+    "projectNotFound": { "status": 404, "body": { "message": "Project not found" } },
+    "forbidden": { "status": 403, "body": { "code": "FORBIDDEN", "message": "You do not have permission to do that in this project" } },
+    "archived": { "status": 409, "body": { "code": "PROJECT_ARCHIVED", "message": "This project is archived and read only" } },
+    "mutationIdReused": { "status": 409, "body": { "code": "MUTATION_ID_REUSED", "message": "This mutation id was already used for a different change." } },
+    "limitReached": { "status": 409, "body": { "code": "PROJECT_TASK_LIMIT_REACHED", "message": "A project can have at most 500 open tasks. Close or delete some to add more." } },
+    "fieldConflict": { "status": 409, "bodyKeys": ["code", "conflicts", "message", "task"], "code": "TASK_FIELD_CONFLICT", "conflictKeys": ["base", "current", "field", "requested"], "message": "The task changed since this edit began; nothing was changed." },
+    "dueDateRemoved": { "status": 409, "code": "TASK_DUE_DATE_REMOVED" },
+    "busy": { "status": 503, "body": { "code": "TASK_BUSY", "message": "The task kept changing while this update was checked; nothing was changed." } },
+    "invalid": { "status": 400, "bodyKeys": ["message"] },
+    "limited": { "status": 429 }
+  },
+  "rules": {
+    "edit": "Any member; closed tasks stay editable. An edit that carries `base` is checked field by field (#62): the whole edit writes nothing on a conflict.",
+    "closeReopen": "Compare-and-set on status. A task already in the wanted state answers 200 and changes no business field, but the no-op is recorded like any mutation (marker and rev), so the same id stays a replay even after the state changes again. Creator, current assignee, Owner, or any member while nobody is assigned (P5a has no assignments: any member).",
+    "delete": "Soft. Any member. A deleted task is 'Task not found' to every request except an Owner's GET and restore, and the retry of the delete that was applied.",
+    "restore": "Owner only (403 FORBIDDEN for a member, answered before the task is read). Restoring a task that is not deleted is a 200 no-op, recorded like any mutation."
+  }
+}

@@ -45,6 +45,9 @@ export const internalRunLimiter = createRateLimiter([{ ...RATE_LIMITS.internalRu
 // Mounted AFTER requireAuth so the user id is available (Issue #70).
 export const projectCreateLimiter = createRateLimiter([{ ...RATE_LIMITS.projectCreateUser, key: userKey }]);
 
+// Mounted AFTER requireAuth and the project permission check (P5a, Q14), on the mutating task routes only.
+export const projectTaskWriteLimiter = createRateLimiter([{ ...RATE_LIMITS.projectTaskWriteUser, key: userKey }]);
+
 // Mounted AFTER requireAuth and the project permission check (P3), so only someone allowed to invite spends a budget.
 export const projectInviteLimiter = createRateLimiter([
   { ...RATE_LIMITS.projectInviteUser, key: userKey },

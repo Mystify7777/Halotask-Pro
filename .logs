@@ -17,6 +17,36 @@
   ],
   "entries": [
     {
+      "date": "2026-12-08",
+      "category": "Feature",
+      "title": "Project tasks, server: create, edit, close/reopen, delete/restore and a version token (Team/Projects P5a)",
+      "description": "Server only; no client change, no personal file changed (Task.model, taskMutations, taskSync, taskCompletion, treeAward, completionRecords, taskConflict, taskValidators and mutationFingerprint are byte-identical). Behind PROJECTS_ENABLED like every project route. New ProjectTask collection (no userId; soft delete; indexes (projectId,status,deletedAt,createdAt), unique partial (projectId,createdBy,createMutationId), (projectId,rev)) and eight routes under /api/projects/:projectId/tasks: list (open, closed, Owner-only deleted), create, get, patch, close, reopen, delete, restore. Every write carries a required mutationId: create is deduplicated by the unique index, other writes push {id,fp,by} onto a 50-entry marker in the same single-document write. Markers are scoped to (id, member): the same id from another member is an independent mutation; the same member replaying gets 200, reusing the id with another payload gets 409 MUTATION_ID_REUSED. A successful no-op (close of a closed task, reopen of an open one, restore of a task that is not deleted, including one produced by a concurrent request) is recorded in the same way (marker + rev, no business field), so its id stays a replay after the state changes again. Edits with `base` reuse the personal #62 evaluateBase unchanged (409 TASK_FIELD_CONFLICT, bounded retries, 503 TASK_BUSY); close/reopen is a compare-and-set on status; a second delete with a new id is 404. Restore is a per-task Owner rule on task.delete. Project dueDate accepts only a real YYYY-MM-DD and is stored at 00:00:00.000Z (the personal parser is untouched); dueTime is a floating wall-clock value that is never converted. The list version token is 1.<membershipRevision>.<taskCount>.<sumOfRev> (a per-document rev incremented in the same write by the one write module, services/projectTaskWrites.ts; never a timestamp), computed before the list is read; ?known= answers {unchanged:true}. Limits: 500 open tasks, 120 task writes per minute per user. The D2 boundary guard is narrowed to named personal modules plus a pinned allow-list of six shared modules (C3). Canonical contract: halotasks-server/tests/contracts/projectTasks.json. Verification: server default suite (without *.realmongo and api.routes) 75 files / 3,637 tests passed; typecheck, typecheck:tests and build passed; 36 mutation checks, 35 caught (two needed new tests) and 1 equivalent (creator from body, unreachable behind strict bodies). Mocked: the ProjectTask model is a strict in-memory double. Needs real MongoDB (CI): tests/projectTasks.realmongo.test.ts (unique create index, concurrent create/close/edit, same-id-two-members, recorded no-ops, marker rotation, rev-sum property, dueTime guard).",
+      "files": [
+        "docs/context.md",
+        "halotasks-server/src/config/projectLimits.ts",
+        "halotasks-server/src/config/rateLimits.ts",
+        "halotasks-server/src/controllers/projectTask.controller.ts",
+        "halotasks-server/src/middleware/rateLimiters.ts",
+        "halotasks-server/src/models/ProjectTask.model.ts",
+        "halotasks-server/src/routes/project.routes.ts",
+        "halotasks-server/src/services/projectTaskWrites.ts",
+        "halotasks-server/src/services/projectTasks.ts",
+        "halotasks-server/src/utils/projectTaskRules.ts",
+        "halotasks-server/src/utils/projectTaskValidators.ts",
+        "halotasks-server/src/utils/projectTaskVersion.ts",
+        "halotasks-server/tests/contracts/projectTasks.json",
+        "halotasks-server/tests/helpers/projectTaskDoubles.ts",
+        "halotasks-server/tests/projectTaskRules.test.ts",
+        "halotasks-server/tests/projectTasks.realmongo.test.ts",
+        "halotasks-server/tests/projectTasks.routes.test.ts",
+        "halotasks-server/tests/projects.flag.test.ts",
+        "halotasks-server/tests/projects.routes.test.ts",
+        "halotasks-server/tests/projects.structure.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-07",
       "category": "Feature",
       "title": "Invitations: invite, resend, list pending and revoke (Team/Projects P4c Patch C)",
@@ -2411,5 +2441,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-07T04:24:35.013Z"
+  "lastUpdated": "2026-12-09T07:57:48.674Z"
 }
