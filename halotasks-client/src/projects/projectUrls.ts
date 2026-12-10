@@ -3,3 +3,10 @@
 /** The URL of the list exactly as the server echoes it in its route-missing answer (the query string is part of it). */
 export const LIST_URL = '/api/projects?includeArchived=true';
 export const projectUrl = (projectId: string, tail = ''): string => `/api/projects/${encodeURIComponent(projectId)}${tail}`;
+
+/** The task list URLs exactly as the server echoes them in its route-missing answer (the query string is part of it). */
+export const OPEN_TASKS_TAIL = '/tasks?status=open';
+export const tasksOpenUrl = (projectId: string): string => projectUrl(projectId, OPEN_TASKS_TAIL);
+export const tasksKnownUrl = (projectId: string, known: string): string => projectUrl(projectId, `${OPEN_TASKS_TAIL}&known=${encodeURIComponent(known)}`);
+export const tasksClosedUrl = (projectId: string, page: number): string => projectUrl(projectId, `/tasks?status=closed&page=${page}&limit=${CLOSED_PAGE_SIZE}`);
+export const CLOSED_PAGE_SIZE = 200;

@@ -1,5 +1,5 @@
 import { apiClient, type BoundSession, type SessionRequestConfig } from '../services/api';
-import { LIST_URL, projectUrl } from './projectUrls';
+import { LIST_URL, projectUrl, tasksClosedUrl, tasksKnownUrl, tasksOpenUrl } from './projectUrls';
 import type { Project, ProjectMemberRow } from './types';
 
 // Reads (P4a) and, since P4c, writes. A read is "as the current session"; callers compare `sessionGeneration` before they use the
@@ -86,6 +86,22 @@ export const projectService = {
   },
   revokeInvitation: async (projectId: string, inviteId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
     const response = await apiClient.delete<unknown>(projectUrl(projectId, `/invitations/${encodeURIComponent(inviteId)}`), bound(session));
+    return { status: response.status, data: response.data };
+  },
+  /**
+   * Project tasks, read side (P5c). All three answer with the WHOLE response, envelope included, read by projectTaskReads, which does not
+   * trust the shape. The query string is part of the URL (it is what the server echoes in a route-missing answer). No body, nothing written.
+   */
+  tasksOpen: async (projectId: string): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.get<unknown>(tasksOpenUrl(projectId));
+    return { status: response.status, data: response.data };
+  },
+  tasksKnown: async (projectId: string, known: string): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.get<unknown>(tasksKnownUrl(projectId, known));
+    return { status: response.status, data: response.data };
+  },
+  tasksClosed: async (projectId: string, page: number): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.get<unknown>(tasksClosedUrl(projectId, page));
     return { status: response.status, data: response.data };
   },
   members: async (projectId: string): Promise<ProjectMemberRow[]> => {

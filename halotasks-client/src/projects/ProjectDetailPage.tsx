@@ -44,7 +44,7 @@ export default function ProjectDetailPage() {
           </h1>
           {project.description ? <p>{project.description}</p> : null}
           <p className={styles.meta}>Your role: {project.role}</p>
-          <p><Link to={`/projects/${project.id}/members`}>Members</Link></p>
+          <p><Link to={`/projects/${project.id}/tasks`}>Tasks</Link> · <Link to={`/projects/${project.id}/members`}>Members</Link></p>
         </>
       ) : null}
       {owner && fresh ? <ProjectSettings key={fresh.data.id} project={fresh.data} canWrite={state.kind === 'fresh'} onChanged={changed} onReload={reload} /> : null}

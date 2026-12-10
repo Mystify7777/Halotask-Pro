@@ -35,3 +35,32 @@ export type Invitation = {
 
 /** What the server said about the e-mail when it sent an invitation. Only the answer to the request itself says it; nothing remembers it. */
 export type Delivery = 'sent' | 'failed' | 'unknown';
+
+// Project tasks, read side (P5c). halotasks-server/tests/contracts/projectTasks.json is the canonical copy.
+export type TaskPriority = 'low' | 'medium' | 'high';
+export type AssignmentStatus = 'todo' | 'doing' | 'done';
+export type TaskAssignee = { userId: string; status: AssignmentStatus; doneAt: string | null; assignedBy: string };
+export type ProjectTask = {
+  id: string;
+  projectId: string;
+  title: string;
+  description: string;
+  priority: TaskPriority;
+  tags: string[];
+  /** `YYYY-MM-DDT00:00:00.000Z`: a calendar day, never an instant. Show its first ten characters. */
+  dueDate: string | null;
+  /** `HH:mm` that belongs to no time zone. Shown as entered, never converted. */
+  dueTime: string | null;
+  status: 'open' | 'closed';
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  closedAt: string | null;
+  closedBy: string | null;
+  deletedAt: null;
+  deletedBy: null;
+  assignees: TaskAssignee[];
+};
+/** The open list as the server answers it. `version` is opaque: compared for equality, never parsed. */
+export type OpenTaskList = { tasks: ProjectTask[]; version: string };
+export type ClosedTaskPage = { tasks: ProjectTask[]; page: number; limit: number; total: number; hasMore: boolean };

@@ -254,3 +254,11 @@ describe('account switching', () => {
     expect(screen.queryByText('First session')).toBeNull();
   });
 });
+
+describe('the way to the tasks (P5c)', () => {
+  it('the project page links to its tasks', async () => {
+    svc.get.mockResolvedValue(makeProject());
+    renderAt(`/projects/${PID}`);
+    expect((await screen.findByRole('link', { name: 'Tasks' })).getAttribute('href')).toBe(`/projects/${PID}/tasks`);
+  });
+});

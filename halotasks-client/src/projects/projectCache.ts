@@ -5,7 +5,7 @@ import { useAuthStore } from '../store/authStore';
 /**
  * The offline copy of project READS (Team/Projects P4a, spec D6/D14). Never the personal `tasks` key.
  *
- * Every key names its account: `project:<userId>:list`, `project:<userId>:<projectId>:detail`, `project:<userId>:<projectId>:members`,
+ * Every key names its account: `project:<userId>:list`, `project:<userId>:<projectId>:detail`, `project:<userId>:<projectId>:members`, `project:<userId>:<projectId>:tasks`,
  * and every stored value repeats the account. Like the personal task list, an entry is only read, written or removed for the
  * SIGNED-IN account: the account a caller names is not a key to somebody else's entries. A copy is a convenience for reading
  * when the server cannot answer; it is never proof that the account may still see the project (the server's answer wins).
@@ -19,6 +19,8 @@ export const projectKeys = {
   list: (accountId: string) => `${PREFIX}${accountId}:list`,
   detail: (accountId: string, projectId: string) => `${PREFIX}${accountId}:${projectId}:detail`,
   members: (accountId: string, projectId: string) => `${PREFIX}${accountId}:${projectId}:members`,
+  /** The OPEN task list only (P5c, Q12). Closed and deleted lists are never saved. */
+  tasks: (accountId: string, projectId: string) => `${PREFIX}${accountId}:${projectId}:tasks`,
 };
 
 type Entry<T> = { accountId: string; savedAt: string; data: T };
@@ -54,7 +56,9 @@ export function writeProjectCache<T>(accountId: string | null, key: string, data
 export function removeProjectCopies(accountId: string | null, projectId: string): Promise<void> {
   return withStoreLock(async () => {
     if (!accountId || signedIn() !== accountId) return;
-    await offlineDb.removeWhere((key) => key === projectKeys.detail(accountId, projectId) || key === projectKeys.members(accountId, projectId));
+    await offlineDb.removeWhere(
+      (key) => key === projectKeys.detail(accountId, projectId) || key === projectKeys.members(accountId, projectId) || key === projectKeys.tasks(accountId, projectId),
+    );
     await offlineDb.transaction(async (tx) => {
       if (signedIn() !== accountId) return;
       const listKey = projectKeys.list(accountId);

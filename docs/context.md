@@ -2224,6 +2224,18 @@ Every answer is `200 {task}` with the task and its assignees as they are after t
 
 A project task's `dueDate` is a calendar day: requests accept only a real `YYYY-MM-DD` (a timestamp or an impossible date is a 400; `base` may also echo the canonical instant the server returned), and it is stored and returned as the `00:00:00.000Z` instant of that day. The personal parser is not used for it and is unchanged and its `dueTime` is a wall-clock `HH:mm` that belongs to no time zone. The server stores and returns exactly what it validated and never converts either; a test reads the same task under several `TZ` values and asserts identical output. Members in different zones therefore see the same clock string, and a deadline "17:30" is a different real moment for each member's zone: a team spanning zones has to agree what zone it means (for example by writing it in the title or description). Clients must show a project task's due time as entered and must never build an instant from its date and time. No reminder or notification uses it (D9). P7 (My Work) will read it in the viewer's zone with the personal rules (D8.3); that decision must repeat this limitation, not hide it. A project time zone field, `startTime` and reminders are out of scope.
 
+## Project Tasks, Client Read Side (Team/Projects P5c)
+
+Client only; no server change. Read only: nothing in this patch writes a project task (creating, editing, closing, assigning are P5d/P5e).
+
+- **Route and page**: `/projects/:projectId/tasks` (`ProjectTasksPage`), linked from the project page ("Tasks · Members"). Open / Closed switch. Names come from the members list; a user who is not in it is shown as "Former member"; while the members list is unknown only a count ("2 assigned") is shown, never a guessed name.
+- **Open list**: `useProjectTasks` wraps `useProjectRead` (server first, saved copy only when the server cannot answer, exact-404 handling unchanged). Saved under ONE key, `project:<userId>:<projectId>:tasks` (`projectKeys.tasks`), as `{tasks, version}`. `removeProjectCopies`, `removeAllProjectCopiesFor`, sign-out and a replaced session remove it (tests fail without the `removeProjectCopies` extension). The closed list is never saved.
+- **Poll (Q11)**: every 45 s while the page is visible, online and showing a SERVER answer (not a saved copy), one request at a time; `GET ...?status=open&known=<version>` answers `{unchanged:true, version}` or the whole list. The version is opaque: compared for equality only, never parsed. A failed or unbelievable poll changes nothing on screen; a poll that proves "Project not found" or "projects are off" restarts the full read, which does the removing. Becoming visible polls at once.
+- **Closed list (Q10)**: read on request, online only, paged (`page`, `limit` 200, "Show more"), held in memory, dropped with the session.
+- **Parsers** (`projectTaskReads.ts`): only the exact pinned shapes are believed (17 task keys, 4 assignee keys, day `YYYY-MM-DDT00:00:00.000Z` that exists on the calendar, time `HH:mm` only with a day, no deleted task, no other project's task, no duplicate ids or assignees, at most 500 open / 20 assignees). Anything else is treated as the server not answering.
+- **Due day and time (R1)**: shown as entered (`Due 2026-12-24 17:30`), never through a `Date`, never converted; the page says "Times are shown as entered. They are not converted to each member's time zone." when any task has a time.
+- **Contract**: `projectTasks.contract.test.ts` replays `halotasks-server/tests/contracts/projectTasks.json` through the real `apiClient` and proves the client constants equal it.
+
 ## Documentation System
 
 The main documentation index is:

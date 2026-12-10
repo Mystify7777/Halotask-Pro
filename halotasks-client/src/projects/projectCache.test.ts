@@ -232,3 +232,48 @@ describe('after an ownership transfer the saved copies stop saying owner', () =>
     expect(((await m.cache.readProjectCache('a', m.cache.projectKeys.detail('a', PID))) as { data: { role: string } }).data.role).toBe('owner');
   });
 });
+
+describe('the open task list copy (P5c)', () => {
+  const OTHER = 'b'.repeat(24);
+  it('has its own key naming the account and the project, never the personal tasks key', async () => {
+    const m = await load();
+    expect(m.cache.projectKeys.tasks('a', PID)).toBe(`project:a:${PID}:tasks`);
+    expect(m.cache.projectKeys.tasks('a', PID)).not.toBe('tasks');
+  });
+
+  it('leaving or losing a project removes its saved task list, and only that project\'s', async () => {
+    const m = await load();
+    m.signIn('a');
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.tasks('a', PID), { tasks: [], version: '2.1.0.0.0.0' });
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.tasks('a', OTHER), { tasks: [], version: '2.1.0.0.0.0' });
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.detail('a', PID), makeProject());
+    await m.cache.removeProjectCopies('a', PID);
+    expect(await allKeys(m)).toEqual([`project:a:${OTHER}:tasks`]);
+  });
+
+  it('sign-out, a replaced session and "projects are off" remove it', async () => {
+    const m = await load();
+    m.signIn('a');
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.tasks('a', PID), { tasks: [], version: 'v1' });
+    await m.cache.removeAllProjectCopiesFor('a');
+    expect(await allKeys(m)).toEqual([]);
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.tasks('a', PID), { tasks: [], version: 'v1' });
+    m.signOut();
+    await flush();
+    expect(await allKeys(m)).toEqual([]);
+    await m.db.offlineDb.set(`project:a:${PID}:tasks`, { accountId: 'a', savedAt: 'x', data: { tasks: [], version: 'v1' } });
+    m.signIn('b');
+    await flush();
+    expect(await allKeys(m)).toEqual([]);
+  });
+
+  it('is never read or written for another account', async () => {
+    const m = await load();
+    m.signIn('a');
+    await m.cache.writeProjectCache('a', m.cache.projectKeys.tasks('a', PID), { tasks: [], version: 'v1' });
+    m.signOut();
+    m.signIn('b');
+    expect(await m.cache.readProjectCache('b', m.cache.projectKeys.tasks('a', PID))).toBeNull();
+    expect(await m.cache.writeProjectCache('b', m.cache.projectKeys.tasks('a', PID), { tasks: [], version: 'v1' })).toBe(false);
+  });
+});

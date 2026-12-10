@@ -9,6 +9,7 @@ import LaunchProvider from './launch/LaunchProvider';
 import ProjectDetailPage from './projects/ProjectDetailPage';
 import ProjectLayout from './projects/ProjectLayout';
 import ProjectMembersPage from './projects/ProjectMembersPage';
+import ProjectTasksPage from './projects/ProjectTasksPage';
 import ProjectsListPage from './projects/ProjectsListPage';
 import DashboardPage from './pages/DashboardPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
@@ -105,6 +106,7 @@ export default function App() {
               <Route index element={<ProjectsListPage />} />
               <Route path=":projectId" element={<ProjectDetailPage />} />
               <Route path=":projectId/members" element={<ProjectMembersPage />} />
+              <Route path=":projectId/tasks" element={<ProjectTasksPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
