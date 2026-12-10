@@ -1,8 +1,9 @@
 import mongoose from 'mongoose';
 import ProjectTask from '../models/ProjectTask.model';
+import TaskAssignment from '../models/TaskAssignment.model';
 import { PROJECT_TASK_MARKER_WINDOW } from '../config/projectLimits';
 
-// The ONLY module that writes ProjectTask documents (P5a, Q13). tests/projects.structure.test.ts fails if any other file
+// The ONLY module that writes ProjectTask and TaskAssignment documents (P5a, P5b, Q13). tests/projects.structure.test.ts fails if any other file
 // creates or updates them. Two reasons for one place:
 //  - every committed change to an existing document increments `rev` in the SAME single-document write (R2), and this module
 //    adds that `$inc` itself, so no call site can forget it;
@@ -67,6 +68,47 @@ export const writeProjectTask = ({ projectId, taskId, marker, set, unset, requir
       ...(unset && Object.keys(unset).length > 0 ? { $unset: unset } : {}),
       // the marker rides the same write as the change, so they apply together or not at all
       $push: { appliedMutations: { $each: [marker], $slice: -PROJECT_TASK_MARKER_WINDOW } },
+      // R2: every committed change moves the version token
+      $inc: { rev: 1 },
+    },
+    { returnDocument: 'after', runValidators: true },
+  ).lean();
+
+// -- Assignments (P5b) ------------------------------------------------------------------------------------------------
+// Target-state operations: no mutation id and no marker (repeating one changes nothing). An assignment write touches ONLY its own
+// row (C2), never the task document, and moves only that row's `rev`.
+
+export type NewAssignment = {
+  _id: mongoose.Types.ObjectId;
+  projectId: string;
+  taskId: string;
+  userId: string;
+  assignedBy: string;
+};
+
+/** Adds an assignee (status todo, rev 0). A second row for the same (task, user) fails on the unique index. */
+export const insertAssignment = async (doc: NewAssignment): Promise<Record<string, unknown>> => {
+  const created = await TaskAssignment.create({ ...doc, status: 'todo', rev: 0 });
+  return created.toObject() as unknown as Record<string, unknown>;
+};
+
+export type AssignmentWrite = {
+  projectId: string;
+  taskId: string;
+  userId: string;
+  /** The state the write requires (for example `removedAt: null`): a row that changed meanwhile matches nothing. */
+  require: Record<string, unknown>;
+  set?: Record<string, unknown>;
+  unset?: Record<string, 1>;
+};
+
+/** One conditional single-document write of one assignment row. Returns the row after the change, or null when nothing matched. */
+export const writeAssignment = ({ projectId, taskId, userId, require, set, unset }: AssignmentWrite) =>
+  TaskAssignment.findOneAndUpdate(
+    { projectId, taskId, userId, ...require },
+    {
+      ...(set && Object.keys(set).length > 0 ? { $set: set } : {}),
+      ...(unset && Object.keys(unset).length > 0 ? { $unset: unset } : {}),
       // R2: every committed change moves the version token
       $inc: { rev: 1 },
     },

@@ -8,7 +8,7 @@ import {
   addInvite, addMember, addProject, addUser, nextId, ProjectDouble, ProjectInviteDouble, ProjectMemberDouble, resetStore,
   startSessionDouble, store, UserDouble, type Row,
 } from './helpers/projectDoubles';
-import { addTask, ProjectTaskDouble, resetTaskStore, taskStore } from './helpers/projectTaskDoubles';
+import { addAssignment, addTask, assignmentStore, ProjectTaskDouble, resetTaskStore, TaskAssignmentDouble, taskStore } from './helpers/projectTaskDoubles';
 import { TEST_JWT_SECRET as SECRET } from './testConfig';
 
 // Issue #70: /api/projects against the REAL app (flag on, requireAuth, limiter, middleware, controller, service) with
@@ -34,6 +34,7 @@ beforeAll(async () => {
   vi.doMock('../src/models/ProjectMember.model', () => ({ default: ProjectMemberDouble }));
   vi.doMock('../src/models/ProjectInvite.model', () => ({ default: ProjectInviteDouble }));
   vi.doMock('../src/models/ProjectTask.model', () => ({ default: ProjectTaskDouble }));
+  vi.doMock('../src/models/TaskAssignment.model', () => ({ default: TaskAssignmentDouble }));
   vi.doMock('../src/models/User.model', () => ({ default: UserDouble }));
   for (const model of ['Task', 'CompletionRecord', 'DayHistory']) vi.doMock(`../src/models/${model}.model`, () => ({ default: {} }));
   app = ((await import('../src/app.js')) as unknown as { default: Express }).default;
@@ -85,9 +86,9 @@ const WRITE_CALLS = [
   'Project.create', 'Project.findOneAndUpdate', 'ProjectMember.create', 'ProjectMember.updateOne', 'ProjectInvite.create',
   'ProjectInvite.findOneAndUpdate', 'ProjectInvite.updateOne', 'ProjectInvite.updateMany',
 ];
-const TASK_WRITE_CALLS = ['ProjectTask.create', 'ProjectTask.findOneAndUpdate'];
+const TASK_WRITE_CALLS = ['ProjectTask.create', 'ProjectTask.findOneAndUpdate', 'TaskAssignment.create', 'TaskAssignment.findOneAndUpdate'];
 const writes = () => [...store.calls.filter((entry) => WRITE_CALLS.includes(entry)), ...taskStore.calls.filter((entry) => TASK_WRITE_CALLS.includes(entry))];
-const snapshot = () => JSON.stringify([store.projects, store.members, store.invites, taskStore.tasks]);
+const snapshot = () => JSON.stringify([store.projects, store.members, store.invites, taskStore.tasks, assignmentStore.assignments]);
 
 // ── The isolation matrix ────────────────────────────────────────────────────────────────────────
 // Every route on the router must be listed in exactly one of the two tables (checked by introspection below).
@@ -121,16 +122,22 @@ const PROJECT_ROUTES: Array<{
   { method: 'post', path: '/:projectId/leave', conflict: 'OWNER_CANNOT_LEAVE', owner: { active: 409, archived: 409 }, member: { active: 204, archived: 204 } },
   { method: 'delete', path: '/:projectId/members/:userId', owner: { active: 204, archived: 409 }, member: { active: 403, archived: 403 } },
   { method: 'post', path: '/:projectId/transfer-ownership', body: (t) => ({ userId: t.otherId }), owner: { active: 204, archived: 409 }, member: { active: 403, archived: 403 } },
-  // Project tasks (P5a). A member may do every task action; restore carries the extra Owner-only rule (C1a), which the service
+  // Project tasks (P5a). A member may do every task action except that, once the task has an assignee who is not the member (the
+  // fixture assigns someone else, P5b), close and reopen are for the creator, an assignee or an Owner (D5.2: 403 here); restore carries the extra Owner-only rule (C1a), which the service
   // answers with 403 once the project is active (an archived project is refused first, with 409).
   { method: 'get', path: '/:projectId/tasks', owner: { active: 200, archived: 200 }, member: { active: 200, archived: 200 } },
   { method: 'post', path: '/:projectId/tasks', body: { mutationId: 'create-0001', title: 'New task' }, owner: { active: 201, archived: 409 }, member: { active: 201, archived: 409 } },
   { method: 'get', path: '/:projectId/tasks/:taskId', owner: { active: 200, archived: 200 }, member: { active: 200, archived: 200 } },
   { method: 'patch', path: '/:projectId/tasks/:taskId', body: { mutationId: 'patch-0001', title: 'Renamed' }, owner: { active: 200, archived: 409 }, member: { active: 200, archived: 409 } },
-  { method: 'post', path: '/:projectId/tasks/:taskId/close', body: { mutationId: 'close-0001' }, owner: { active: 200, archived: 409 }, member: { active: 200, archived: 409 } },
-  { method: 'post', path: '/:projectId/tasks/:taskId/reopen', body: { mutationId: 'reopen-0001' }, owner: { active: 200, archived: 409 }, member: { active: 200, archived: 409 } },
+  { method: 'post', path: '/:projectId/tasks/:taskId/close', body: { mutationId: 'close-0001' }, owner: { active: 200, archived: 409 }, member: { active: 403, archived: 409 } },
+  { method: 'post', path: '/:projectId/tasks/:taskId/reopen', body: { mutationId: 'reopen-0001' }, owner: { active: 200, archived: 409 }, member: { active: 403, archived: 409 } },
   { method: 'post', path: '/:projectId/tasks/:taskId/delete', body: { mutationId: 'delete-0001' }, owner: { active: 200, archived: 409 }, member: { active: 200, archived: 409 } },
   { method: 'post', path: '/:projectId/tasks/:taskId/restore', body: { mutationId: 'restore-0001' }, owner: { active: 200, archived: 409 }, member: { active: 403, archived: 409 } },
+  // Assignments (P5b). The fixture assigns the "other" member, so each call has a real row to act on. Any member may assign and
+  // unassign; changing an assignment's status is the assignee's own, or an Owner's: a member acting on another member's row is 403.
+  { method: 'put', path: '/:projectId/tasks/:taskId/assignees/:userId', owner: { active: 200, archived: 409 }, member: { active: 200, archived: 409 } },
+  { method: 'delete', path: '/:projectId/tasks/:taskId/assignees/:userId', owner: { active: 200, archived: 409 }, member: { active: 200, archived: 409 } },
+  { method: 'patch', path: '/:projectId/tasks/:taskId/assignees/:userId', body: { status: 'doing' }, owner: { active: 200, archived: 409 }, member: { active: 403, archived: 409 } },
 ];
 
 const urlFor = (path: string, id: string, targets: Targets = { otherId: nextId(), inviteId: nextId(), taskId: nextId() }) =>
@@ -187,6 +194,7 @@ describe.each(PROJECT_ROUTES)('isolation: $method $path', ({ method, path, body:
     const other = addUser('Other');
     addMember(target, other, 'member');
     const targets = { otherId: other._id as string, inviteId: addInvite(target, 'pending@x.test')._id as string, taskId: addTask(target._id, owner._id)._id as string };
+    addAssignment(target._id, targets.taskId, targets.otherId);
     body = bodyOf(routeBody, targets);
     return { owner, member, target, url: urlFor(path, target._id, targets) };
   };

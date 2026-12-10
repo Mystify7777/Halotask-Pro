@@ -1,0 +1,49 @@
+import { Schema, model } from 'mongoose';
+import { ASSIGNMENT_STATUSES } from '../utils/projectAssignmentValidators';
+
+/**
+ * Who a project task is assigned to (P5b, D5, Q8). One row per (task, user), kept for life: unassigning sets `removedAt`
+ * (soft, D12), assigning again revives the same row. Separate from ProjectTask on purpose: an assignment write touches only its
+ * own row, so it never takes part in the task's conflict check (C2). `userId` here is the ASSIGNEE; the row is reachable only
+ * through a project the caller is an active member of. Registered only when PROJECTS_ENABLED is "true".
+ *
+ * Writes: ONLY services/projectTaskWrites.ts creates or updates these documents (a structure test enforces it), and it adds
+ * `$inc: { rev: 1 }` to every update in the SAME single-document write (R2), so the list version token sees the change.
+ * A repeated target-state request that changes nothing writes nothing and does not move `rev`.
+ *
+ * Read-time rule (D5.5): an assignee is returned only while the row is not removed AND the user is an active member of the
+ * project now. Nothing is written when a member leaves or is removed.
+ */
+
+const assignmentSchema = new Schema(
+  {
+    // Denormalized so a later phase (My Work) can query by user without a join. Never changes.
+    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, immutable: true },
+    taskId: { type: Schema.Types.ObjectId, ref: 'ProjectTask', required: true, immutable: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
+    status: { type: String, enum: ASSIGNMENT_STATUSES, default: 'todo' },
+    /** Set when the status becomes done, cleared otherwise. */
+    doneAt: { type: Date },
+    /** Set when unassigned; absent while assigned. */
+    removedAt: { type: Date },
+    /** Who added (or last re-added) the assignee. */
+    assignedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    /** Incremented by every committed change, in the same write (R2). Never returned. */
+    rev: { type: Number, required: true, default: 0 },
+  },
+  { timestamps: true },
+);
+
+// One row per (task, user), enforced by the database: a concurrent double assign cannot create two.
+assignmentSchema.index({ taskId: 1, userId: 1 }, { unique: true });
+// Reading the assignees of a page of tasks.
+assignmentSchema.index({ projectId: 1, taskId: 1, removedAt: 1 });
+// The version token (R2): a covered per-project aggregate of count and sum of `rev`.
+assignmentSchema.index({ projectId: 1, rev: 1 });
+
+// Every write path but create and findOneAndUpdate is refused: the invariants above and the single write module depend on it.
+assignmentSchema.pre(['updateOne', 'updateMany', 'replaceOne', 'findOneAndReplace', 'findOneAndDelete', 'deleteOne', 'deleteMany', 'insertMany', 'bulkWrite'] as never, function () {
+  throw new Error('Task assignments are written only through services/projectTaskWrites.ts (create and findOneAndUpdate)');
+});
+
+export default model('TaskAssignment', assignmentSchema);

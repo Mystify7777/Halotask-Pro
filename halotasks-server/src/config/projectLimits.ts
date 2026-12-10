@@ -45,3 +45,12 @@ export const PROJECT_TASK_MAX_BASE_ATTEMPTS = 4;
 
 /** `mutationId`: chosen by the client, one per intended change, resent unchanged when the same change is retried. */
 export const MUTATION_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+
+// -- Project task assignments (P5b, D5, Q8) --------------------------------------------------------------------------
+
+/**
+ * The most ACTIVE assignees one task may have, counted over currently active members' rows (a removed member's leftover row
+ * does not count). Checked when an assignment is added or revived. An abuse bound, not a data invariant: concurrent requests
+ * can overshoot it, like the open-task limit.
+ */
+export const MAX_ACTIVE_ASSIGNEES = 20;

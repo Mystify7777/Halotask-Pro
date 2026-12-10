@@ -5,6 +5,7 @@ import Project from '../src/models/Project.model';
 import ProjectInvite from '../src/models/ProjectInvite.model';
 import ProjectMember from '../src/models/ProjectMember.model';
 import ProjectTask from '../src/models/ProjectTask.model';
+import TaskAssignment from '../src/models/TaskAssignment.model';
 
 // Issue #70: what can be checked without a database — the declared schemas and indexes, and the personal/project boundary
 // (D2) in the source. Enforcement of the unique index is in tests/projects.realmongo.test.ts.
@@ -17,22 +18,27 @@ const PROJECT_FILES = [
   'config/projectLimits.ts',
   'controllers/project.controller.ts',
   'controllers/projectMembership.controller.ts',
+  'controllers/projectAssignment.controller.ts',
   'controllers/projectTask.controller.ts',
   'middleware/projectAccess.middleware.ts',
   'models/ProjectInvite.model.ts',
   'models/Project.model.ts',
   'models/ProjectMember.model.ts',
   'models/ProjectTask.model.ts',
+  'models/TaskAssignment.model.ts',
   'routes/invitation.routes.ts',
   'routes/project.routes.ts',
   'services/membershipTransaction.ts',
   'services/projectInvites.ts',
   'services/projectMembership.ts',
   'services/projects.ts',
+  'services/projectAssignmentReads.ts',
+  'services/projectAssignments.ts',
   'services/projectTasks.ts',
   'services/projectTaskWrites.ts',
   'utils/projectPermissions.ts',
   'utils/projectValidators.ts',
+  'utils/projectAssignmentValidators.ts',
   'utils/projectTaskRules.ts',
   'utils/projectTaskValidators.ts',
   'utils/projectTaskVersion.ts',
@@ -49,7 +55,7 @@ const importsOf = (file: string) => [...fs.readFileSync(file, 'utf8').matchAll(/
 // if it is on a named allow-list that a second test pins to a literal, so it cannot grow silently.
 const PERSONAL_BANNED = /Task\.model|task\.controller|task\.routes|taskMutations|taskSync|taskCompletion|treeAward|treeRules|completionRecords|completionValidators|CompletionRecord|DayHistory|EmailDelivery|tree|completion|history|email|push|mcp/i;
 const SHARED_TASK_ALLOW_LIST = ['taskValidators', 'taskConflict', 'mutationFingerprint', 'calendarDate', 'requestBody', 'pagination'];
-const isProjectTaskModule = (target: string) => /(^|\/)(ProjectTask\.model|projectTasks|projectTask[A-Z]\w*|projectTask\.controller)$/.test(target.replace(/\.js$/, ''));
+const isProjectTaskModule = (target: string) => /(^|\/)(ProjectTask\.model|TaskAssignment\.model|projectTasks|projectTask[A-Z]\w*|projectTask\.controller)$/.test(target.replace(/\.js$/, ''));
 const baseName = (target: string) => target.replace(/\.js$/, '').split('/').pop() as string;
 
 describe('personal / project boundary', () => {
@@ -81,7 +87,7 @@ describe('personal / project boundary', () => {
   });
 
   it('outside the project files, only app.ts refers to project code, and only through the lazy router load', () => {
-    const projectModule = /Project(Member|Invite|Task)?\.model|services\/(projects|projectInvites|projectMembership|membershipTransaction|projectTasks|projectTaskWrites)|(project|invitation)\.routes|(project|projectMembership|projectTask)\.controller|projectAccess|projectPermissions|projectValidators|projectTask(Rules|Version|Validators)|projectLimits|inviteToken|invitationMessage/;
+    const projectModule = /Project(Member|Invite|Task)?\.model|TaskAssignment\.model|services\/(projects|projectInvites|projectMembership|membershipTransaction|projectTasks|projectTaskWrites|projectAssignments|projectAssignmentReads)|(project|invitation)\.routes|(project|projectMembership|projectTask|projectAssignment)\.controller|projectAccess|projectPermissions|projectValidators|projectAssignmentValidators|projectTask(Rules|Version|Validators)|projectLimits|inviteToken|invitationMessage/;
     const offenders = listFiles(src)
       .map((file) => path.relative(src, file).split(path.sep).join('/'))
       .filter((file) => !PROJECT_FILES.includes(file))
@@ -241,5 +247,126 @@ describe('one write module (Q13, R2)', () => {
     const text = code('controllers/projectTask.controller.ts');
     expect(text).not.toMatch(/req\.(body|query|params)\.userId/);
     expect(text).toMatch(/req\.user\.id/);
+  });
+});
+
+// -- P5b: task assignments ------------------------------------------------------------------------------------------------
+
+/** The text of the call that starts at `from` (the index of its opening parenthesis), parentheses balanced. */
+const callText = (text: string, from: number) => {
+  let depth = 0;
+  for (let i = from; i < text.length; i += 1) {
+    if (text[i] === '(') depth += 1;
+    if (text[i] === ')' && (depth -= 1) === 0) return text.slice(from, i + 1);
+  }
+  return text.slice(from);
+};
+
+describe('TaskAssignment schema (D5, Q8, R2)', () => {
+  const declared = TaskAssignment.schema.indexes();
+
+  it('has exactly these fields; the row names the assignee in `userId` and carries no activity, notification or task data', () => {
+    expect(Object.keys(TaskAssignment.schema.paths).sort()).toEqual([
+      '__v', '_id', 'assignedBy', 'createdAt', 'doneAt', 'projectId', 'removedAt', 'rev', 'status', 'taskId', 'updatedAt', 'userId',
+    ]);
+  });
+
+  it('declares unique (taskId, userId), the read index and the (projectId, rev) token index; nothing else is unique', () => {
+    expect(declared).toContainEqual([{ taskId: 1, userId: 1 }, expect.objectContaining({ unique: true })]);
+    expect(declared).toContainEqual([{ projectId: 1, taskId: 1, removedAt: 1 }, expect.any(Object)]);
+    expect(declared).toContainEqual([{ projectId: 1, rev: 1 }, expect.any(Object)]);
+    expect(declared.filter(([, options]) => options?.unique)).toHaveLength(1);
+  });
+
+  it('ids are immutable, status is todo/doing/done defaulting to todo, rev defaults to 0', () => {
+    const paths = TaskAssignment.schema.paths as Record<string, { options: Record<string, unknown> }>;
+    for (const field of ['projectId', 'taskId', 'userId']) expect(paths[field].options.immutable).toBe(true);
+    expect(paths.status.options.enum).toEqual(['todo', 'doing', 'done']);
+    const row = new TaskAssignment({ projectId: ID, taskId: ID, userId: OTHER, assignedBy: OTHER });
+    expect([row.status, row.rev]).toEqual(['todo', 0]);
+  });
+
+  it('the model refuses every write path but create and findOneAndUpdate', async () => {
+    await expect(TaskAssignment.updateOne({ _id: ID }, { $set: { status: 'done' } }).exec()).rejects.toThrow(/only through services\/projectTaskWrites/);
+    await expect(TaskAssignment.deleteMany({}).exec()).rejects.toThrow(/only through services\/projectTaskWrites/);
+    await expect(TaskAssignment.bulkWrite([] as never)).rejects.toThrow(/only through services\/projectTaskWrites/);
+  });
+});
+
+describe('one write module covers assignments too (Q13, R2)', () => {
+  const importers = listFiles(src)
+    .map((file) => path.relative(src, file).split(path.sep).join('/'))
+    .filter((file) => importsOf(path.join(src, file)).some((target) => /TaskAssignment\.model$/.test(target)));
+
+  it('only the assignment reader and the write module import the TaskAssignment model', () => {
+    expect(importers.sort()).toEqual(['services/projectAssignmentReads.ts', 'services/projectTaskWrites.ts']);
+  });
+
+  it('no file but services/projectTaskWrites.ts creates, updates or removes a TaskAssignment', () => {
+    const write = /\b(TaskAssignment\s*\.\s*(create|insertMany|bulkWrite|updateOne|updateMany|replaceOne|findOneAndUpdate|findOneAndReplace|findOneAndDelete|deleteOne|deleteMany|bulkSave)|new\s+TaskAssignment)\b|\.save\s*\(/;
+    for (const file of importers.filter((f) => f !== 'services/projectTaskWrites.ts')) expect([file, write.test(code(file))]).toEqual([file, false]);
+    expect(write.test(code('services/projectTaskWrites.ts'))).toBe(true);
+  });
+
+  it('the write module has exactly one assignment update call and it carries `$inc: { rev: 1 }`; every update in the module does', () => {
+    const text = code('services/projectTaskWrites.ts');
+    expect(text.match(/TaskAssignment\s*\.\s*findOneAndUpdate/g)).toHaveLength(1);
+    expect(text.match(/\$inc:\s*\{\s*rev:\s*1\s*\}/g)).toHaveLength(2); // one per model: every findOneAndUpdate has its own
+    const assignmentUpdate = callText(text, text.indexOf('TaskAssignment.findOneAndUpdate') + 'TaskAssignment.findOneAndUpdate'.length);
+    expect(assignmentUpdate).toMatch(/\$inc:\s*\{\s*rev:\s*1\s*\}/);
+    expect(assignmentUpdate).toMatch(/projectId,\s*taskId,\s*userId/); // the filter always names the project, the task and the user
+  });
+
+  it('an assignment write never touches the task document: the assignment service imports no write function for tasks', () => {
+    const text = code('services/projectAssignments.ts');
+    expect(text).not.toMatch(/writeProjectTask|insertProjectTask/);
+    expect(text).toMatch(/writeAssignment/);
+  });
+
+  it('the assignment files hold no activity, outbox, notification, Growth or completion code (P6 and later)', () => {
+    for (const file of PROJECT_FILES.filter((f) => /Assignment/.test(f))) {
+      expect([file, /outbox|activity|notif|award|growth|CompletionRecord|DayHistory/i.test(code(file))]).toEqual([file, false]);
+    }
+  });
+
+  it('the assignment routes ask for the right actions: task.assign to add or remove, assignment.update-own to change a status', () => {
+    const routes = code('routes/project.routes.ts');
+    expect(routes).toMatch(/router\.put\('\/:projectId\/tasks\/:taskId\/assignees\/:userId', requireProjectAccess\('task\.assign'\)/);
+    expect(routes).toMatch(/router\.delete\('\/:projectId\/tasks\/:taskId\/assignees\/:userId', requireProjectAccess\('task\.assign'\)/);
+    expect(routes).toMatch(/router\.patch\('\/:projectId\/tasks\/:taskId\/assignees\/:userId', requireProjectAccess\('assignment\.update-own'\)/);
+  });
+
+  it('the assignment controller takes the actor from the token and the assignee only from the URL, never from a body or query', () => {
+    const text = code('controllers/projectAssignment.controller.ts');
+    expect(text).not.toMatch(/req\.(body|query)\.userId/);
+    expect(text).toMatch(/req\.user\.id/);
+    expect(text).toMatch(/req\.params\.userId/);
+  });
+});
+
+// The version token (R2) relies on Project.membershipRevision moving with every membership change, because a member who leaves
+// removes their assignee entries from every task without any assignment being written. Every membership write runs in the
+// transaction that holds the project lock (the first operation of which bumps the revision), so the writes must carry the session.
+describe('membership writes run under the project lock (R2)', () => {
+  const memberWrite = /ProjectMember\s*\.\s*(create|insertMany|bulkWrite|updateOne|updateMany|replaceOne|findOneAndUpdate|findOneAndReplace|findOneAndDelete|deleteOne|deleteMany)\s*\(/g;
+  const sitesIn = (file: string) => {
+    const text = code(file);
+    return [...text.matchAll(memberWrite)].map((m) => ({ name: m[1], call: callText(text, (m.index as number) + m[0].length - 1) }));
+  };
+  const files = listFiles(src).map((file) => path.relative(src, file).split(path.sep).join('/')).filter((f) => !f.startsWith('models/'));
+
+  it('only services/projectMembership.ts (inside withProjectLock, with the session) and createProject (a project nobody else can see yet) write ProjectMember', () => {
+    const writers = files.filter((file) => sitesIn(file).length > 0).sort();
+    expect(writers).toEqual(['services/projectMembership.ts', 'services/projects.ts']);
+    const created = sitesIn('services/projects.ts');
+    expect(created.map((site) => site.name)).toEqual(['create']);
+    expect(code('services/projects.ts')).toMatch(/export async function createProject[\s\S]*ProjectMember\.create/);
+  });
+
+  it('every ProjectMember write in projectMembership.ts passes the transaction session, and the file starts its work in withProjectLock', () => {
+    const sites = sitesIn('services/projectMembership.ts');
+    expect(sites.length).toBeGreaterThanOrEqual(4);
+    for (const site of sites) expect([site.name, /\bsession\b/.test(site.call)]).toEqual([site.name, true]);
+    expect(code('services/projectMembership.ts').match(/withProjectLock\(/g)!.length).toBeGreaterThanOrEqual(4);
   });
 });

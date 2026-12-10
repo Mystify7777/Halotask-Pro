@@ -15,15 +15,16 @@ import {
 } from '../utils/projectTaskValidators';
 import { TASK_FIELD_CONFLICT, evaluateBase, type BaseValues, type Verdict } from '../utils/taskConflict';
 import { TASK_DUE_DATE_REMOVED } from '../utils/taskValidators';
+import { activeAssigneeIds, aggregateAssignments, loadAssignees, type AssigneeView } from './projectAssignmentReads';
 import { insertProjectTask, writeProjectTask, type TaskMarker } from './projectTaskWrites';
 
-// The project task domain service (P5a). Like services/projects.ts it does NOT authorize the caller as a member of the
+// The project task domain service (P5a; assignees on every view and in the close rule, P5b). Like services/projects.ts it does NOT authorize the caller as a member of the
 // project (the middleware did, for this request); it does apply the rules about one task (utils/projectTaskRules.ts).
 // It returns `{ status, body }`, the HTTP answer. It never imports personal task code (D2): the project equivalents of the
 // personal constants are defined here and in config/projectLimits.ts.
 
 export type ServiceResult = { status: number; body: Record<string, unknown>; replayed?: boolean };
-const reply = (status: number, body: Record<string, unknown>): ServiceResult => ({ status, body });
+export const reply = (status: number, body: Record<string, unknown>): ServiceResult => ({ status, body });
 
 export const TASK_NOT_FOUND = { message: 'Task not found' };
 export const MUTATION_ID_REUSED = 'MUTATION_ID_REUSED';
@@ -36,13 +37,13 @@ const BUSY_MESSAGE = 'The task kept changing while this update was checked; noth
 
 export type TaskContext = { userId: string; role: ProjectRole; projectId: string; membershipRevision: number };
 
-type Row = Record<string, any>;
-const OBJECT_ID = /^[a-f0-9]{24}$/i;
-const isTaskId = (id: unknown): id is string => typeof id === 'string' && OBJECT_ID.test(id);
+export type Row = Record<string, any>;
+export const OBJECT_ID = /^[a-f0-9]{24}$/i;
+export const isTaskId = (id: unknown): id is string => typeof id === 'string' && OBJECT_ID.test(id);
 const text = (value: unknown) => (value == null ? null : String(value));
 
 /** The response shape of a task. Explicit fields only: markers, `rev` and the create fingerprint never leave the server. */
-export const toTaskView = (task: Row) => ({
+export const toTaskView = (task: Row, assignees: AssigneeView[] = []) => ({
   id: String(task._id),
   projectId: String(task.projectId),
   title: task.title,
@@ -59,12 +60,17 @@ export const toTaskView = (task: Row) => ({
   createdBy: String(task.createdBy),
   createdAt: task.createdAt,
   updatedAt: task.updatedAt,
+  // P5b: the assignees who are still active members (read-time rule, D5.5); [] when nobody is assigned
+  assignees,
 });
+
+/** A task view with its assignees read now. */
+export const viewOf = async (ctx: TaskContext, task: Row) => toTaskView(task, (await loadAssignees(ctx.projectId, [String(task._id)])).get(String(task._id)) ?? []);
 
 const isMongooseInputError = (error: unknown): boolean => error instanceof mongoose.Error.ValidationError || error instanceof mongoose.Error.CastError;
 
 // A Mongoose validation/cast error the explicit checks did not anticipate is a 400, not a 500. Genuine errors rethrow.
-const guarded = async (run: () => Promise<ServiceResult>): Promise<ServiceResult> => {
+export const guarded = async (run: () => Promise<ServiceResult>): Promise<ServiceResult> => {
   try {
     return await run();
   } catch (error) {
@@ -80,7 +86,7 @@ const isDuplicateKeyError = (error: unknown): boolean => (error as { code?: unkn
 
 // -- Reads ------------------------------------------------------------------------------------------------------------
 
-const readTask = (ctx: TaskContext, taskId: string, withMarkers = false): Promise<Row | null> => {
+export const readTask = (ctx: TaskContext, taskId: string, withMarkers = false): Promise<Row | null> => {
   const query = ProjectTask.findOne({ _id: taskId, projectId: ctx.projectId });
   return (withMarkers ? query.select('+appliedMutations') : query).lean() as unknown as Promise<Row | null>;
 };
@@ -94,15 +100,28 @@ const markerOf = (task: Row, id: string, userId: string): TaskMarker | undefined
   Array.isArray(task.appliedMutations) ? task.appliedMutations.find((row: Row) => row.id === id && String(row.by) === userId) : undefined;
 
 /**
- * The version token (R2): membership revision, task count and the sum of `rev`. Computed BEFORE the list is read and
+ * The version token (R2): membership revision, then count and sum of `rev` for tasks and for assignments. Computed BEFORE the list is read and
  * returned as it was then (see utils/projectTaskVersion.ts).
  */
-const computeVersion = async (ctx: TaskContext): Promise<string> => {
+export const computeVersion = async (ctx: TaskContext): Promise<string> => {
   const [group] = (await ProjectTask.aggregate([
     { $match: { projectId: new mongoose.Types.ObjectId(ctx.projectId) } },
     { $group: { _id: null, count: { $sum: 1 }, revSum: { $sum: '$rev' } } },
   ])) as Array<{ count: number; revSum: number }>;
-  return formatTaskVersion({ membershipRevision: ctx.membershipRevision, count: group?.count ?? 0, revSum: group?.revSum ?? 0 });
+  const assignments = await aggregateAssignments(ctx.projectId);
+  return formatTaskVersion({
+    membershipRevision: ctx.membershipRevision,
+    taskCount: group?.count ?? 0,
+    taskRevSum: group?.revSum ?? 0,
+    assignmentCount: assignments.count,
+    assignmentRevSum: assignments.revSum,
+  });
+};
+
+/** Task views for a list: one assignee read for the whole page. */
+const withAssignees = async (ctx: TaskContext, tasks: Row[]) => {
+  const assignees = await loadAssignees(ctx.projectId, tasks.map((task) => String(task._id)));
+  return tasks.map((task) => toTaskView(task, assignees.get(String(task._id)) ?? []));
 };
 
 export const listTasks = (ctx: TaskContext, query: TaskListQuery): Promise<ServiceResult> =>
@@ -111,7 +130,7 @@ export const listTasks = (ctx: TaskContext, query: TaskListQuery): Promise<Servi
       const version = await computeVersion(ctx); // BEFORE the list: a write in between costs one extra refetch, never a missed one
       if (query.known === version) return reply(200, { unchanged: true, version });
       const tasks = (await ProjectTask.find({ projectId: ctx.projectId, status: 'open', deletedAt: null }).sort({ createdAt: -1, _id: -1 }).lean()) as unknown as Row[];
-      return reply(200, { tasks: tasks.map(toTaskView), version });
+      return reply(200, { tasks: await withAssignees(ctx, tasks), version });
     }
 
     if (query.status === 'deleted' && !maySeeDeletedTasks(ctx)) return reply(403, PROJECT_FORBIDDEN);
@@ -121,7 +140,7 @@ export const listTasks = (ctx: TaskContext, query: TaskListQuery): Promise<Servi
       ProjectTask.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean() as unknown as Promise<Row[]>,
       ProjectTask.countDocuments(filter) as unknown as Promise<number>,
     ]);
-    return reply(200, { tasks: tasks.map(toTaskView), page, limit, total, hasMore: skip + tasks.length < total });
+    return reply(200, { tasks: await withAssignees(ctx, tasks), page, limit, total, hasMore: skip + tasks.length < total });
   });
 
 export const getTask = (ctx: TaskContext, taskId: unknown): Promise<ServiceResult> =>
@@ -129,14 +148,14 @@ export const getTask = (ctx: TaskContext, taskId: unknown): Promise<ServiceResul
     if (!isTaskId(taskId)) return reply(404, TASK_NOT_FOUND);
     const task = await readTask(ctx, taskId);
     if (!task || (isDeleted(task) && !maySeeDeletedTasks(ctx))) return reply(404, TASK_NOT_FOUND);
-    return reply(200, { task: toTaskView(task) });
+    return reply(200, { task: await viewOf(ctx, task) });
   });
 
 // -- Replays ----------------------------------------------------------------------------------------------------------
 
 /** The answer for a mutation id the task already holds: a replay (same change) or a reuse (a different one). */
-const answerForMarker = (task: Row, marker: TaskMarker, fp: string): ServiceResult =>
-  marker.fp !== fp ? reply(409, { message: REUSED_MESSAGE, code: MUTATION_ID_REUSED }) : { ...reply(200, { task: toTaskView(task) }), replayed: true };
+const answerForMarker = async (ctx: TaskContext, task: Row, marker: TaskMarker, fp: string): Promise<ServiceResult> =>
+  marker.fp !== fp ? reply(409, { message: REUSED_MESSAGE, code: MUTATION_ID_REUSED }) : { ...reply(200, { task: await viewOf(ctx, task) }), replayed: true };
 
 const iso = (value: Date | undefined) => (value ? value.toISOString() : null);
 const fieldsForFingerprint = (fields: ProjectTaskFields) => ({
@@ -171,7 +190,7 @@ export const createTask = (ctx: TaskContext, input: CreateTaskInput): Promise<Se
     const answerExisting = async (): Promise<ServiceResult | null> => {
       const existing = (await ProjectTask.findOne({ projectId: ctx.projectId, createdBy: ctx.userId, createMutationId: mutationId }).lean()) as unknown as Row | null;
       if (!existing) return null;
-      return existing.createFp !== fp ? reply(409, { message: REUSED_MESSAGE, code: MUTATION_ID_REUSED }) : { ...reply(200, { task: toTaskView(existing) }), replayed: true };
+      return existing.createFp !== fp ? reply(409, { message: REUSED_MESSAGE, code: MUTATION_ID_REUSED }) : { ...reply(200, { task: await viewOf(ctx, existing) }), replayed: true };
     };
     const first = await answerExisting();
     if (first) return first;
@@ -192,7 +211,7 @@ export const createTask = (ctx: TaskContext, input: CreateTaskInput): Promise<Se
         ...(fields.dueDate ? { dueDate: fields.dueDate } : {}),
         ...(fields.dueTime ? { dueTime: fields.dueTime } : {}),
       });
-      return reply(201, { task: toTaskView(created as Row) });
+      return reply(201, { task: toTaskView(created as Row) }); // nobody is assigned to a new task
     } catch (error) {
       // Two requests with the same id raced: the unique index let one insert win. The other is a retry of it.
       if (isDuplicateKeyError(error)) {
@@ -216,8 +235,8 @@ export const updateTask = (ctx: TaskContext, taskId: unknown, input: UpdateTaskI
       const current = await readTask(ctx, taskId, true);
       if (!current || isDeleted(current)) return reply(404, TASK_NOT_FOUND);
       const prior = markerOf(current, mutationId, ctx.userId);
-      if (prior) return answerForMarker(current, prior, fp);
-      if (!mayEditTask(ctx, { createdBy: String(current.createdBy), assigneeIds: [] })) return reply(403, PROJECT_FORBIDDEN);
+      if (prior) return answerForMarker(ctx, current, prior, fp);
+      if (!mayEditTask(ctx, { createdBy: String(current.createdBy), assigneeIds: [] /* not used by this rule */ })) return reply(403, PROJECT_FORBIDDEN);
 
       // Conflict check (#62, opt-in: only an edit that carries `base`). After the replay check, so an applied edit still
       // answers as a replay however the field has changed since. A conflict writes nothing and leaves no marker.
@@ -225,7 +244,7 @@ export const updateTask = (ctx: TaskContext, taskId: unknown, input: UpdateTaskI
       if (base) {
         verdict = evaluateBase(current, base, fields);
         if (verdict.conflicts.length > 0) {
-          return reply(409, { message: CONFLICT_MESSAGE, code: TASK_FIELD_CONFLICT, conflicts: verdict.conflicts, task: toTaskView(current) });
+          return reply(409, { message: CONFLICT_MESSAGE, code: TASK_FIELD_CONFLICT, conflicts: verdict.conflicts, task: await viewOf(ctx, current) });
         }
       }
 
@@ -256,13 +275,13 @@ export const updateTask = (ctx: TaskContext, taskId: unknown, input: UpdateTaskI
         require: { deletedAt: null, ...(relyOnStoredDueDate ? { dueDate: { $exists: true, $ne: null } } : {}) },
         and: verdict ? verdict.clauses : undefined,
       })) as Row | null;
-      if (written) return reply(200, { task: toTaskView(written) });
+      if (written) return reply(200, { task: await viewOf(ctx, written) });
 
       // A miss: the task is gone or deleted, this mutation was applied meanwhile, or a pinned field changed after it was read.
       const latest = await readTask(ctx, taskId, true);
       if (!latest || isDeleted(latest)) return reply(404, TASK_NOT_FOUND);
       const applied = markerOf(latest, mutationId, ctx.userId);
-      if (applied) return answerForMarker(latest, applied, fp);
+      if (applied) return answerForMarker(ctx, latest, applied, fp);
       if (relyOnStoredDueDate && latest.dueDate == null) {
         return reply(409, { message: 'Task changed while it was being updated; reload and try again', code: TASK_DUE_DATE_REMOVED });
       }
@@ -285,9 +304,10 @@ export const changeTaskStatus = (ctx: TaskContext, taskId: unknown, mutationId: 
       const current = await readTask(ctx, taskId, true);
       if (!current || isDeleted(current)) return reply(404, TASK_NOT_FOUND);
       const prior = markerOf(current, mutationId, ctx.userId);
-      if (prior) return answerForMarker(current, prior, fp);
-      // P5a has no assignments: nobody is assigned, so any member may (utils/projectTaskRules.ts).
-      if (!mayCloseTask(ctx, { createdBy: String(current.createdBy), assigneeIds: [] })) return reply(403, PROJECT_FORBIDDEN);
+      if (prior) return answerForMarker(ctx, current, prior, fp);
+      // D5.2: the creator, a current assignee, an Owner, or any member while nobody is assigned (utils/projectTaskRules.ts). The
+      // assignees are read with the task; an assignment that changes between this read and the write is not re-checked (Q9: a window of one request).
+      if (!mayCloseTask(ctx, { createdBy: String(current.createdBy), assigneeIds: await activeAssigneeIds(ctx.projectId, taskId) })) return reply(403, PROJECT_FORBIDDEN);
       // Already in the wanted state: a successful no-op. It is RECORDED like any other mutation (marker + rev, no business
       // field), so the same id stays a replay even after the task's state changes again.
       const noop = current.status === target;
@@ -300,7 +320,7 @@ export const changeTaskStatus = (ctx: TaskContext, taskId: unknown, mutationId: 
         ...(noop ? {} : target === 'closed' ? { set: { status: 'closed', closedAt: now, closedBy: ctx.userId } } : { set: { status: 'open' }, unset: { closedAt: 1, closedBy: 1 } }),
         require: { status: noop ? target : from, deletedAt: null },
       })) as Row | null;
-      if (written) return reply(200, { task: toTaskView(written) });
+      if (written) return reply(200, { task: await viewOf(ctx, written) });
       // A miss: gone or deleted (404), this mutation recorded meanwhile (replay), or the status changed after the read (the
       // fresh read at the top decides again: a no-op that another request produced is recorded, not skipped).
     }
@@ -320,9 +340,9 @@ export const deleteTask = (ctx: TaskContext, taskId: unknown, mutationId: string
       if (!current) return reply(404, TASK_NOT_FOUND);
       // A retry of the delete that was applied answers with the deleted task; any other request for a deleted task is "not found".
       const prior = markerOf(current, mutationId, ctx.userId);
-      if (prior) return answerForMarker(current, prior, fp);
+      if (prior) return answerForMarker(ctx, current, prior, fp);
       if (isDeleted(current)) return reply(404, TASK_NOT_FOUND);
-      if (!mayDeleteTask(ctx, { createdBy: String(current.createdBy), assigneeIds: [] })) return reply(403, PROJECT_FORBIDDEN);
+      if (!mayDeleteTask(ctx, { createdBy: String(current.createdBy), assigneeIds: [] /* not used by this rule */ })) return reply(403, PROJECT_FORBIDDEN);
 
       const written = (await writeProjectTask({
         projectId: ctx.projectId,
@@ -331,12 +351,12 @@ export const deleteTask = (ctx: TaskContext, taskId: unknown, mutationId: string
         set: { deletedAt: new Date(), deletedBy: ctx.userId },
         require: { deletedAt: null },
       })) as Row | null;
-      if (written) return reply(200, { task: toTaskView(written) });
+      if (written) return reply(200, { task: await viewOf(ctx, written) });
 
       const latest = await readTask(ctx, taskId, true);
       if (!latest) return reply(404, TASK_NOT_FOUND);
       const applied = markerOf(latest, mutationId, ctx.userId);
-      if (applied) return answerForMarker(latest, applied, fp);
+      if (applied) return answerForMarker(ctx, latest, applied, fp);
       if (isDeleted(latest)) return reply(404, TASK_NOT_FOUND);
     }
     return reply(503, { message: BUSY_MESSAGE, code: TASK_BUSY });
@@ -354,7 +374,7 @@ export const restoreTask = (ctx: TaskContext, taskId: unknown, mutationId: strin
       const current = await readTask(ctx, taskId, true);
       if (!current) return reply(404, TASK_NOT_FOUND);
       const prior = markerOf(current, mutationId, ctx.userId);
-      if (prior) return answerForMarker(current, prior, fp);
+      if (prior) return answerForMarker(ctx, current, prior, fp);
       // Not deleted: already restored, a successful no-op that is recorded like any other mutation (marker + rev only).
       const noop = !isDeleted(current);
       if (!noop && current.status === 'open' && (await countOpen(ctx)) >= MAX_OPEN_PROJECT_TASKS) return reply(409, { code: PROJECT_TASK_LIMIT_REACHED, message: LIMIT_MESSAGE });
@@ -366,7 +386,7 @@ export const restoreTask = (ctx: TaskContext, taskId: unknown, mutationId: strin
         ...(noop ? {} : { unset: { deletedAt: 1, deletedBy: 1 } }),
         require: { deletedAt: noop ? null : { $ne: null } },
       })) as Row | null;
-      if (written) return reply(200, { task: toTaskView(written) });
+      if (written) return reply(200, { task: await viewOf(ctx, written) });
       // A miss: gone (404), recorded meanwhile (replay), or the deletion state changed after the read: read again.
     }
     return reply(503, { message: BUSY_MESSAGE, code: TASK_BUSY });

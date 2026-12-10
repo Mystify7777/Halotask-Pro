@@ -7,7 +7,7 @@ import type { ProjectRole } from './projectPermissions';
 export type TaskActor = { userId: string; role: ProjectRole };
 export type TaskFacts = {
   createdBy: string;
-  /** The user ids currently assigned to the task and still active members. P5a has no assignments, so callers pass []. */
+  /** The user ids currently assigned to the task and still active members (P5b). */
   assigneeIds: readonly string[];
 };
 
@@ -26,3 +26,9 @@ export const mayRestoreTask = (actor: TaskActor): boolean => actor.role === 'own
 
 /** Seeing deleted tasks (the `status=deleted` list and a deleted task by id): Owner only, with restore. */
 export const maySeeDeletedTasks = mayRestoreTask;
+
+/** Assign and unassign (`task.assign`, D5.1): any member, to or from any active member. */
+export const mayAssign = (_actor: TaskActor): boolean => true;
+
+/** Change an assignment's status (`assignment.update-own`, D5.3): the assignee for their own row, or an Owner for any row. */
+export const mayChangeAssignmentStatus = (actor: TaskActor, assigneeId: string): boolean => actor.role === 'owner' || actor.userId === assigneeId;

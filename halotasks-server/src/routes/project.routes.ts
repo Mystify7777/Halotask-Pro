@@ -16,6 +16,7 @@ import {
   revokeInvitation,
   transferOwnership,
 } from '../controllers/projectMembership.controller';
+import { assignProjectTaskUser, unassignProjectTaskUser, updateProjectAssignment } from '../controllers/projectAssignment.controller';
 import {
   closeProjectTask,
   createProjectTask,
@@ -70,6 +71,13 @@ router.post('/:projectId/tasks/:taskId/close', requireProjectAccess('task.close'
 router.post('/:projectId/tasks/:taskId/reopen', requireProjectAccess('task.close'), projectTaskWriteLimiter, withProject(reopenProjectTask));
 router.post('/:projectId/tasks/:taskId/delete', requireProjectAccess('task.delete'), projectTaskWriteLimiter, withProject(deleteProjectTask));
 router.post('/:projectId/tasks/:taskId/restore', requireProjectAccess('task.delete'), projectTaskWriteLimiter, withProject(restoreProjectTask));
+
+// Assignments (P5b): target-state operations on one (task, user) pair, so no mutation id. Assigning and unassigning ask for
+// `task.assign`; changing an assignment's status asks for `assignment.update-own` and the service adds the "own row, or Owner"
+// rule (D5.3). The limiter runs after the permission check, like every task write.
+router.put('/:projectId/tasks/:taskId/assignees/:userId', requireProjectAccess('task.assign'), projectTaskWriteLimiter, withProject(assignProjectTaskUser));
+router.delete('/:projectId/tasks/:taskId/assignees/:userId', requireProjectAccess('task.assign'), projectTaskWriteLimiter, withProject(unassignProjectTaskUser));
+router.patch('/:projectId/tasks/:taskId/assignees/:userId', requireProjectAccess('assignment.update-own'), projectTaskWriteLimiter, withProject(updateProjectAssignment));
 
 // A :projectId that is not valid percent-encoding ("%ff") fails while the router decodes it, before any route runs. It is a
 // malformed id like any other, so it gets the same 404 (requireAuth has already run: anonymous callers get 401).

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { mayCloseTask, mayDeleteTask, mayEditTask, mayRestoreTask, maySeeDeletedTasks } from '../src/utils/projectTaskRules';
+import { mayAssign, mayChangeAssignmentStatus, mayCloseTask, mayDeleteTask, mayEditTask, mayRestoreTask, maySeeDeletedTasks } from '../src/utils/projectTaskRules';
 import { formatTaskVersion } from '../src/utils/projectTaskVersion';
 import { parseCreateTask, parseMutationOnly, parseTaskListQuery, parseUpdateTask } from '../src/utils/projectTaskValidators';
+import { NO_BODY_MESSAGE, parseAssignmentStatus, parseNoBody } from '../src/utils/projectAssignmentValidators';
 import { can, PROJECT_ACTIONS } from '../src/utils/projectPermissions';
 
-// P5a: the pure parts. Rules (Q6, D5.2, C1a), the version token (R2) and the strict validators.
+// P5a, P5b: the pure parts. Rules (Q6, D5.2, C1a), the version token (R2) and the strict validators.
 
 const owner = { userId: 'o1', role: 'owner' } as const;
 const member = { userId: 'm1', role: 'member' } as const;
@@ -43,32 +44,49 @@ describe('per-task rules', () => {
 });
 
 describe('version token', () => {
-  it('is an opaque dotted string of non-negative integers with a prefix', () => {
-    expect(formatTaskVersion({ membershipRevision: 3, count: 4, revSum: 9 })).toBe('1.3.4.9');
-    expect(formatTaskVersion({ membershipRevision: 0, count: 0, revSum: 0 })).toBe('1.0.0.0');
+  const parts = (over: Partial<Parameters<typeof formatTaskVersion>[0]> = {}) => ({ membershipRevision: 0, taskCount: 0, taskRevSum: 0, assignmentCount: 0, assignmentRevSum: 0, ...over });
+
+  it('is an opaque dotted string of five non-negative integers with a prefix', () => {
+    expect(formatTaskVersion({ membershipRevision: 3, taskCount: 4, taskRevSum: 9, assignmentCount: 2, assignmentRevSum: 5 })).toBe('2.3.4.9.2.5');
+    expect(formatTaskVersion(parts())).toBe('2.0.0.0.0.0');
   });
 
-  it('refuses anything that is not a non-negative safe integer', () => {
+  it('refuses anything that is not a non-negative safe integer, in each of the five places', () => {
     for (const bad of [-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
-      expect(() => formatTaskVersion({ membershipRevision: bad, count: 0, revSum: 0 })).toThrow();
-      expect(() => formatTaskVersion({ membershipRevision: 0, count: bad, revSum: 0 })).toThrow();
-      expect(() => formatTaskVersion({ membershipRevision: 0, count: 0, revSum: bad })).toThrow();
+      for (const key of ['membershipRevision', 'taskCount', 'taskRevSum', 'assignmentCount', 'assignmentRevSum'] as const) {
+        expect(() => formatTaskVersion(parts({ [key]: bad }))).toThrow();
+      }
     }
   });
 
-  it('(count, revSum) strictly grows with every committed write, so two different states never share a token', () => {
-    // model: a create adds 1 to count; any other write adds 1 to exactly one rev
-    let count = 0;
-    let revSum = 0;
+  it('strictly grows with every committed write (task or assignment), so two different states never share a token', () => {
+    // model: a create adds 1 to a count; any other write adds 1 to exactly one rev of that collection
+    const state = { taskCount: 0, taskRevSum: 0, assignmentCount: 0, assignmentRevSum: 0 };
     const seen = new Set<string>();
-    const ops = ['create', 'edit', 'edit', 'close', 'create', 'delete', 'restore', 'edit', 'create'];
+    const ops = ['create', 'edit', 'edit', 'close', 'create', 'assign', 'assign-again-after-unassign', 'status', 'delete', 'restore', 'edit', 'assign', 'create'];
     for (const op of ops) {
-      if (op === 'create') count += 1;
-      else revSum += 1;
-      const token = formatTaskVersion({ membershipRevision: 0, count, revSum });
+      if (op === 'create') state.taskCount += 1;
+      else if (op === 'assign') state.assignmentCount += 1;
+      else if (['assign-again-after-unassign', 'status'].includes(op)) state.assignmentRevSum += 1;
+      else state.taskRevSum += 1;
+      const token = formatTaskVersion(parts(state));
       expect(seen.has(token)).toBe(false);
       seen.add(token);
     }
+  });
+});
+
+describe('assignment rules', () => {
+  it('assign and unassign: any member; status: the assignee for their own row, an Owner for any row', () => {
+    for (const actor of [owner, member, other]) expect(mayAssign(actor)).toBe(true);
+    expect([mayChangeAssignmentStatus(member, 'm1'), mayChangeAssignmentStatus(member, 'm2'), mayChangeAssignmentStatus(other, 'm2')]).toEqual([true, false, true]);
+    expect([mayChangeAssignmentStatus(owner, 'm1'), mayChangeAssignmentStatus(owner, 'zz')]).toEqual([true, true]);
+  });
+
+  it('there is no separate assignment action beyond task.assign and assignment.update-own (D4)', () => {
+    expect(PROJECT_ACTIONS.filter((action) => /assign/.test(action)).sort()).toEqual(['assignment.update-own', 'task.assign']);
+    for (const action of ['task.assign', 'assignment.update-own'] as const) expect(can({ role: 'member' }, action, { status: 'active' })).toBe(true);
+    for (const action of ['task.assign', 'assignment.update-own'] as const) expect(can({ role: 'member' }, action, { status: 'archived' })).toBe(false);
   });
 });
 
@@ -121,5 +139,20 @@ describe('validators', () => {
     expect(parseTaskListQuery({ status: 'closed', limit: '500' })).toMatchObject({ ok: true, value: { pagination: { limit: 200 } } });
     expect(parseTaskListQuery({ status: ['open', 'closed'] })).toMatchObject({ ok: false });
     expect(parseTaskListQuery({ known: '1.0.0.0' })).toMatchObject({ ok: true, value: { known: '1.0.0.0' } });
+  });
+});
+
+describe('assignment validators (P5b)', () => {
+  it('PUT and DELETE take no body: nothing or {} is fine, anything else is 400', () => {
+    for (const ok of [undefined, null, {}]) expect(parseNoBody(ok)).toEqual({ ok: true, value: null });
+    for (const bad of [{ status: 'done' }, { userId: 'x' }, [], 'x', 0]) expect([bad, parseNoBody(bad)]).toEqual([bad, { ok: false, message: NO_BODY_MESSAGE }]);
+  });
+
+  it('PATCH takes exactly { status } with todo, doing or done', () => {
+    for (const status of ['todo', 'doing', 'done']) expect(parseAssignmentStatus({ status })).toEqual({ ok: true, value: status });
+    expect(parseAssignmentStatus({ status: 'done', userId: 'x' })).toEqual({ ok: false, message: 'Only status can be sent' });
+    expect(parseAssignmentStatus({ status: 'doing', mutationId: 'abc12345' })).toEqual({ ok: false, message: 'Only status can be sent' });
+    for (const bad of [{}, { status: 'finished' }, { status: 1 }, { status: null }]) expect(parseAssignmentStatus(bad)).toMatchObject({ ok: false });
+    for (const bad of [undefined, null, [], 'done']) expect(parseAssignmentStatus(bad)).toEqual({ ok: false, message: 'Request body must be a JSON object.' });
   });
 });

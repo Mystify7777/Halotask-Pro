@@ -1,5 +1,5 @@
 {
-  "_about": "The project task answers the P5a server gives (GET/POST /api/projects/:projectId/tasks, GET/PATCH .../tasks/:taskId, POST .../tasks/:taskId/close|reopen|delete|restore), as the P5c-P5e clients will rely on them. Test-only canonical contract: read by tests/projectTasks.routes.test.ts (the real app must produce exactly this) and, from P5c, by a client contract test (the real client must read exactly this, and its production constants must equal this file). Change it only when the server contract changes. A response that matches none of these shapes is UNKNOWN to the client: it is never acted on destructively and never read as 'this did not happen'. Assignments (P5b) extend the task view additively with `assignees`; a client treats an absent field as none.",
+  "_about": "The project task answers the P5a and P5b server gives (GET/POST /api/projects/:projectId/tasks, GET/PATCH .../tasks/:taskId, POST .../tasks/:taskId/close|reopen|delete|restore), as the P5c-P5e clients will rely on them. Test-only canonical contract: read by tests/projectTasks.routes.test.ts (the real app must produce exactly this) and, from P5c, by a client contract test (the real client must read exactly this, and its production constants must equal this file). Change it only when the server contract changes. A response that matches none of these shapes is UNKNOWN to the client: it is never acted on destructively and never read as 'this did not happen'. Assignments (P5b) are in the same file: every task view carries `assignees` (an array, empty when nobody is assigned), and three target-state routes change them. Version tokens have a new shape (prefix 2, five integers); a client still compares them for equality only.",
   "urls": {
     "list": "/api/projects/{projectId}/tasks",
     "create": "/api/projects/{projectId}/tasks",
@@ -8,7 +8,10 @@
     "close": "/api/projects/{projectId}/tasks/{taskId}/close",
     "reopen": "/api/projects/{projectId}/tasks/{taskId}/reopen",
     "delete": "/api/projects/{projectId}/tasks/{taskId}/delete",
-    "restore": "/api/projects/{projectId}/tasks/{taskId}/restore"
+    "restore": "/api/projects/{projectId}/tasks/{taskId}/restore",
+    "assign": "/api/projects/{projectId}/tasks/{taskId}/assignees/{userId}",
+    "unassign": "/api/projects/{projectId}/tasks/{taskId}/assignees/{userId}",
+    "assignmentStatus": "/api/projects/{projectId}/tasks/{taskId}/assignees/{userId}"
   },
   "operations": {
     "list": { "method": "GET", "queryKeys": ["status", "known", "page", "limit"], "bodyKeys": [] },
@@ -18,20 +21,26 @@
     "close": { "method": "POST", "bodyKeys": ["mutationId"], "required": ["mutationId"] },
     "reopen": { "method": "POST", "bodyKeys": ["mutationId"], "required": ["mutationId"] },
     "delete": { "method": "POST", "bodyKeys": ["mutationId"], "required": ["mutationId"] },
-    "restore": { "method": "POST", "bodyKeys": ["mutationId"], "required": ["mutationId"] }
+    "restore": { "method": "POST", "bodyKeys": ["mutationId"], "required": ["mutationId"] },
+    "assign": { "method": "PUT", "bodyKeys": [] },
+    "unassign": { "method": "DELETE", "bodyKeys": [] },
+    "assignmentStatus": { "method": "PATCH", "bodyKeys": ["status"], "required": ["status"] }
   },
   "mutationId": { "pattern": "^[A-Za-z0-9_-]{8,64}$", "note": "One id per intended change, chosen by the client and resent UNCHANGED when the same change is retried. Ids are scoped to the member: the same id from the SAME member with a different payload is 409 MUTATION_ID_REUSED; another member using the same id is an independent mutation and is neither a replay nor a conflict." },
   "task": {
-    "keys": ["closedAt", "closedBy", "createdAt", "createdBy", "deletedAt", "deletedBy", "description", "dueDate", "dueTime", "id", "priority", "projectId", "status", "tags", "title", "updatedAt"],
+    "keys": ["assignees", "closedAt", "closedBy", "createdAt", "createdBy", "deletedAt", "deletedBy", "description", "dueDate", "dueTime", "id", "priority", "projectId", "status", "tags", "title", "updatedAt"],
     "statuses": ["open", "closed"],
+    "assigneeKeys": ["assignedBy", "doneAt", "status", "userId"],
+    "assigneeStatuses": ["todo", "doing", "done"],
     "priorities": ["low", "medium", "high"],
     "fieldNotes": {
+      "assignees": "The task's assignees as they are now: rows that are not removed AND whose user is still an ACTIVE member (a member who leaves or is removed disappears from every task at once, with nothing written). Oldest assignment first; [] when nobody is assigned. A client resolves names from the members list and shows an unknown user as a former member. `doneAt` is set while the status is done and null otherwise.",
       "dueDate": "A calendar day, or null. Requests send ONLY a real date in YYYY-MM-DD form (2026-02-30, timestamps and other shapes are 400, so the contract does not depend on client discipline); the server stores it as that day's 00:00:00.000Z instant and returns that canonical instant. It is a day, not an instant. In `base` a client may also echo the canonical instant it received (YYYY-MM-DDT00:00:00.000Z); any other instant is 400.",
       "dueTime": "A wall-clock time HH:mm (24-hour) that belongs to NO time zone, or null. The server stores and returns exactly what it validated and never converts it. Members in different zones see the same clock string, so a deadline 17:30 is a different real moment for each member's zone: a client shows it as entered and never builds an instant from a project task's date and time, and a team spanning zones has to agree what zone it means. No reminder uses it. A dueTime never exists without a dueDate.",
       "deletedAt": "Non-null only in the Owner's deleted list, in an Owner's GET of a deleted task, and in the answer to a retry of the delete that was applied."
     }
   },
-  "limits": { "maxOpenTasks": 500, "markerWindow": 50, "maxBaseAttempts": 4, "titleMaxLength": 200, "descriptionMaxLength": 2000, "tagsMaxCount": 20, "tagMaxLength": 50, "defaultPageSize": 200, "maxPageSize": 200, "writesPerMinutePerUser": 120 },
+  "limits": { "maxOpenTasks": 500, "markerWindow": 50, "maxBaseAttempts": 4, "titleMaxLength": 200, "descriptionMaxLength": 2000, "tagsMaxCount": 20, "tagMaxLength": 50, "defaultPageSize": 200, "maxPageSize": 200, "writesPerMinutePerUser": 120, "maxActiveAssignees": 20 },
   "versionPattern": "^[A-Za-z0-9.]{1,64}$",
   "responses": {
     "created": { "status": 201, "bodyKeys": ["task"] },
@@ -50,12 +59,19 @@
     "dueDateRemoved": { "status": 409, "code": "TASK_DUE_DATE_REMOVED" },
     "busy": { "status": 503, "body": { "code": "TASK_BUSY", "message": "The task kept changing while this update was checked; nothing was changed." } },
     "invalid": { "status": 400, "bodyKeys": ["message"] },
-    "limited": { "status": 429 }
+    "limited": { "status": 429 },
+    "assigneeNotAMember": {"status": 400, "body": {"code": "ASSIGNEE_NOT_A_MEMBER", "message": "Only an active member of this project can be assigned"}},
+    "assigneeLimitReached": {"status": 409, "body": {"code": "ASSIGNEE_LIMIT_REACHED", "message": "A task can have at most 20 assignees. Unassign someone to add more."}},
+    "assigneeNotFound": {"status": 404, "body": {"message": "Assignee not found"}},
+    "assignmentChanged": {"status": 200, "bodyKeys": ["task"], "note": "PUT, DELETE and PATCH on an assignee all answer 200 with the task as it is after the request, including when the request was already true (nothing is written then). The task is read after the write, so it carries other requests' edits made in between; a task deleted in between answers 404 Task not found."}
   },
   "rules": {
     "edit": "Any member; closed tasks stay editable. An edit that carries `base` is checked field by field (#62): the whole edit writes nothing on a conflict.",
-    "closeReopen": "Compare-and-set on status. A task already in the wanted state answers 200 and changes no business field, but the no-op is recorded like any mutation (marker and rev), so the same id stays a replay even after the state changes again. Creator, current assignee, Owner, or any member while nobody is assigned (P5a has no assignments: any member).",
+    "closeReopen": "Compare-and-set on status. A task already in the wanted state answers 200 and changes no business field, but the no-op is recorded like any mutation (marker and rev), so the same id stays a replay even after the state changes again. Creator, current assignee, Owner, or any member while nobody is assigned (assignees are the ones in the task's `assignees`: active members only).",
     "delete": "Soft. Any member. A deleted task is 'Task not found' to every request except an Owner's GET and restore, and the retry of the delete that was applied.",
+    "assign": "PUT states 'this user is assigned', DELETE 'this user is not assigned': target-state operations, no mutation id, no body. Any member may assign or unassign any active member. The target of PUT must be an ACTIVE member (400 ASSIGNEE_NOT_A_MEMBER, also for a malformed id) and at most 20 assignees are active (409 ASSIGNEE_LIMIT_REACHED, counted over active members' rows). PUT revives a removed assignment as todo. PUT on an assigned user and DELETE on an unassigned or never-assigned user are 200 and write nothing. A malformed userId in DELETE is 404 Assignee not found. A deleted or unknown task is 404 Task not found. The write touches only the assignment row, never the task.",
+    "assignmentStatus": "PATCH {status: todo|doing|done}: the assignee for their own row, or an Owner for any row; a member acting on another member's row is 403 FORBIDDEN, answered before anything is read. Allowed on a closed task. No such assignment (not assigned, unassigned, no longer an active member, malformed id) is 404 Assignee not found, for an Owner or for a Member naming themselves (see PRECEDENCE). The same status again is 200 and writes nothing, also when another identical request wins the race (the write requires the stored status to differ); done sets doneAt, any other status clears it. PRECEDENCE: the caller's authority is decided first, from role and the user id in the URL alone, before the task or the target is read: a Member naming anyone but themselves (a malformed id and a user who is not assigned included) is 403 FORBIDDEN, while an Owner reaches the target and gets 404 Assignee not found for a malformed id or a user who is not assigned.",
+    "version": "The open list's version is '2.<membershipRevision>.<taskCount>.<taskRevSum>.<assignmentCount>.<assignmentRevSum>' (opaque to clients). Any committed task or assignment change, and any membership change, moves it; a request that changes nothing does not.",
     "restore": "Owner only (403 FORBIDDEN for a member, answered before the task is read). Restoring a task that is not deleted is a 200 no-op, recorded like any mutation."
   }
 }

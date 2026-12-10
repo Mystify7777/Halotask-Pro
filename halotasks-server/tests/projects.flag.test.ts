@@ -29,7 +29,7 @@ async function appWithFlag(value: string | undefined): Promise<Express> {
   if (value === undefined) delete process.env.PROJECTS_ENABLED;
   else process.env.PROJECTS_ENABLED = value;
 
-  for (const name of ['Project', 'ProjectMember', 'ProjectInvite', 'ProjectTask']) {
+  for (const name of ['Project', 'ProjectMember', 'ProjectInvite', 'ProjectTask', 'TaskAssignment']) {
     vi.doMock(`../src/models/${name}.model`, () => {
       loaded.push(name);
       return { default: {} };
@@ -119,7 +119,7 @@ describe('PROJECTS_ENABLED="true"', () => {
     const res = await request(app).get('/api/projects');
     expect(res.status).toBe(401);
     expect((await request(app).post('/api/invitations/accept').send({ token: 'x' })).status).toBe(401);
-    expect(loaded.sort()).toEqual(['Project', 'ProjectInvite', 'ProjectMember', 'ProjectTask', 'service']);
+    expect(loaded.sort()).toEqual(['Project', 'ProjectInvite', 'ProjectMember', 'ProjectTask', 'TaskAssignment', 'service']);
   });
 
   it('an unknown path under /api/projects still ends in the standard 404 for a signed-in user', async () => {

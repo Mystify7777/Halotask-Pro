@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import {
   addMember, addProject, addUser, nextId, ProjectDouble, ProjectInviteDouble, ProjectMemberDouble, resetStore, startSessionDouble, store, UserDouble, type Row,
 } from './helpers/projectDoubles';
-import { addTask, ProjectTaskDouble, resetTaskStore, taskStore } from './helpers/projectTaskDoubles';
+import { addTask, ProjectTaskDouble, resetTaskStore, TaskAssignmentDouble, taskStore } from './helpers/projectTaskDoubles';
 import { TEST_JWT_SECRET as SECRET } from './testConfig';
 
 // P5a: /api/projects/:projectId/tasks against the REAL app (flag on, requireAuth, limiters, middleware, controller, service)
@@ -31,6 +31,7 @@ beforeAll(async () => {
   vi.doMock('../src/models/ProjectMember.model', () => ({ default: ProjectMemberDouble }));
   vi.doMock('../src/models/ProjectInvite.model', () => ({ default: ProjectInviteDouble }));
   vi.doMock('../src/models/ProjectTask.model', () => ({ default: ProjectTaskDouble }));
+  vi.doMock('../src/models/TaskAssignment.model', () => ({ default: TaskAssignmentDouble }));
   vi.doMock('../src/models/User.model', () => ({ default: UserDouble }));
   for (const model of ['Task', 'CompletionRecord', 'DayHistory']) vi.doMock(`../src/models/${model}.model`, () => ({ default: {} }));
   app = ((await import('../src/app.js')) as unknown as { default: Express }).default;
@@ -56,7 +57,7 @@ const spies: Array<{ mockRestore: () => void }> = [];
 afterEach(() => spies.splice(0).forEach((spy) => spy.mockRestore()));
 
 const sign = (user: Row) => jwt.sign({ userId: user._id, email: user.email, name: user.name, tv: user.tokenVersion }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
-type Method = 'get' | 'post' | 'patch';
+type Method = 'get' | 'post' | 'patch' | 'put' | 'delete';
 const call = (method: Method, url: string, user: Row, body?: object) => {
   const test = request(app)[method](url).set({ Authorization: `Bearer ${sign(user)}` });
   return body === undefined ? test : test.send(body);
@@ -71,7 +72,7 @@ const world = (extra: Row = {}) => {
 };
 let counter = 0;
 const mid = (label = 'm') => `${label}-${String((counter += 1)).padStart(8, '0')}`;
-const TASK_KEYS = ['closedAt', 'closedBy', 'createdAt', 'createdBy', 'deletedAt', 'deletedBy', 'description', 'dueDate', 'dueTime', 'id', 'priority', 'projectId', 'status', 'tags', 'title', 'updatedAt'];
+const TASK_KEYS = ['assignees', 'closedAt', 'closedBy', 'createdAt', 'createdBy', 'deletedAt', 'deletedBy', 'description', 'dueDate', 'dueTime', 'id', 'priority', 'projectId', 'status', 'tags', 'title', 'updatedAt'];
 const taskWrites = () => taskStore.calls.filter((c) => c === 'ProjectTask.create' || c === 'ProjectTask.findOneAndUpdate');
 const create = async (w: ReturnType<typeof world>, user: Row, body: Row = {}) => call('post', w.base, user, { mutationId: mid('create'), title: 'A task', ...body });
 
@@ -210,7 +211,7 @@ describe('lists, and reading one task', () => {
     expect(res.status).toBe(200);
     expect(res.body.tasks.map((t: Row) => t.title)).toEqual(['B', 'A']);
     expect(res.body.tasks.map((t: Row) => t.id)).toEqual([b.id, a.id]);
-    expect(res.body.version).toMatch(/^1\.\d+\.\d+\.\d+$/);
+    expect(res.body.version).toMatch(/^2\.\d+\.\d+\.\d+\.\d+\.\d+$/);
   });
 
   it('closed and deleted lists are paged; the deleted list is Owner only (403 for a member)', async () => {
@@ -763,7 +764,7 @@ describe('rate limit (Q14)', () => {
     const { projectRouter } = (await import('../src/routes/project.routes.js')) as unknown as { projectRouter: { stack: Array<{ route?: { path: string; methods: Record<string, boolean>; stack: Array<{ handle: unknown }> } }> } };
     const { projectTaskWriteLimiter } = await import('../src/middleware/rateLimiters.js');
     const routes = projectRouter.stack.flatMap((layer) => (layer.route && /\/tasks/.test(layer.route.path) ? [layer.route] : []));
-    expect(routes).toHaveLength(8);
+    expect(routes).toHaveLength(11);
     for (const route of routes) {
       const writes = !route.methods.get;
       const handles = route.stack.map((entry) => entry.handle);
@@ -816,7 +817,7 @@ describe('canonical contract: tests/contracts/projectTasks.json', () => {
     expect(l).toEqual({
       maxOpenTasks: limits.MAX_OPEN_PROJECT_TASKS, markerWindow: limits.PROJECT_TASK_MARKER_WINDOW, maxBaseAttempts: limits.PROJECT_TASK_MAX_BASE_ATTEMPTS,
       titleMaxLength: 200, descriptionMaxLength: 2000, tagsMaxCount: 20, tagMaxLength: 50, defaultPageSize: 200, maxPageSize: 200,
-      writesPerMinutePerUser: rateLimits.RATE_LIMITS.projectTaskWriteUser.max,
+      writesPerMinutePerUser: rateLimits.RATE_LIMITS.projectTaskWriteUser.max, maxActiveAssignees: limits.MAX_ACTIVE_ASSIGNEES,
     });
     expect(new RegExp(canonical.mutationId.pattern).source).toBe(limits.MUTATION_ID_PATTERN.source);
   });
@@ -824,7 +825,7 @@ describe('canonical contract: tests/contracts/projectTasks.json', () => {
   it('every route in the file is mounted with that method, and every task route is in the file', async () => {
     const { projectRouter } = (await import('../src/routes/project.routes.js')) as unknown as { projectRouter: { stack: Array<{ route?: { path: string; methods: Record<string, boolean> } }> } };
     const mounted = projectRouter.stack.flatMap((layer) => (layer.route && /\/tasks/.test(layer.route.path) ? Object.keys(layer.route.methods).map((m) => `${m.toUpperCase()} ${layer.route!.path}`) : []));
-    const listed = Object.entries(canonical.urls).map(([op, url]) => `${canonical.operations[op].method} ${(url as string).replace('/api/projects/{projectId}', '/:projectId').replace('{taskId}', ':taskId')}`);
+    const listed = Object.entries(canonical.urls).map(([op, url]) => `${canonical.operations[op].method} ${(url as string).replace('/api/projects/{projectId}', '/:projectId').replace('{taskId}', ':taskId').replace('{userId}', ':userId')}`);
     expect(sorted(mounted)).toEqual(sorted(listed));
   });
 
@@ -892,7 +893,7 @@ describe('canonical contract: tests/contracts/projectTasks.json', () => {
   it('the strict body keys in the file are exactly the keys the validators accept', async () => {
     const w = world();
     for (const [op, spec] of Object.entries(canonical.operations) as Array<[string, { bodyKeys: string[] }]>) {
-      if (op === 'list' || op === 'get') continue;
+      if (op === 'list' || op === 'get' || ['assign', 'unassign', 'assignmentStatus'].includes(op)) continue; // assignments: tests below
       const url = op === 'create' ? w.base : `${w.base}/${nextId()}${op === 'update' ? '' : `/${op}`}`;
       const method = op === 'update' ? 'patch' : 'post';
       const res = await call(method, url, w.owner, { mutationId: mid(), notAKey: 1 });

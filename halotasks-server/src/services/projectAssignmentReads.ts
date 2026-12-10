@@ -1,0 +1,61 @@
+import mongoose from 'mongoose';
+import ProjectMember from '../models/ProjectMember.model';
+import TaskAssignment from '../models/TaskAssignment.model';
+
+// Reads of assignments (P5b). The only reader of the TaskAssignment model besides the write module. Read-time rule (D5.5): an
+// assignee is returned only while the row is not removed AND the user is an ACTIVE member of the project now; nothing is
+// written when a member leaves or is removed, so the membership read here is the authority.
+
+type Row = Record<string, any>;
+
+/** An assignee as a task view carries it. */
+export type AssigneeView = { userId: string; status: string; doneAt: Date | null; assignedBy: string };
+
+export const toAssigneeView = (row: Row): AssigneeView => ({
+  userId: String(row.userId),
+  status: row.status ?? 'todo',
+  doneAt: row.doneAt ?? null,
+  assignedBy: String(row.assignedBy),
+});
+
+/** The user ids of the project's ACTIVE members, read now. */
+export const activeMemberIds = async (projectId: string): Promise<Set<string>> => {
+  const members = (await ProjectMember.find({ projectId, status: 'active' }).select('userId').lean()) as unknown as Row[];
+  return new Set(members.map((member) => String(member.userId)));
+};
+
+/**
+ * The assignees of these tasks (not removed, active members only), oldest assignment first. A task without assignees has no
+ * entry. Makes no query at all for an empty list.
+ */
+export const loadAssignees = async (projectId: string, taskIds: string[]): Promise<Map<string, AssigneeView[]>> => {
+  const byTask = new Map<string, AssigneeView[]>();
+  if (taskIds.length === 0) return byTask;
+  const members = await activeMemberIds(projectId);
+  const rows = (await TaskAssignment.find({ projectId, taskId: { $in: taskIds }, removedAt: null })
+    .sort({ createdAt: 1, _id: 1 })
+    .lean()) as unknown as Row[];
+  for (const row of rows) {
+    if (!members.has(String(row.userId))) continue;
+    const key = String(row.taskId);
+    byTask.set(key, [...(byTask.get(key) ?? []), toAssigneeView(row)]);
+  }
+  return byTask;
+};
+
+/** The ids currently assigned to one task (not removed, active members): what the close rule reads. */
+export const activeAssigneeIds = async (projectId: string, taskId: string): Promise<string[]> =>
+  ((await loadAssignees(projectId, [taskId])).get(taskId) ?? []).map((assignee) => assignee.userId);
+
+/** The row for one (task, user), removed or not. */
+export const findAssignment = (projectId: string, taskId: string, userId: string): Promise<Row | null> =>
+  TaskAssignment.findOne({ projectId, taskId, userId }).lean() as unknown as Promise<Row | null>;
+
+/** Count and sum of `rev` over ALL assignment rows of the project, removed ones included (the version token, R2). */
+export const aggregateAssignments = async (projectId: string): Promise<{ count: number; revSum: number }> => {
+  const [group] = (await TaskAssignment.aggregate([
+    { $match: { projectId: new mongoose.Types.ObjectId(projectId) } },
+    { $group: { _id: null, count: { $sum: 1 }, revSum: { $sum: '$rev' } } },
+  ])) as Array<{ count: number; revSum: number }>;
+  return { count: group?.count ?? 0, revSum: group?.revSum ?? 0 };
+};

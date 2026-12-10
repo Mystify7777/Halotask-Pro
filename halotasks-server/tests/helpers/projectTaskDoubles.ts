@@ -1,12 +1,12 @@
 import { nextId, type Row } from './projectDoubles';
 
-// A strict in-memory double for the ProjectTask model (P5a). Like helpers/projectDoubles.ts it applies EXACTLY the filter and
+// Strict in-memory doubles for the ProjectTask (P5a) and TaskAssignment (P5b) models. Like helpers/projectDoubles.ts it applies EXACTLY the filter and
 // update it is given (so a dropped condition, a missing `$inc` or a missing marker changes what the code under test sees) and
 // THROWS on any key, operator, option or projection project code is not meant to use. It implements the operators the service
 // needs: equality (null matches a missing field), $ne, $exists, $and, $or, $size, dotted and positional paths, $set, $unset,
 // $push with $each/$slice, $inc.
 //
-// What it CANNOT show: the real unique index, Mongoose casting and validation, the model's own hooks, atomicity under real
+// What they CANNOT show: the real unique indexes, Mongoose casting and validation, the models' own hooks, atomicity under real
 // concurrency. tests/projectTasks.realmongo.test.ts (CI-gated) is the gate for those.
 
 export const taskStore = {
@@ -25,7 +25,15 @@ export const taskStore = {
   },
 };
 
+export const assignmentStore = {
+  assignments: [] as Row[],
+  /** Runs at the start of every assignment findOneAndUpdate, before it matches: "another request got there first". */
+  beforeWrite: null as null | ((filter: Row, update: Row) => void),
+};
+
 export function resetTaskStore() {
+  assignmentStore.assignments.length = 0;
+  assignmentStore.beforeWrite = null;
   taskStore.tasks.length = 0;
   taskStore.calls.length = 0;
   taskStore.stamp = null;
@@ -75,6 +83,7 @@ function matchField(row: Row, key: string, wanted: unknown): boolean {
         const list = row[key];
         return Array.isArray(list) && list.some((entry) => Object.entries(operand as Row).every(([field, expected]) => same((entry as Row)[field], expected)));
       }
+      if (op === '$in') return (operand as unknown[]).some((candidate) => values.some((value) => value !== undefined && value !== null && same(value, candidate)));
       if (op === '$exists') return operand ? values.some((value) => value !== undefined) : values.every((value) => value === undefined);
       if (op === '$size') return Array.isArray(valuesAtRaw(row, key)) && (valuesAtRaw(row, key) as unknown[]).length === operand;
       throw new Error(`unexpected operator ${op} on ${key}`);
@@ -85,11 +94,11 @@ function matchField(row: Row, key: string, wanted: unknown): boolean {
 
 const valuesAtRaw = (row: Row, key: string) => row[key];
 
-export function matches(row: Row, filter: Row): boolean {
+export function matches(row: Row, filter: Row, keys: string[] = KEYS): boolean {
   return Object.entries(filter).every(([key, wanted]) => {
-    if (!KEYS.includes(key) && !/^tags\.\d+$/.test(key)) throw new Error(`unexpected filter key ${key}`);
-    if (key === '$and') return (wanted as Row[]).every((clause) => matches(row, clause));
-    if (key === '$or') return (wanted as Row[]).some((clause) => matches(row, clause));
+    if (!keys.includes(key) && !/^tags\.\d+$/.test(key)) throw new Error(`unexpected filter key ${key}`);
+    if (key === '$and') return (wanted as Row[]).every((clause) => matches(row, clause, keys));
+    if (key === '$or') return (wanted as Row[]).some((clause) => matches(row, clause, keys));
     return matchField(row, key, wanted);
   });
 }
@@ -240,5 +249,77 @@ export function addTask(projectId: string, createdBy: string, extra: Row = {}): 
     ...extra,
   };
   taskStore.tasks.push(row);
+  return row;
+}
+
+
+// -- TaskAssignment (P5b) ---------------------------------------------------------------------------------------------
+
+const ASSIGNMENT_KEYS = ['_id', 'projectId', 'taskId', 'userId', 'status', 'removedAt'];
+const ASSIGNMENT_CREATE_KEYS = ['_id', 'projectId', 'taskId', 'userId', 'assignedBy', 'status', 'rev'];
+const ASSIGNMENT_SET_KEYS = ['status', 'doneAt', 'removedAt', 'assignedBy'];
+
+export const TaskAssignmentDouble = {
+  create: async (input: Row) => {
+    note('TaskAssignment.create');
+    for (const key of Object.keys(input)) if (!ASSIGNMENT_CREATE_KEYS.includes(key)) throw new Error(`unexpected create field ${key}`);
+    // the unique (taskId, userId) index
+    if (assignmentStore.assignments.some((a) => same(a.taskId, input.taskId) && same(a.userId, input.userId))) {
+      throw Object.assign(new Error('E11000 duplicate assignment'), { code: 11000 });
+    }
+    const at = now();
+    const row: Row = { status: 'todo', rev: 0, ...input, _id: String(input._id ?? nextId()), createdAt: at, updatedAt: at };
+    assignmentStore.assignments.push(row);
+    return { toObject: () => ({ ...row }) };
+  },
+
+  findOne: (filter: Row) =>
+    chain(() => {
+      note('TaskAssignment.findOne');
+      const row = assignmentStore.assignments.find((a) => matches(a, filter, ASSIGNMENT_KEYS));
+      return row ? { ...row } : null;
+    }),
+
+  find: (filter: Row) =>
+    chain(({ order }) => {
+      note('TaskAssignment.find');
+      return sortRows(assignmentStore.assignments.filter((a) => matches(a, filter, ASSIGNMENT_KEYS)), order).map((row) => ({ ...row }));
+    }),
+
+  aggregate: async (pipeline: Row[]) => {
+    note('TaskAssignment.aggregate');
+    const expected = ['$match', '$group'];
+    if (pipeline.length !== 2 || pipeline.some((stage, i) => Object.keys(stage).join() !== expected[i])) throw new Error('unexpected pipeline');
+    if (JSON.stringify(pipeline[1].$group) !== '{"_id":null,"count":{"$sum":1},"revSum":{"$sum":"$rev"}}') throw new Error('unexpected $group');
+    const rows = assignmentStore.assignments.filter((a) => matches(a, pipeline[0].$match, ASSIGNMENT_KEYS));
+    taskStore.hooks.afterAggregate?.();
+    return rows.length === 0 ? [] : [{ _id: null, count: rows.length, revSum: rows.reduce((sum, a) => sum + (a.rev ?? 0), 0) }];
+  },
+
+  findOneAndUpdate: (filter: Row, update: Row, options: Row) =>
+    chain(() => {
+      note('TaskAssignment.findOneAndUpdate');
+      if (options.returnDocument !== 'after' || options.runValidators !== true) throw new Error('unexpected update options');
+      for (const op of Object.keys(update)) if (!['$set', '$unset', '$inc'].includes(op)) throw new Error(`unexpected operator ${op}`);
+      for (const key of [...Object.keys(update.$set ?? {}), ...Object.keys(update.$unset ?? {})]) {
+        if (!ASSIGNMENT_SET_KEYS.includes(key)) throw new Error(`unexpected update field ${key}`);
+      }
+      if (JSON.stringify(update.$inc) !== '{"rev":1}') throw new Error('every assignment write must carry $inc rev');
+      assignmentStore.beforeWrite?.(filter, update);
+      const row = assignmentStore.assignments.find((a) => matches(a, filter, ASSIGNMENT_KEYS));
+      if (!row) return null;
+      Object.assign(row, update.$set ?? {});
+      for (const key of Object.keys(update.$unset ?? {})) delete row[key];
+      row.rev = (row.rev ?? 0) + 1;
+      row.updatedAt = now();
+      return { ...row };
+    }),
+};
+
+/** Adds an assignment straight to the store (a fixture). Returns the stored row. */
+export function addAssignment(projectId: string, taskId: string, userId: string, extra: Row = {}): Row {
+  const at = now();
+  const row: Row = { _id: nextId(), projectId, taskId, userId, assignedBy: userId, status: 'todo', rev: 0, createdAt: at, updatedAt: at, ...extra };
+  assignmentStore.assignments.push(row);
   return row;
 }

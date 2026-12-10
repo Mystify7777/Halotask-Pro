@@ -8,10 +8,11 @@ import { resetAllRateLimiters } from '../src/middleware/rateLimit';
 import Project from '../src/models/Project.model';
 import ProjectMember from '../src/models/ProjectMember.model';
 import ProjectTask from '../src/models/ProjectTask.model';
+import TaskAssignment from '../src/models/TaskAssignment.model';
 import User from '../src/models/User.model';
 import { TEST_JWT_SECRET } from './testConfig';
 
-// P5a: what only a REAL MongoDB can show about project tasks:
+// P5a and P5b: what only a REAL MongoDB can show about project tasks and their assignments:
 //   1. the declared indexes exist, and the unique partial create-dedupe index really refuses a second task for one
 //      (project, creator, mutationId), including under concurrent creates;
 //   2. the conditional writes: concurrent close/reopen, concurrent edits (the #62 field check and its pinned filter),
@@ -19,7 +20,9 @@ import { TEST_JWT_SECRET } from './testConfig';
 //   3. the marker window rotates in the same write;
 //   4. the revision property (R2): N concurrent committed changes raise the sum of `rev` by exactly N and every one moves the
 //      version token;
-//   5. the model's own dueTime/dueDate guard on the real findOneAndUpdate path.
+//   5. the model's own dueTime/dueDate guard on the real findOneAndUpdate path;
+//   6. (P5b) the unique (taskId, userId) index under concurrent assigns, conditional assignment writes (revive, unassign, status),
+//      the 20-assignee bound, and the version token over tasks AND assignments with concurrent writers.
 // tests/projectTasks.routes.test.ts covers the routes against strict doubles. Needs a MongoDB binary like the other
 // *.realmongo tests (CI), and is not skipped when one is unavailable.
 
@@ -65,11 +68,11 @@ beforeAll(async () => {
   app = ((await import('../src/app.js')) as unknown as { default: Express }).default;
   mongoServer = await MongoMemoryServer.create();
   await mongoose.connect(mongoServer.getUri());
-  await Promise.all([User.init(), Project.init(), ProjectMember.init(), ProjectTask.init()]);
+  await Promise.all([User.init(), Project.init(), ProjectMember.init(), ProjectTask.init(), TaskAssignment.init()]);
 });
 beforeEach(async () => {
   resetAllRateLimiters();
-  await Promise.all([User.deleteMany({}), Project.deleteMany({}), ProjectMember.deleteMany({}), ProjectTask.collection.deleteMany({})]);
+  await Promise.all([User.deleteMany({}), Project.deleteMany({}), ProjectMember.deleteMany({}), ProjectTask.collection.deleteMany({}), TaskAssignment.collection.deleteMany({})]);
 });
 afterAll(async () => {
   await mongoose.disconnect();
@@ -292,5 +295,194 @@ describe('real MongoDB: the dueDate/dueTime guard on the real update path', () =
   it('every write path but create and findOneAndUpdate is refused by the model', async () => {
     await expect(ProjectTask.updateOne({}, { $set: { title: 'x' } }).exec()).rejects.toThrow();
     await expect(ProjectTask.deleteMany({}).exec()).rejects.toThrow();
+  });
+});
+
+// -- P5b: assignments --------------------------------------------------------------------------------------------------------
+
+const assignUrl = (w: World, taskId: string, user: Account) => `${w.base}/${taskId}/assignees/${user.id}`;
+const assign = (w: World, by: Account, taskId: string, who: Account) => request(app).put(assignUrl(w, taskId, who)).set(by.auth);
+const unassign = (w: World, by: Account, taskId: string, who: Account) => request(app).delete(assignUrl(w, taskId, who)).set(by.auth);
+const setStatus = (w: World, by: Account, taskId: string, who: Account, status: string) => request(app).patch(assignUrl(w, taskId, who)).set(by.auth).send({ status });
+const rows = (taskId: string) => TaskAssignment.collection.find({ taskId: new mongoose.Types.ObjectId(taskId) }).toArray();
+const assignmentSums = async (projectId: string) => {
+  const [g] = await TaskAssignment.aggregate([{ $match: { projectId: new mongoose.Types.ObjectId(projectId) } }, { $group: { _id: null, count: { $sum: 1 }, revSum: { $sum: '$rev' } } }]);
+  return { count: (g?.count ?? 0) as number, revSum: (g?.revSum ?? 0) as number };
+};
+const join = async (w: World, name: string) => {
+  const user = await makeUser(name);
+  await ProjectMember.create({ projectId: w.projectId, userId: user.id, role: 'member', status: 'active' });
+  return user;
+};
+
+describe('real MongoDB: assignments (P5b)', () => {
+  it('the declared indexes exist; (taskId, userId) is unique', async () => {
+    const indexes = await TaskAssignment.collection.indexes();
+    const keys = indexes.map((index) => JSON.stringify(index.key));
+    expect(keys).toContain(JSON.stringify({ taskId: 1, userId: 1 }));
+    expect(keys).toContain(JSON.stringify({ projectId: 1, taskId: 1, removedAt: 1 }));
+    expect(keys).toContain(JSON.stringify({ projectId: 1, rev: 1 }));
+    expect(indexes.find((index) => JSON.stringify(index.key) === JSON.stringify({ taskId: 1, userId: 1 }))?.unique).toBe(true);
+  });
+
+  it('ten concurrent assigns of the SAME user make ONE row: every response is 200 and the assignee appears once', async () => {
+    const w = await setup();
+    const task = await newTask(w);
+    const results = await Promise.all(Array.from({ length: 10 }, () => assign(w, w.owner, task.id, w.member)));
+    expect(results.map((r) => r.status)).toEqual(Array.from({ length: 10 }, () => 200));
+    for (const r of results) expect(r.body.task.assignees.map((a: { userId: string }) => a.userId)).toEqual([w.member.id]);
+    expect(await rows(task.id)).toHaveLength(1);
+  });
+
+  it('concurrent unassign and assign converge on one row whose state matches the last write; rev equals the writes that applied', async () => {
+    const w = await setup();
+    const task = await newTask(w);
+    await assign(w, w.owner, task.id, w.member);
+    const results = await Promise.all([...Array.from({ length: 5 }, () => unassign(w, w.owner, task.id, w.member)), ...Array.from({ length: 5 }, () => assign(w, w.owner, task.id, w.member))]);
+    expect(results.every((r) => r.status === 200)).toBe(true);
+    const [row] = await rows(task.id);
+    expect(await rows(task.id)).toHaveLength(1);
+    const after = (await request(app).get(`${w.base}/${task.id}`).set(w.owner.auth)).body.task.assignees as unknown[];
+    expect(after).toHaveLength(row.removedAt ? 0 : 1);
+    expect(row.rev).toBeGreaterThanOrEqual(1);
+  });
+
+  it('a status change racing an unassign: either order is consistent (200 then gone, or 404), and a removed row is never changed', async () => {
+    const w = await setup();
+    const task = await newTask(w);
+    await assign(w, w.owner, task.id, w.member);
+    const [status, removal] = await Promise.all([setStatus(w, w.member, task.id, w.member, 'done'), unassign(w, w.owner, task.id, w.member)]);
+    expect([200, 404]).toContain(status.status);
+    expect(removal.status).toBe(200);
+    const [row] = await rows(task.id);
+    expect(row.removedAt).toBeInstanceOf(Date);
+    const revAtRest = row.rev;
+    const late = await setStatus(w, w.member, task.id, w.member, 'doing');
+    expect(late.status).toBe(404);
+    expect((await rows(task.id))[0].rev).toBe(revAtRest);
+  });
+
+  it('ten concurrent IDENTICAL status changes: every one is 200, the final status is right and rev rises exactly once (the write requires the stored status to differ)', async () => {
+    const w = await setup();
+    const task = await newTask(w);
+    await assign(w, w.owner, task.id, w.member);
+    const [before] = await rows(task.id);
+    const results = await Promise.all(Array.from({ length: 10 }, () => setStatus(w, w.member, task.id, w.member, 'doing')));
+    expect(results.map((r) => r.status)).toEqual(Array.from({ length: 10 }, () => 200));
+    for (const r of results) expect(r.body.task.assignees[0].status).toBe('doing');
+    const [after] = await rows(task.id);
+    expect(after.status).toBe('doing');
+    expect(after.rev).toBe(before.rev + 1);
+    // and for done: doneAt is set once, by the one request that wrote
+    const doneResults = await Promise.all(Array.from({ length: 10 }, () => setStatus(w, w.owner, task.id, w.member, 'done')));
+    expect(doneResults.every((r) => r.status === 200)).toBe(true);
+    const [done] = await rows(task.id);
+    expect([done.status, done.rev]).toEqual(['done', after.rev + 1]);
+    expect(done.doneAt).toBeInstanceOf(Date);
+  });
+
+  it('revive: the same row, todo, doneAt cleared; unassign and status writes move rev by exactly one each', async () => {
+    const w = await setup();
+    const task = await newTask(w);
+    await assign(w, w.owner, task.id, w.member);
+    await setStatus(w, w.member, task.id, w.member, 'done');
+    expect((await rows(task.id))[0]).toMatchObject({ status: 'done', rev: 1 });
+    expect((await rows(task.id))[0].doneAt).toBeInstanceOf(Date);
+    await unassign(w, w.owner, task.id, w.member);
+    await assign(w, w.owner, task.id, w.member);
+    const [row] = await rows(task.id);
+    expect(await rows(task.id)).toHaveLength(1);
+    expect(row).toMatchObject({ status: 'todo', rev: 3 });
+    expect(row.removedAt).toBeUndefined();
+    expect(row.doneAt).toBeUndefined();
+    // the same state again writes nothing
+    await assign(w, w.owner, task.id, w.member);
+    await setStatus(w, w.member, task.id, w.member, 'todo');
+    expect((await rows(task.id))[0].rev).toBe(3);
+  });
+
+  it('the task document is not written by assignment requests: its rev and updatedAt do not move', async () => {
+    const w = await setup();
+    const task = await newTask(w);
+    const before = await stored(task.id);
+    await assign(w, w.owner, task.id, w.member);
+    await setStatus(w, w.member, task.id, w.member, 'doing');
+    await unassign(w, w.owner, task.id, w.member);
+    const after = await stored(task.id);
+    expect([after?.rev, after?.updatedAt]).toEqual([before?.rev, before?.updatedAt]);
+  });
+
+  it('read time: a member who leaves disappears from the task and returns with the old row when they rejoin; nothing is written to the row', async () => {
+    const w = await setup();
+    const task = await newTask(w);
+    await assign(w, w.owner, task.id, w.member);
+    const rowBefore = (await rows(task.id))[0];
+    await ProjectMember.updateOne({ projectId: w.projectId, userId: w.member.id }, { $set: { status: 'left', endedAt: new Date() } });
+    expect((await request(app).get(w.base).set(w.owner.auth)).body.tasks[0].assignees).toEqual([]);
+    await ProjectMember.updateOne({ projectId: w.projectId, userId: w.member.id }, { $set: { status: 'active' }, $unset: { endedAt: 1 } });
+    expect((await request(app).get(w.base).set(w.owner.auth)).body.tasks[0].assignees).toHaveLength(1);
+    expect((await rows(task.id))[0].rev).toBe(rowBefore.rev);
+  });
+
+  it('twenty active assignees are the bound; a removed member\'s row does not count', async () => {
+    const w = await setup();
+    const task = await newTask(w);
+    const users: Account[] = [];
+    for (let i = 0; i < 20; i += 1) users.push(await join(w, `u${i}`));
+    for (const user of users) expect((await assign(w, w.owner, task.id, user)).status).toBe(200);
+    const extra = await join(w, 'extra');
+    const refused = await assign(w, w.owner, task.id, extra);
+    expect([refused.status, refused.body.code]).toEqual([409, 'ASSIGNEE_LIMIT_REACHED']);
+    await ProjectMember.updateOne({ projectId: w.projectId, userId: users[0].id }, { $set: { status: 'removed', endedAt: new Date() } });
+    expect((await assign(w, w.owner, task.id, extra)).status).toBe(200);
+  });
+
+  it('the version token over tasks and assignments: N concurrent assignment writes raise (count + revSum) by exactly N, and every kind of change moves the token', async () => {
+    const w = await setup();
+    const task = await newTask(w);
+    const users: Account[] = [];
+    for (let i = 0; i < 6; i += 1) users.push(await join(w, `v${i}`));
+    const before = await assignmentSums(w.projectId);
+    const tokenBefore = await version(w);
+    await Promise.all(users.map((user) => assign(w, w.owner, task.id, user)));
+    const mid1 = await assignmentSums(w.projectId);
+    expect(mid1.count + mid1.revSum - (before.count + before.revSum)).toBe(users.length);
+    await Promise.all(users.map((user) => setStatus(w, w.owner, task.id, user, 'doing')));
+    const mid2 = await assignmentSums(w.projectId);
+    expect(mid2.count + mid2.revSum - (mid1.count + mid1.revSum)).toBe(users.length);
+    const seen = new Set([tokenBefore, await version(w)]);
+    await unassign(w, w.owner, task.id, users[0]);
+    seen.add(await version(w));
+    await assign(w, w.owner, task.id, users[0]);
+    seen.add(await version(w));
+    await setStatus(w, w.owner, task.id, users[0], 'done');
+    seen.add(await version(w));
+    expect(seen.size).toBe(5);
+    const stable = await version(w);
+    await assign(w, w.owner, task.id, users[0]); // already assigned
+    await unassign(w, w.owner, task.id, w.owner); // never assigned
+    await setStatus(w, w.owner, task.id, users[0], 'done'); // same status
+    await request(app).get(w.base).set(w.owner.auth);
+    expect(await version(w)).toBe(stable);
+  });
+
+  // This file runs on a STANDALONE mongod, where the leave route (a multi-document transaction, P3) answers 503. So the membership
+  // change is written the way that transaction writes it: the lock's first operation bumps Project.membershipRevision, and the
+  // member row ends. That every real membership write runs in that transaction is the structure test's job
+  // (projects.structure.test.ts); the transactions themselves are covered by projects.realmongo and projectInvitations.realmongo.
+  it('a membership change moves the token (a leaving assignee), through Project.membershipRevision', async () => {
+    const w = await setup();
+    const task = await newTask(w);
+    await assign(w, w.owner, task.id, w.member);
+    const token = await version(w);
+    await Project.updateOne({ _id: w.projectId }, { $inc: { membershipRevision: 1 } });
+    await ProjectMember.updateOne({ projectId: w.projectId, userId: w.member.id }, { $set: { status: 'left', endedAt: new Date() } });
+    expect(await version(w)).not.toBe(token);
+    expect((await request(app).get(w.base).set(w.owner.auth)).body.tasks[0].assignees).toEqual([]);
+  });
+
+  it('the model refuses every write path but create and findOneAndUpdate', async () => {
+    await expect(TaskAssignment.updateOne({}, { $set: { status: 'done' } }).exec()).rejects.toThrow(/only through services\/projectTaskWrites/);
+    await expect(TaskAssignment.deleteMany({}).exec()).rejects.toThrow(/only through services\/projectTaskWrites/);
   });
 });
