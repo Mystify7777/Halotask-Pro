@@ -12,6 +12,15 @@ describe('one task', () => {
     const full = makeTask({ dueDate: '2026-12-24T00:00:00.000Z', dueTime: '17:30', tags: ['a'], assignees: [makeAssignee({ status: 'done', doneAt: '2026-11-05T00:00:00.000Z' }), makeAssignee({ userId: UID_B })] });
     expect(open(full)).toEqual(full);
   });
+  it('a closedAt that is not canonical is not believed', () => {
+    expect(asTask(makeClosed({ closedAt: '2026-11-03' }), PID, 'closed')).toBeNull();
+    expect(asTask(makeClosed({ closedAt: '2026-11-03T00:00:00Z' }), PID, 'closed')).toBeNull();
+    expect(asTask(makeClosed({ closedAt: '2026-13-03T00:00:00.000Z' }), PID, 'closed')).toBeNull();
+  });
+  it('real moments are believed: a leap day and the last second of a day', () => {
+    expect(open(makeTask({ createdAt: '2028-02-29T23:59:59.999Z', updatedAt: '2026-12-31T23:59:59.999Z' }))).not.toBeNull();
+    expect(open(makeTask({ createdAt: '2026-02-29T00:00:00.000Z' }))).toBeNull();
+  });
   it('a valid closed task is closed-only', () => {
     expect(asTask(makeClosed(), PID, 'closed')).toEqual(makeClosed());
     expect(asTask(makeClosed(), PID, 'open')).toBeNull();
@@ -19,6 +28,17 @@ describe('one task', () => {
   });
   it.each([
     ['an extra key', { extra: 1 }],
+    ['a createdAt that is only a day', { createdAt: '2026-11-01' }],
+    ['a createdAt in another spelling', { createdAt: 'Nov 1 2026' }],
+    ['a createdAt without milliseconds', { createdAt: '2026-11-01T00:00:00Z' }],
+    ['a createdAt with an offset', { createdAt: '2026-11-01T05:30:00.000+05:30' }],
+    ['a createdAt with a space instead of T', { createdAt: '2026-11-01 00:00:00.000Z' }],
+    ['a createdAt on a day that does not exist', { createdAt: '2026-02-30T00:00:00.000Z' }],
+    ['an updatedAt at hour 24', { updatedAt: '2026-11-01T24:00:00.000Z' }],
+    ['an updatedAt that is a number', { updatedAt: 1793491200000 }],
+    ['an updatedAt with a minute of 60', { updatedAt: '2026-11-01T00:60:00.000Z' }],
+    ['a doneAt that is not an ISO timestamp', { assignees: [makeAssignee({ status: 'done', doneAt: '11/05/2026' })] }],
+    ['a doneAt on a day that does not exist', { assignees: [makeAssignee({ status: 'done', doneAt: '2026-04-31T00:00:00.000Z' })] }],
     ['a task of another project', { projectId: 'c'.repeat(24) }],
     ['a bad id', { id: 'xyz' }],
     ['an empty title', { title: '' }],

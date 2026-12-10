@@ -18,12 +18,18 @@ export const TASK_NOT_FOUND = { message: 'Task not found' } as const;
 const ID = /^[a-f0-9]{24}$/i;
 const DUE_DATE = /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/;
 const DUE_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-const isDateText = (value: unknown): value is string => typeof value === 'string' && !Number.isNaN(Date.parse(value));
 /** A day that exists on the calendar (2026-02-30 does not): it must survive a round trip. Used only to VALIDATE; a due day is never displayed through a Date. */
 const isRealDay = (value: string): boolean => {
   const parsed = new Date(value);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString() === value;
 };
+/**
+ * A timestamp exactly as the server writes it (`toISOString()`): `YYYY-MM-DDTHH:mm:ss.sssZ`, UTC, three decimals, and a real moment
+ * (2026-02-30 or hour 24 do not survive the round trip). `Date.parse` alone also takes other spellings, so it is not the check.
+ * Used only to VALIDATE; no date is displayed through a Date.
+ */
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const isDateText = (value: unknown): value is string => typeof value === 'string' && ISO_INSTANT.test(value) && isRealDay(value);
 const isIdText = (value: unknown): value is string => typeof value === 'string' && ID.test(value);
 
 const asAssignee = (value: unknown): TaskAssignee | null => {

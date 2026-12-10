@@ -18,6 +18,21 @@
   "entries": [
     {
       "date": "2026-12-10",
+      "category": "Fix",
+      "title": "Project tasks, client read side: closed list tied to its project, session and view; strict timestamps (Team/Projects P5c fix)",
+      "description": "Client only. Review blocker on P5c: the closed-list pagination callback checked only the session, so a page-2 answer for project A that was still out could append to project B once B's page 1 had loaded (both on page 1). useClosedTasks now tags its state with the session, the project and the open view (every start of a read is a new view), and hides anything whose tag is not current IN RENDER, before any effect runs, so a project or session change never renders the previous tasks even for one render. The first page and every later page are guarded by the captured session, project and view on success and on failure; closing the closed list, going offline or starting over ends a view, and a request is not sent for a project that is no longer on screen. Also tightened: every task and assignee timestamp must be exactly YYYY-MM-DDTHH:mm:ss.sssZ and a real moment (Date.parse alone accepted other spellings, a bare day, offsets and numbers). New regression tests: useClosedTasks.test.tsx (project switch with data loaded, per-render checks, delayed page 2 across projects on success and failure, view closed and reopened, session replaced with data displayed, old session's page 2 success and failure; five of its tests fail on the previous hook) and timestamp cases in projectTaskReads.test.ts (eleven fail on the previous parser). Verification: client suite 136 files / 3,008 tests on a clean export of origin/main a86b6bc with both P5c patches; tsc --noEmit and production build passed; 43 mutation checks over the read side, 37 caught and 6 equivalent (the poll's own online and session guards, the page-2 store-session check and the view-end on cleanup, each duplicated by another guard; the page-2 project argument and the millisecond part of the timestamp pattern, each duplicated by an equal check); real Chromium on the production build for the poll lifecycle: first poll at 45 s answered unchanged, the next poll showed a server change at 90 s, no polls for 50 s while hidden, one poll at once on becoming visible, none within 50 s of leaving the page, no write sent. Not run: the dev server, a real server round trip.",
+      "files": [
+        "docs/context.md",
+        "halotasks-client/src/projects/projectTaskReads.test.ts",
+        "halotasks-client/src/projects/projectTaskReads.ts",
+        "halotasks-client/src/projects/useClosedTasks.test.tsx",
+        "halotasks-client/src/projects/useClosedTasks.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-10",
       "category": "Feature",
       "title": "Project tasks, client read side: Tasks tab, open and closed lists, cache, poll (Team/Projects P5c)",
       "description": "Client only; no server change and no personal client file changed. Read only: no project task is written from the client yet (P5d/P5e). New route /projects/:projectId/tasks (ProjectTasksPage), linked from the project page. The open list is read through useProjectRead (server first, a saved copy only when the server cannot answer) and saved under ONE key, project:<userId>:<projectId>:tasks, as {tasks, version}; removeProjectCopies (which compared exact keys) now removes it too, and sign-out, a replaced session and 'projects are off' clear it; the closed and deleted lists are never saved. A light poll runs every 45 s only while the page is visible, online and showing a server answer, one request at a time: GET ?status=open&known=<version> answers {unchanged, version} or the whole list; the version is compared for equality and never parsed; a failed or unbelievable poll changes nothing on screen, and a poll that proves 'Project not found' or 'projects are off' restarts the full read. The closed list is read on request, online only, paged (200), held in memory. Strict parsers (projectTaskReads.ts) believe only the exact pinned shapes (17 task keys, assignee keys, a day that exists on the calendar, a time only with a day, no deleted task, no other project's task, no duplicates, at most 500 open and 20 assignees); anything else counts as the server not answering. Due day and time are shown as entered ('Due 2026-12-24 17:30', never through a Date, never converted) with the note that times are not converted to each member's time zone. Names come from the members list; an unknown user is 'Former member'; while the members are unknown only a count is shown. projectTasks.contract.test.ts replays halotasks-server/tests/contracts/projectTasks.json through the real apiClient and proves the client constants equal it. Verification: client suite 135 files / 2,986 tests passed on a clean export of origin/main a86b6bc with the patch; tsc --noEmit and the production build passed; 31 mutation checks, 29 caught and 2 equivalent (the poll's own online and session guards are redundant with the read restarting on a connection or session change); real Chromium against a faked API on the production build (timezone Pacific/Kiritimati: due day and time unshifted, names and Former member, closed list, offline saved copy with 'Closed tasks need a connection', no write sent). Mocked: the HTTP service in page tests (the contract test replays through the real apiClient). Not run in a browser: the 45 s poll (fake timers only) and the dev server. Needs a real server: nothing new (CI covers the server contract).",
@@ -2500,5 +2515,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-10T11:24:27.633Z"
+  "lastUpdated": "2026-12-10T11:56:08.901Z"
 }
