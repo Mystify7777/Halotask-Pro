@@ -16,7 +16,15 @@
     "Accessibility"
   ],
   "entries": [
-    {
+    { "date": "2026-12-11",
+      "category": "Fix",
+      "title": "Fixes the failing test in `tests/projectTasks.realmongo.test.ts`",
+      "files": [
+        "halotasks-server/tests/projectTasks.realmongo.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
       "date": "2026-12-11",
       "category": "Fix",
       "title": "Project task writes: an unconfirmed write stays locked until retried or discarded (Team/Projects P5d fix)",

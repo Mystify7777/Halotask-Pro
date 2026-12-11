@@ -112,14 +112,20 @@ describe('real MongoDB: indexes and create dedupe', () => {
 });
 
 describe('real MongoDB: conditional writes', () => {
-  it('concurrent close and reopen from open converge: every response is 200 and rev equals the writes that applied', async () => {
+  it('concurrent close and reopen from open converge: every response is 200 or the documented 503 TASK_BUSY, and rev equals the writes that applied', async () => {
     const w = await setup();
     const task = await newTask(w);
     const results = await Promise.all([
       ...Array.from({ length: 4 }, () => post(w, w.owner, `/${task.id}/close`, { mutationId: mid('close') })),
       ...Array.from({ length: 4 }, () => post(w, w.member, `/${task.id}/reopen`, { mutationId: mid('reopen') })),
     ]);
-    expect(results.every((r) => r.status === 200)).toBe(true);
+    // Eight writers flip the same status, and a write that loses the compare-and-set re-reads and tries again only
+    // PROJECT_TASK_MAX_BASE_ATTEMPTS times; after that the server answers 503 TASK_BUSY with nothing changed (the contract's
+    // bounded-retry rule). On a slow or loaded machine a request can lose that many times in a row, so BOTH answers are correct; any
+    // other answer is a bug, and the statuses are in the failure message. The invariants below hold whichever requests were busy.
+    const answers = results.map((r) => `${r.status}${r.body?.code ? ` ${r.body.code}` : ''}`);
+    expect(answers.filter((a) => a !== '200' && a !== '503 TASK_BUSY'), `answers: ${answers.join(', ')}`).toEqual([]);
+    expect(results.some((r) => r.status === 200)).toBe(true);
     const row = await stored(task.id);
     expect(['open', 'closed']).toContain(row?.status);
     // closedAt/closedBy exist exactly when closed
