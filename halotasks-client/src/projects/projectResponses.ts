@@ -91,7 +91,14 @@ export type WriteRefusal =
   | 'already-accepted'
   | 'invite-limit'
   | 'invitations-unavailable'
-  | 'rate-limited';
+  | 'rate-limited'
+  // Project tasks (P5d)
+  | 'task-not-found'
+  | 'task-limit'
+  | 'mutation-id-reused'
+  | 'busy'
+  | 'due-date-removed'
+  | 'conflict';
 export type WriteFailure =
   | { kind: 'refused'; reason: WriteRefusal; message: string }
   | { kind: 'gone' }
@@ -133,7 +140,7 @@ const INVITATION_ALREADY_ACCEPTED = { code: 'INVITATION_ALREADY_ACCEPTED', messa
 const INVITE_LIMIT_REACHED = { code: 'INVITE_LIMIT_REACHED', message: 'A project can have at most 100 pending invitations' } as const;
 const INVITATIONS_UNAVAILABLE = { code: 'INVITATIONS_UNAVAILABLE', message: 'Invitations are not available on this server' } as const;
 /** The limiter's own answer. It is raised before the route runs, so it proves nothing was written; only this exact body is believed (a proxy's 429 is unknown). */
-const RATE_LIMITED = { message: 'Too many requests. Please try again later.' } as const;
+export const RATE_LIMITED = { message: 'Too many requests. Please try again later.' } as const;
 export const INVITE_VALIDATION_MESSAGES = [
   'Request body must be a JSON object.',
   'Only email can be sent',

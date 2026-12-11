@@ -45,6 +45,14 @@ const asAssignee = (value: unknown): TaskAssignee | null => {
 
 /** One task exactly as the list routes answer it, for the project that was asked about and in the state the list is for. */
 export function asTask(value: unknown, projectId: string, status: 'open' | 'closed'): ProjectTask | null {
+  return asTaskView(value, projectId, { status, deleted: false });
+}
+
+/**
+ * One task as ANY task route answers it (P5d writes): in the state the caller expects (`status`, or either), deleted or not as expected
+ * (a delete answers the task WITH its `deletedAt` and `deletedBy`; every other answer has both null). Same exact keys and rules as `asTask`.
+ */
+export function asTaskView(value: unknown, projectId: string, expect: { status: 'open' | 'closed' | 'any'; deleted: boolean }): ProjectTask | null {
   if (!isObject(value) || keysOf(value) !== [...TASK_KEYS].sort().join(',')) return null;
   const tags = value.tags;
   const assignees = value.assignees;
@@ -55,7 +63,8 @@ export function asTask(value: unknown, projectId: string, status: 'open' | 'clos
   const ok =
     isIdText(value.id) &&
     value.projectId === projectId &&
-    value.status === status &&
+    (value.status === 'open' || value.status === 'closed') &&
+    (expect.status === 'any' || value.status === expect.status) &&
     typeof value.title === 'string' && value.title !== '' && value.title.length <= TASK_LIMITS.titleMaxLength &&
     typeof value.description === 'string' && value.description.length <= TASK_LIMITS.descriptionMaxLength &&
     PRIORITIES.some((candidate) => candidate === value.priority) &&
@@ -65,9 +74,8 @@ export function asTask(value: unknown, projectId: string, status: 'open' | 'clos
     isIdText(value.createdBy) &&
     isDateText(value.createdAt) &&
     isDateText(value.updatedAt) &&
-    (status === 'closed' ? isDateText(value.closedAt) && isIdText(value.closedBy) : value.closedAt === null && value.closedBy === null) &&
-    value.deletedAt === null &&
-    value.deletedBy === null;
+    (value.status === 'closed' ? isDateText(value.closedAt) && isIdText(value.closedBy) : value.closedAt === null && value.closedBy === null) &&
+    (expect.deleted ? isDateText(value.deletedAt) && isIdText(value.deletedBy) : value.deletedAt === null && value.deletedBy === null);
   return ok ? (value as unknown as ProjectTask) : null;
 }
 

@@ -1,9 +1,13 @@
 import { apiClient, type BoundSession, type SessionRequestConfig } from '../services/api';
-import { LIST_URL, projectUrl, tasksClosedUrl, tasksKnownUrl, tasksOpenUrl } from './projectUrls';
+import { LIST_URL, projectUrl, taskUrl, tasksClosedUrl, tasksCreateUrl, tasksKnownUrl, tasksOpenUrl } from './projectUrls';
 import type { Project, ProjectMemberRow } from './types';
 
 // Reads (P4a) and, since P4c, writes. A read is "as the current session"; callers compare `sessionGeneration` before they use the
 // answer. A write is BOUND to the session that asked: if the account changed before the request is built, nothing is sent.
+/** What a task create sends: `mutationId` and `title`, plus only the fields that were set. */
+export type TaskCreateBody = { mutationId: string; title: string; description?: string; priority?: 'low' | 'medium' | 'high'; tags?: string[]; dueDate?: string; dueTime?: string };
+/** What a task edit sends: `mutationId`, the changed fields (null clears a due date or time) and `base`, the values the person began editing from. */
+export type TaskUpdateBody = { mutationId: string; base?: Record<string, unknown> } & Partial<Omit<TaskCreateBody, 'mutationId' | 'dueDate' | 'dueTime'>> & { dueDate?: string | null; dueTime?: string | null };
 export type CreateProjectInput = { name: string; description?: string };
 /** What a settings change sends: only what changed; a null description clears it (the server also clears on a blank one). */
 export type UpdateProjectInput = { name?: string; description?: string | null };
@@ -102,6 +106,41 @@ export const projectService = {
   },
   tasksClosed: async (projectId: string, page: number): Promise<{ status: number; data: unknown }> => {
     const response = await apiClient.get<unknown>(tasksClosedUrl(projectId, page));
+    return { status: response.status, data: response.data };
+  },
+  /**
+   * Project task WRITES (P5d). Every one is bound to the session that asked (nothing is sent if the account changed first), carries a
+   * mutation id the caller chose (resent UNCHANGED when the same change is tried again) and answers with the whole response,
+   * read by projectTaskOps, which does not trust the shape. Nothing here is retried.
+   */
+  taskCreate: async (projectId: string, body: TaskCreateBody, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.post<unknown>(tasksCreateUrl(projectId), body, bound(session));
+    return { status: response.status, data: response.data };
+  },
+  taskUpdate: async (projectId: string, taskId: string, body: TaskUpdateBody, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.patch<unknown>(taskUrl(projectId, taskId), body, bound(session));
+    return { status: response.status, data: response.data };
+  },
+  taskClose: async (projectId: string, taskId: string, mutationId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.post<unknown>(taskUrl(projectId, taskId, '/close'), { mutationId }, bound(session));
+    return { status: response.status, data: response.data };
+  },
+  taskReopen: async (projectId: string, taskId: string, mutationId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.post<unknown>(taskUrl(projectId, taskId, '/reopen'), { mutationId }, bound(session));
+    return { status: response.status, data: response.data };
+  },
+  taskDelete: async (projectId: string, taskId: string, mutationId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.post<unknown>(taskUrl(projectId, taskId, '/delete'), { mutationId }, bound(session));
+    return { status: response.status, data: response.data };
+  },
+  /** One task, the whole response, for the re-read that settles an ambiguous write. */
+  taskAnswer: async (projectId: string, taskId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.get<unknown>(taskUrl(projectId, taskId), bound(session));
+    return { status: response.status, data: response.data };
+  },
+  /** The open list, the whole response, bound to the session that wrote (the display read `tasksOpen` is unbound). */
+  tasksOpenBound: async (projectId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.get<unknown>(tasksOpenUrl(projectId), bound(session));
     return { status: response.status, data: response.data };
   },
   members: async (projectId: string): Promise<ProjectMemberRow[]> => {

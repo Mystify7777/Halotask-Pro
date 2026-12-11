@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 // Every source file of this folder, as text (Vite's ?raw glob: no Node typings in the client).
 const raw = import.meta.glob('./*.{ts,tsx}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 const read = (name: string) => raw[`./${name}`].replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-const readSide = ['projectTaskReads.ts', 'useProjectTasks.ts', 'useClosedTasks.ts', 'ProjectTasksPage.tsx'];
+const readSide = ['projectTaskReads.ts', 'useProjectTasks.ts', 'useClosedTasks.ts'];
+// The page reads AND (P5d) writes, through the hooks and operations below only; see projectTaskWrites.structure.test.ts.
+const notPersonal = [...readSide, 'ProjectTasksPage.tsx', 'projectTaskOps.ts', 'TaskForm.tsx', 'taskForm.ts', 'taskWriteResponses.ts', 'mutationId.ts'];
 
 describe('the task read side', () => {
   it.each(readSide)('%s sends no write and uses no write service', (name) => {
@@ -14,7 +16,7 @@ describe('the task read side', () => {
     expect(source).not.toMatch(/useProjectWrite|projectService\.(update|archive|unarchive|create|leave|removeMember|transferOwnership|invite|revokeInvitation)\b/);
   });
 
-  it.each(readSide)('%s never touches the personal task store or its cache key', (name) => {
+  it.each(notPersonal)('%s never touches the personal task store or its cache key', (name) => {
     const source = read(name);
     expect(source).not.toMatch(/offlineDb\.(get|set)\(\s*['"]tasks['"]/);
     expect(source).not.toMatch(/from ['"]\.\.\/(store\/taskStore|hooks\/useTasks|services\/taskService)/);
@@ -41,6 +43,6 @@ describe('the task read side', () => {
 
   it('the only key the task read side writes is the open list key', () => {
     expect(read('useProjectTasks.ts').match(/projectKeys\.\w+/g)?.every((use: string) => use === 'projectKeys.tasks')).toBe(true);
-    expect(read('ProjectTasksPage.tsx').match(/projectKeys\.\w+/g)?.every((use: string) => use === 'projectKeys.members')).toBe(true);
+    expect(read('ProjectTasksPage.tsx').match(/projectKeys\.\w+/g)?.every((use: string) => use === 'projectKeys.members' || use === 'projectKeys.detail')).toBe(true);
   });
 });

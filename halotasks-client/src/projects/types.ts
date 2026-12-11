@@ -57,8 +57,9 @@ export type ProjectTask = {
   updatedAt: string;
   closedAt: string | null;
   closedBy: string | null;
-  deletedAt: null;
-  deletedBy: null;
+  /** Only a delete's own answer (and an Owner's view of a deleted task) carries these; the lists never do. */
+  deletedAt: string | null;
+  deletedBy: string | null;
   assignees: TaskAssignee[];
 };
 /** The open list as the server answers it. `version` is opaque: compared for equality, never parsed. */

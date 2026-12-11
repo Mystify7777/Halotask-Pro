@@ -14,19 +14,25 @@ export const REFUSAL_TEXT = {
   'invite-limit': 'This project has 100 pending invitations. Revoke some first.',
   'invitations-unavailable': "Inviting isn't set up on this server.",
   'rate-limited': 'Too many invitations for now. Try again later.',
+  'task-not-found': 'That task is no longer there.',
+  'task-limit': 'This project has 500 open tasks. Close or delete some first.',
+  'mutation-id-reused': 'That change was already sent in another form. Check the task and try again.',
+  busy: 'The task kept changing, so nothing was changed. Try again.',
+  'due-date-removed': 'Its due date was removed while you were editing. Nothing was changed.',
+  conflict: 'Someone else changed this task while you were editing. Nothing was changed.',
 } as const;
 
 export function writePhaseText(
   phase: WritePhase,
-  words: { sending: string; done: string; gone?: string; unresolved?: { unread: string; differs: string } },
+  words: { sending: string; done: string; gone?: string; notApplied?: string; refusals?: Partial<Record<keyof typeof REFUSAL_TEXT, string>>; unresolved?: { unread: string; differs: string } },
 ): string | null {
   switch (phase.kind) {
     case 'sending': return words.sending;
     case 'done': return words.done;
-    case 'refused': return phase.reason === 'invalid' ? phase.message : REFUSAL_TEXT[phase.reason];
+    case 'refused': return phase.reason === 'invalid' ? phase.message : words.refusals?.[phase.reason] ?? REFUSAL_TEXT[phase.reason];
     case 'gone': return words.gone ?? "You're no longer a member of this project.";
     case 'feature-off': return "Projects aren't available on this server.";
-    case 'not-applied': return "That change doesn't appear to have been made. You can try again.";
+    case 'not-applied': return words.notApplied ?? "That change doesn't appear to have been made. You can try again.";
     case 'unresolved':
       return phase.seen === 'differs'
         ? words.unresolved?.differs ?? "We checked again and the project doesn't show the change yet, but it may still arrive. "

@@ -1538,6 +1538,7 @@ open authentication decision: `halotasks-server/docs/mcp.md`. What matters for t
   with an allow-list `select` (never `userId`, `completionId`, `appliedMutations`, `clientKey`, `reminderSent`).
 - **Summary dates** follow #41/#42: day in the account's zone (UTC if unset), timed tasks by exact deadline; never `dueDate < now` as instants.
 - **Not built**: write tools, project scopes, per-client revocable credentials/OAuth, dependencies/comments (no such models).
+- **Drift guard**: `taskValidationMessages.drift.test.ts` reads the server source (`projectTaskValidators.ts`, `requestBody.ts`, `services/projectTasks.ts`) as text and fails if a pinned validation message or the due-date-removed message no longer matches it. Not a contract; the real fix is to add the messages to the contract file.
 - **Tests**: `tests/mcp.routes.test.ts` (33), `tests/mcp.flag.test.ts` (17; the opt-in, isolated per case) with 19 mutants caught and `tests/mcp.readService.realmongo.test.ts` (CI gate).
 
 ## API Security Headers (Issue #28)
@@ -2235,6 +2236,21 @@ Client only; no server change. Read only: nothing in this patch writes a project
 - **Parsers** (`projectTaskReads.ts`): only the exact pinned shapes are believed (17 task keys, 4 assignee keys, day `YYYY-MM-DDT00:00:00.000Z` that exists on the calendar, time `HH:mm` only with a day, no deleted task, no other project's task, no duplicate ids or assignees, at most 500 open / 20 assignees). Anything else is treated as the server not answering.
 - **Due day and time (R1)**: shown as entered (`Due 2026-12-24 17:30`), never through a `Date`, never converted; the page says "Times are shown as entered. They are not converted to each member's time zone." when any task has a time.
 - **Contract**: `projectTasks.contract.test.ts` replays `halotasks-server/tests/contracts/projectTasks.json` through the real `apiClient` and proves the client constants equal it.
+
+## Project Tasks, Client Writes (Team/Projects P5d)
+
+Client only; no server change. Create, edit, close, reopen and delete (soft) of project tasks from `/projects/:projectId/tasks`. Assignments are P5e; there is no restore UI in P5 (Q7).
+
+- **Online only, from a fresh answer only**: controls appear only when the open list AND the project answer came from the server this session (so role and archived status are current), the project is not archived, the browser is online and no write is in flight or unresolved. A saved copy shows no controls. Nothing is queued offline and no write data is saved anywhere.
+- **One write at a time**: the page uses one shared `useProjectWrite()` (single flight). `projectTaskOps.ts` holds the operations (`createOp`, `updateOp`, `statusOp`, `deleteOp`), all `idempotent: true`, sent through `projectService` and classified by `taskWriteResponses.ts`.
+- **Mutation ids (Q4)**: `useIntentId` holds one id per intended change (same change → same id, any other change → a new id), released on done or any proven refusal, tied to the session. A manual retry after an unknown outcome therefore resends the SAME id; the server replays instead of applying twice. Ids come only from `newMutationId` (32 hex characters).
+- **Unknown outcome**: never retried automatically. A session-bound re-read settles it: update/close/reopen read the task (matching the sent fields / wanted status), delete treats the exact 404 "Task not found" as applied, create re-reads the open list but always reports "not confirmed" (tasks carry no mutation id; the manual retry with the same id settles it). If the re-read cannot be made the controls stay closed with "Check again".
+- **Unconfirmed attempt stays locked**: after a "not confirmed" result the page keeps that attempt (same payload, same mutation id) and locks every other write control and the form, because a changed payload would carry a NEW id while the first request may still land (two creates). Only "Try again" (the exact same request) or "Discard this attempt" (asks first: it may still have been saved; reads the lists again; releases the id) is offered. Tagged with project and session like the rest of the page state.
+- **Edit**: the form works from a snapshot taken when "Edit" is clicked; only changed fields are sent, with `base` = the values the edit began from (clearing sends null; clearing the day also clears the time). A 409 `TASK_FIELD_CONFLICT` saves nothing, shows per field what it is now and what you wanted, and "Start again from the latest" reloads the form from the task in the 409.
+- **Due day and time (R1)**: entered with `type=date` / `type=time`, sent as `YYYY-MM-DD` and `HH:mm`, never through a `Date`, never converted; the form says "Times are shown as entered. They are not converted to each member's time zone."
+- **Refusals** shown as proven: 403, `PROJECT_ARCHIVED`, task not found, project not found, task limit (500 open), busy (503), rate limit (429), field conflict, and 400 with a pinned message (shown with generic text, server text is not echoed). Only exact contract-pinned shapes count; anything else is an unknown outcome.
+- **Not covered by the contract file** (`projectTasks.json`), pinned from reading the server source instead: the 400 validation messages (`projectTaskValidators.ts`) and the `TASK_DUE_DATE_REMOVED` message. Suggest adding them to the contract in a later server patch.
+- **Tests**: `taskForm.test.ts`, `projectTaskOps.test.ts`, `projectTaskWrites.contract.test.ts` (replays the write contract through the real `apiClient`), `ProjectTasksPage.write.test.tsx`, `projectTaskWrites.structure.test.ts` (source guards).
 
 ## Documentation System
 

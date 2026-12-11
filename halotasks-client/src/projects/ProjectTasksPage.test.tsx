@@ -124,7 +124,7 @@ describe('offline, unreachable and refused', () => {
     setOnline(false);
     renderPage();
     expect(await screen.findByText('Saved task')).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toMatch(/You're offline\. Showing the copy saved/);
+    expect(screen.getAllByRole('status').map((n) => n.textContent).join(' ')).toMatch(/You're offline\. Showing the copy saved/);
     expect(svc.tasksOpen).not.toHaveBeenCalled();
   });
 
@@ -145,7 +145,7 @@ describe('offline, unreachable and refused', () => {
     svc.tasksOpen.mockRejectedValue(networkError());
     const first = renderPage();
     expect(await screen.findByText('Saved task')).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toMatch(/Can't reach the server/);
+    expect(screen.getAllByRole('status').map((n) => n.textContent).join(' ')).toMatch(/Can't reach the server/);
     first.unmount();
     await clearProjectCache();
     renderPage();
