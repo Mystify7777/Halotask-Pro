@@ -150,6 +150,13 @@ export const startSessionDouble = async () => {
 
 function matches(row: Row, filter: Row, allowed: string[]): boolean {
   return Object.entries(filter).every(([key, wanted]) => {
+    // The outbox room condition (P6b): `outbox.<n>` exists or not, nothing else.
+    if (/^outbox\.\d+$/.test(key)) {
+      if (!allowed.includes('outbox')) throw new Error(`unexpected filter key ${key}`);
+      if (JSON.stringify(wanted) !== '{"$exists":false}' && JSON.stringify(wanted) !== '{"$exists":true}') throw new Error('unexpected outbox condition');
+      const present = (row.outbox ?? [])[Number(key.split('.')[1])] !== undefined;
+      return (wanted as { $exists: boolean }).$exists === present;
+    }
     if (!allowed.includes(key)) throw new Error(`unexpected filter key ${key}`);
     if (wanted !== null && typeof wanted === 'object') {
       const operators = Object.keys(wanted);
@@ -201,11 +208,16 @@ function applyUpdate(name: string, table: Row[], filter: Row, update: Row, optio
     Object.assign(row, update.$set ?? {});
     for (const key of Object.keys(update.$unset ?? {})) delete row[key];
   }
-  return { matchedCount: hits.length };
+  return { matchedCount: hits.length, modifiedCount: hits.length };
 }
 
 const project = (row: Row, fields: string | null): Row => {
-  if (fields === null) return { ...row };
+  // `outbox` is select:false: only an explicit '+outbox' returns it (P6b).
+  if (fields === '+outbox') return { ...row };
+  if (fields === null) {
+    const { outbox: _outbox, ...rest } = row;
+    return rest;
+  }
   const out: Row = { _id: row._id };
   for (const field of fields.split(' ')) if (field in row) out[field] = row[field];
   return out;
@@ -226,7 +238,7 @@ const sorted = (rows: Row[], order: Row | null) =>
 let clock = Date.UTC(2026, 0, 1);
 const tick = () => new Date((clock += 1000));
 
-const PROJECT_FIELDS = ['name', 'description', 'createdBy'];
+const PROJECT_FIELDS = ['name', 'description', 'createdBy', 'outbox'];
 const MEMBER_KEYS = ['_id', 'projectId', 'userId', 'role', 'status'];
 const MEMBER_CREATE = ['projectId', 'userId', 'role', 'status', 'joinedAt'];
 const INVITE_KEYS = ['_id', 'projectId', 'email', 'status', 'tokenHash', 'expiresAt'];
@@ -242,6 +254,12 @@ export const ProjectDouble = {
     store.projects.push(row);
     return { _id: row._id, toObject: () => ({ ...row }) };
   },
+  findOne: (filter: Row) =>
+    query((fields, _order, session) => {
+      record('Project.findOne', session);
+      const row = store.projects.find((p) => matches(p, filter, ['_id']));
+      return row ? project(row, fields) : null;
+    }),
   findById: (id: string) =>
     query((fields, _order, session) => {
       record('Project.findById', session);
@@ -255,7 +273,7 @@ export const ProjectDouble = {
     }),
   countDocuments: async (filter: Row) => {
     record('Project.countDocuments', undefined);
-    return store.projects.filter((p) => matches(p, filter, ['_id', 'status'])).length;
+    return store.projects.filter((p) => matches(p, filter, ['_id', 'status', 'outbox'])).length;
   },
   findOneAndUpdate: (filter: Row, update: Row, options: Row) =>
     query((fields) => {
@@ -269,17 +287,40 @@ export const ProjectDouble = {
         locked.membershipRevision = (locked.membershipRevision ?? 0) + 1;
         return project(locked, fields);
       }
+      // P6b: the project's outbox. A pull is the projector's removal; a push alone, with the session, is an event appended inside
+      // a membership transaction. Neither touches updatedAt.
+      if (update.$pull) {
+        record('Project.pullOutbox', options.session);
+        if (JSON.stringify(Object.keys(update)) !== '["$pull"]' || JSON.stringify(Object.keys(update.$pull)) !== '["outbox"]') throw new Error('unexpected $pull update');
+        if (options.timestamps !== false) throw new Error('an outbox pull must not touch timestamps');
+        if (JSON.stringify(Object.keys(filter)) !== '["_id"]') throw new Error('an outbox pull is addressed by _id only');
+        const target = store.projects.find((p) => matches(p, filter, ['_id']));
+        if (!target) return null;
+        const wanted = update.$pull.outbox.eventId.$in as string[];
+        target.outbox = (target.outbox ?? []).filter((event: Row) => !wanted.includes(event.eventId));
+        return project(target, fields);
+      }
+      if (JSON.stringify(Object.keys(update)) === '["$push"]' && options.timestamps === false) {
+        record('Project.appendEvent', options.session);
+        if (!options.session || JSON.stringify(Object.keys(update.$push)) !== '["outbox"]') throw new Error('unexpected event append');
+        const target = store.projects.find((p) => matches(p, filter, ['_id', 'outbox']));
+        if (!target) return null;
+        target.outbox = [...(target.outbox ?? []), update.$push.outbox];
+        return project(target, fields);
+      }
       record('Project.findOneAndUpdate', options.session);
       store.hooks.beforeProjectUpdate?.();
       if (options.returnDocument !== 'after' || options.runValidators !== true) throw new Error('unexpected update options');
-      for (const op of Object.keys(update)) if (!['$set', '$unset'].includes(op)) throw new Error(`unexpected operator ${op}`);
+      for (const op of Object.keys(update)) if (!['$set', '$unset', '$push'].includes(op)) throw new Error(`unexpected operator ${op}`);
+      if (update.$push && JSON.stringify(Object.keys(update.$push)) !== '["outbox"]') throw new Error('unexpected $push');
       for (const key of [...Object.keys(update.$set ?? {}), ...Object.keys(update.$unset ?? {})]) {
         if (!['name', 'description', 'status', 'archivedAt'].includes(key)) throw new Error(`unexpected update field ${key}`);
       }
-      const row = store.projects.find((p) => matches(p, filter, ['_id', 'status']));
+      const row = store.projects.find((p) => matches(p, filter, ['_id', 'status', 'outbox']));
       if (!row) return null;
       Object.assign(row, update.$set ?? {}, { updatedAt: tick() });
       for (const key of Object.keys(update.$unset ?? {})) delete row[key];
+      if (update.$push?.outbox) row.outbox = [...(row.outbox ?? []), update.$push.outbox];
       return project(row, fields);
     }),
 };

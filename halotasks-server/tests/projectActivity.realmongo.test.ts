@@ -54,7 +54,9 @@ type World = Awaited<ReturnType<typeof setup>>;
 const newTask = async (w: World, title = 'T') => (await request(app).post(w.base).set(w.owner.auth).send({ mutationId: mid('create'), title })).body.task as { id: string };
 const storedTask = (id: string) => ProjectTask.collection.findOne({ _id: new mongoose.Types.ObjectId(id) });
 const pending = async (id: string) => ((await storedTask(id))?.outbox ?? []) as Array<{ type: string; eventId: string }>;
-const types = async (projectId: string) => (await ProjectActivity.find({ projectId }).sort({ at: 1, eventId: 1 }).lean()).map((row) => row.type);
+// Task and assignment events only: the project's own events (project.created, from setup) are P6b's and not under test here.
+const TASK_EVENTS = { $regex: '^(task|assignment)\\.' };
+const types = async (projectId: string) => (await ProjectActivity.find({ projectId, type: TASK_EVENTS }).sort({ at: 1, eventId: 1 }).lean()).map((row) => row.type);
 const close = (w: World, id: string) => request(app).post(`${w.base}/${id}/close`).set(w.owner.auth).send({ mutationId: mid('close') });
 const host = (id: string) => ({ kind: 'task' as const, filter: { _id: new mongoose.Types.ObjectId(id) } });
 
@@ -116,7 +118,7 @@ describe('real MongoDB: the event is part of the write', () => {
     await close(w, task.id);
     expect(await types(w.projectId)).toEqual(['task.created', 'task.edited', 'task.closed']);
     expect(await pending(task.id)).toEqual([]);
-    const rows = await ProjectActivity.find({ projectId: w.projectId }).lean();
+    const rows = await ProjectActivity.find({ projectId: w.projectId, type: TASK_EVENTS }).lean();
     expect(rows.every((row) => row.actorName === 'owner')).toBe(true);
   });
 
@@ -128,9 +130,9 @@ describe('real MongoDB: the event is part of the write', () => {
     expect(res.status).toBe(200);
     expect((await storedTask(task.id))?.status).toBe('closed');
     expect((await pending(task.id)).map((e) => e.type)).toEqual(['task.closed']);
-    expect(await types(w.projectId)).toEqual([]); // not even the creation: the projection was down for both
+    expect(await types(w.projectId)).toEqual(['task.created']); // the creation was projected inline before the projection went down
     spy.mockRestore();
-    expect(await drainHost(host(task.id))).toBe(2);
+    expect(await drainHost(host(task.id))).toBe(1);
     expect(await types(w.projectId)).toEqual(['task.created', 'task.closed']);
     expect(await drainHost(host(task.id))).toBe(0);
   });
@@ -142,7 +144,7 @@ describe('real MongoDB: the event is part of the write', () => {
     await close(w, task.id);
     spy.mockRestore();
     await Promise.all(Array.from({ length: 8 }, () => drainHost(host(task.id)).catch(() => 0)));
-    expect(await ProjectActivity.countDocuments({ projectId: w.projectId })).toBe(2);
+    expect(await ProjectActivity.countDocuments({ projectId: w.projectId, type: TASK_EVENTS })).toBe(2);
     expect(await pending(task.id)).toEqual([]);
   });
 

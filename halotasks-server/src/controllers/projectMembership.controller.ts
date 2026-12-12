@@ -1,3 +1,4 @@
+import { ACTIVITY_BACKLOG, ACTIVITY_BACKLOG_MESSAGE } from '../utils/projectActivityEvents';
 import type { Response } from 'express';
 import type { AuthenticatedRequest } from '../middleware/auth.middleware';
 import {
@@ -34,6 +35,7 @@ const ERRORS: Record<membership.MembershipError, { status: number; body: object 
   INVITE_LIMIT_REACHED: coded(409, 'INVITE_LIMIT_REACHED', `A project can have at most ${MAX_PENDING_INVITES} pending invitations`),
   INVITATIONS_UNAVAILABLE: coded(503, 'INVITATIONS_UNAVAILABLE', 'Invitations are not available on this server'),
   INVITATION_NOT_FOUND: { status: 404, body: INVITATION_NOT_FOUND },
+  ACTIVITY_BACKLOG: coded(503, ACTIVITY_BACKLOG, ACTIVITY_BACKLOG_MESSAGE),
   INVITATION_ALREADY_ACCEPTED: coded(409, 'INVITATION_ALREADY_ACCEPTED', 'This invitation has already been accepted'),
 };
 

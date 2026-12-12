@@ -9,6 +9,7 @@ import {
   resetStore, startSessionDouble, store, transactionOpen, UserDouble, type Row,
 } from './helpers/projectDoubles';
 import type { EmailMessage, SendResult } from '../src/services/emailService';
+import { ProjectActivityDouble } from './helpers/projectTaskDoubles';
 import { TEST_JWT_SECRET as SECRET } from './testConfig';
 
 // P3: invitations and membership against the REAL app with strict in-memory models and a transaction double that rolls
@@ -37,6 +38,7 @@ beforeAll(async () => {
   delete process.env.TRUST_PROXY_HOPS;
   delete process.env.MCP_ENABLED;
   vi.doMock('../src/models/Project.model', () => ({ default: ProjectDouble }));
+  vi.doMock('../src/models/ProjectActivity.model', () => ({ default: ProjectActivityDouble }));
   vi.doMock('../src/models/ProjectMember.model', () => ({ default: ProjectMemberDouble }));
   vi.doMock('../src/models/ProjectInvite.model', () => ({ default: ProjectInviteDouble }));
   vi.doMock('../src/models/User.model', () => ({ default: UserDouble }));
@@ -189,7 +191,9 @@ describe('sending an invitation', () => {
       shapes.push([res.status, Object.keys(res.body).sort(), Object.keys(res.body.invitation).sort(), res.body.delivery, [...store.calls]]);
     }
     for (const shape of shapes) expect(shape).toEqual(shapes[0]);
-    expect(store.calls).not.toContain('User.find');
+    // The only account lookup besides the inviter's name is the projector's name snapshot AFTER the commit (P6b), and the double's
+    // User.find accepts an _id filter only, so a lookup by address would have thrown. Inside the transaction there is none.
+    expect(store.transactions.flatMap((t) => t.ops)).not.toContain('User.find');
   });
 
   it('inviting again rotates the one pending row: the old link dies, the new one works', async () => {
