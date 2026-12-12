@@ -211,6 +211,18 @@ export function getActivitySweepCronSecret(env: NodeJS.ProcessEnv = process.env)
   return secret;
 }
 
+/**
+ * The two scheduler secrets must differ, so a leak of one never opens the other trigger (P6c). Throws when both are set to the
+ * same value; unset or different secrets pass. Never echoes a value. Called at startup (server.ts).
+ */
+export function assertDistinctCronSecrets(env: NodeJS.ProcessEnv = process.env): void {
+  const email = getEmailReminderCronSecret(env);
+  const activity = getActivitySweepCronSecret(env);
+  if (email !== null && activity !== null && email === activity) {
+    throw new Error('ACTIVITY_SWEEP_CRON_SECRET must differ from EMAIL_REMINDER_CRON_SECRET');
+  }
+}
+
 export const DEFAULT_EMAIL_REMINDER_DAILY_CAP = 20;
 
 /**

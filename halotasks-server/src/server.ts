@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import app from './app';
 import { connectDB } from './config/db';
 import {
+  assertDistinctCronSecrets,
   getActivitySweepCronSecret,
   getEmailReminderCronSecret,
   getEmailReminderDailyCap,
@@ -50,8 +51,9 @@ try {
   exitWithFatalError('Invalid email reminder configuration', error);
 }
 
-// Team/Projects P6c: the activity sweep trigger is optional too (the startup sweep still runs); a secret that is set but too short is refused.
+// Team/Projects P6c: the activity sweep trigger is optional too (the startup sweep still runs); a secret that is set but too short, or equal to the email one, is refused.
 try {
+  assertDistinctCronSecrets();
   if (isProjectsEnabled() && !getActivitySweepCronSecret()) {
     console.warn('[ProjectActivity] ACTIVITY_SWEEP_CRON_SECRET not configured. Activity events are only swept at startup and by later changes.');
   }

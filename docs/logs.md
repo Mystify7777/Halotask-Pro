@@ -1529,6 +1529,12 @@ Two review findings and the CI failures of P6b. (1) Every invitation revocation 
 
 ### December 2026
 
+#### Review fixes for the project activity sweeper (Team/Projects P6c, server)
+
+**2026-12-12 · Fix · completed · Priority: high**
+
+Three review findings on the P6c sweeper. (1) The sweep answered complete: true even when more over-cap projects waited than one run trims (25). It now reads one more than it trims and answers complete: false when a further project exists, so the scheduler and the startup log know work is left; exactly 25 is still complete. (2) The two scheduler secrets (EMAIL_REMINDER_CRON_SECRET and ACTIVITY_SWEEP_CRON_SECRET) were documented as separate so one leak cannot open the other trigger, but equal values were accepted. assertDistinctCronSecrets now makes startup refuse them (trimmed comparison, no value echoed). (3) The 25 s sweep budget is documented as SOFT: it is checked between operations, so a database call or a host drain already running is not interrupted. A test-double fix (a 100k-row splice overflowed the stack) came with the new regression test. Verification: on a clean export of origin/main 775ddc9 with the P6c patch and this fix applied, tsc for src and tests and the build pass; the server suite passes except the files that need a downloaded MongoDB binary (CI-gated; this sandbox cannot download it); 7 further mutation checks, all caught.
+
 #### Project activity sweeper and retention (Team/Projects P6c, server)
 
 **2026-12-12 · Feature · completed · Priority: high**

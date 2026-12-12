@@ -9,7 +9,8 @@ import { pendingHostIds, type OutboxHost } from './projectTaskWrites';
 //     in-process timer) and once at startup;
 //   - a drain is idempotent (unique eventId), so overlapping, repeated or concurrent sweeps are harmless;
 //   - every host is tried at most once per run, so a document that cannot be drained cannot hold the run; the run is bounded by a
-//     time budget and a host cap, and reports what it left;
+//     time budget and a host cap, and reports what it left. The budget is SOFT: the deadline is checked between operations, so a
+//     single database call or one host's drain that is already running is not interrupted and may end after it;
 //   - it only drains and trims: it never changes `rev`, `updatedAt` or anything a client can see.
 // Age-based retention is not here: it is a TTL index on ProjectActivity.at (models/ProjectActivity.model.ts).
 
@@ -28,7 +29,7 @@ export type SweepSummary = {
   failed: number;
   /** Feed entries deleted by the per-project cap. */
   trimmed: number;
-  /** false = the time or host budget ended the run with work left; the next run continues. */
+  /** false = the time, host or per-run trim limit ended the run with work left; the next run continues. */
   complete: boolean;
 };
 
@@ -69,7 +70,10 @@ export async function sweepActivity(options: { budgetMs?: number; now?: () => nu
   // The per-project cap (D13): after the drains, so the newest entries are in.
   if (now() < deadline) {
     try {
-      for (const projectId of await activityStore.overLimit(ACTIVITY_MAX_PER_PROJECT, TRIM_PROJECTS_PER_RUN)) {
+      // One more than a run trims: a 26th over-cap project means work is left, so the answer must not say "complete".
+      const over = await activityStore.overLimit(ACTIVITY_MAX_PER_PROJECT, TRIM_PROJECTS_PER_RUN + 1);
+      if (over.length > TRIM_PROJECTS_PER_RUN) summary.complete = false;
+      for (const projectId of over.slice(0, TRIM_PROJECTS_PER_RUN)) {
         if (now() >= deadline) {
           summary.complete = false;
           break;

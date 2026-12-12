@@ -244,6 +244,25 @@ describe('retention: the per-project cap', () => {
     expect(trim).toHaveBeenCalledWith(big._id, MAX());
   });
 
+  it('more over-cap projects than one run trims: 25 are trimmed, complete is false, and the next run finishes the rest', async () => {
+    const owner = addUser('Owner');
+    const ids = Array.from({ length: 26 }, () => addProject(owner)._id as string);
+    ids.forEach((id) => fill(id, MAX() + 1));
+    const first = await sweeper.sweepActivity();
+    expect([first.trimmed, first.complete]).toEqual([25, false]);
+    expect(activityLog.rows.length).toBe(26 * MAX() + 1);
+    const second = await sweeper.sweepActivity();
+    expect([second.trimmed, second.complete]).toEqual([1, true]);
+    expect(activityLog.rows.length).toBe(26 * MAX());
+  }, 60_000);
+
+  it('exactly as many over-cap projects as one run trims is complete', async () => {
+    const owner = addUser('Owner');
+    Array.from({ length: 25 }, () => addProject(owner)._id as string).forEach((id) => fill(id, MAX() + 1));
+    const summary = await sweeper.sweepActivity();
+    expect([summary.trimmed, summary.complete]).toEqual([25, true]);
+  }, 60_000);
+
   it('a failing trim is counted and does not fail the sweep', async () => {
     const owner = addUser('Owner');
     const big = addProject(owner);
@@ -364,6 +383,21 @@ describe('startup sweep and configuration', () => {
       getActivitySweepCronSecret({ ACTIVITY_SWEEP_CRON_SECRET: 'short-secret' });
     } catch (error) {
       expect(String((error as Error).message)).not.toContain('short-secret');
+    }
+  });
+
+  it('assertDistinctCronSecrets: unset, one set, or different secrets pass; the same secret in both throws without echoing it', async () => {
+    const { assertDistinctCronSecrets } = await import('../src/config/env.js');
+    const email = 'e'.repeat(40);
+    expect(() => assertDistinctCronSecrets({})).not.toThrow();
+    expect(() => assertDistinctCronSecrets({ EMAIL_REMINDER_CRON_SECRET: email })).not.toThrow();
+    expect(() => assertDistinctCronSecrets({ ACTIVITY_SWEEP_CRON_SECRET: CRON })).not.toThrow();
+    expect(() => assertDistinctCronSecrets({ EMAIL_REMINDER_CRON_SECRET: email, ACTIVITY_SWEEP_CRON_SECRET: CRON })).not.toThrow();
+    expect(() => assertDistinctCronSecrets({ EMAIL_REMINDER_CRON_SECRET: ` ${CRON}`, ACTIVITY_SWEEP_CRON_SECRET: `${CRON} ` })).toThrow(/must differ/);
+    try {
+      assertDistinctCronSecrets({ EMAIL_REMINDER_CRON_SECRET: CRON, ACTIVITY_SWEEP_CRON_SECRET: CRON });
+    } catch (error) {
+      expect(String((error as Error).message)).not.toContain(CRON);
     }
   });
 

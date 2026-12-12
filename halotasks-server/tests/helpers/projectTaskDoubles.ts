@@ -94,7 +94,8 @@ export const ProjectActivityDouble = {
         return !before;
       });
       const deletedCount = activityLog.rows.length - keep.length;
-      activityLog.rows.splice(0, activityLog.rows.length, ...keep);
+      activityLog.rows.length = 0;
+      for (const row of keep) activityLog.rows.push(row); // not splice(...keep): a spread of 100k rows overflows the stack
       return { deletedCount };
     },
   },

@@ -18,6 +18,24 @@
   "entries": [
     {
       "date": "2026-12-12",
+      "category": "Fix",
+      "title": "Review fixes for the project activity sweeper (Team/Projects P6c, server)",
+      "description": "Three review findings on the P6c sweeper. (1) The sweep answered complete: true even when more over-cap projects waited than one run trims (25). It now reads one more than it trims and answers complete: false when a further project exists, so the scheduler and the startup log know work is left; exactly 25 is still complete. (2) The two scheduler secrets (EMAIL_REMINDER_CRON_SECRET and ACTIVITY_SWEEP_CRON_SECRET) were documented as separate so one leak cannot open the other trigger, but equal values were accepted. assertDistinctCronSecrets now makes startup refuse them (trimmed comparison, no value echoed). (3) The 25 s sweep budget is documented as SOFT: it is checked between operations, so a database call or a host drain already running is not interrupted. A test-double fix (a 100k-row splice overflowed the stack) came with the new regression test. Verification: on a clean export of origin/main 775ddc9 with the P6c patch and this fix applied, tsc for src and tests and the build pass; the server suite passes except the files that need a downloaded MongoDB binary (CI-gated; this sandbox cannot download it); 7 further mutation checks, all caught.",
+      "files": [
+        "docs/context.md",
+        "halotasks-server/src/config/env.ts",
+        "halotasks-server/src/controllers/activitySweep.controller.ts",
+        "halotasks-server/src/server.ts",
+        "halotasks-server/src/services/projectActivitySweeper.ts",
+        "halotasks-server/tests/helpers/projectTaskDoubles.ts",
+        "halotasks-server/tests/projectActivity.sweep.routes.test.ts",
+        "halotasks-server/tests/projects.structure.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-12",
       "category": "Feature",
       "title": "Project activity sweeper and retention (Team/Projects P6c, server)",
       "description": "Server only, behind PROJECTS_ENABLED; nothing reads the feed yet. A sweeper drains every Project, ProjectTask and TaskAssignment document that still holds activity events (the partial outbox index), so an event whose projection failed is never stranded when no later change to its document comes (D10 G3). It runs from POST /api/internal/activity/sweep (an external scheduler with Authorization: Bearer ACTIVITY_SWEEP_CRON_SECRET, a separate secret of at least 32 characters; route absent with the flag off, 404 with the secret unset, 401 wrong credential, 409 overlapping, counts only) and once at startup (never blocks or throws). Each host is tried at most once per run, so a host that cannot be drained cannot stall it; a time budget (25 s) and a host cap bound it and the answer says whether it was complete. Drains are idempotent, so concurrent or repeated sweeps are harmless, and a sweep never moves rev, updatedAt or membershipRevision. Retention (D13): a TTL index on ProjectActivity.at keeps entries 180 days; the sweeper also deletes the entries beyond the newest 5,000 per project (index-only group, cut by (at, eventId), at most 25 projects per run) through activityStore.trim, the only delete path in code. Known limits: until a scheduler is configured only startup and later changes sweep; the TTL monitor runs about once a minute; changing the retention later needs collMod. Verification: on a clean export of origin/main 775ddc9 the server suite passed except the files that need a downloaded MongoDB binary (CI-gated, including the new tests/projectActivity.sweep.realmongo.test.ts; this sandbox cannot download it); tsc for src and tests and the build passed; 23 mutation checks, 23 caught. Mocked: the models (strict in-memory doubles). Not run here: the TTL monitor, the index-only group and the native deleteMany on a real MongoDB, and concurrent sweeps against a real unique index.",
@@ -2695,5 +2713,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-12T19:54:50.039Z"
+  "lastUpdated": "2026-12-12T20:05:23.838Z"
 }

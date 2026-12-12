@@ -504,6 +504,13 @@ describe('activity sweeper and retention (P6c)', () => {
     expect(server).toMatch(/if \(isProjectsEnabled\(\)\) \{\s*void import\('\.\/services\/projectActivitySweeper\.js'\)\.then\(\(\{ runStartupSweep \}\) => runStartupSweep\(\)\)/);
   });
 
+  it('startup refuses equal scheduler secrets, and the sweeper reads one more project than it trims to know whether it finished', () => {
+    expect(fs.readFileSync(path.join(src, 'server.ts'), 'utf8')).toMatch(/assertDistinctCronSecrets\(\);/);
+    const text = code('services/projectActivitySweeper.ts');
+    expect(text).toMatch(/overLimit\(ACTIVITY_MAX_PER_PROJECT, TRIM_PROJECTS_PER_RUN \+ 1\)/);
+    expect(text).toMatch(/over\.length > TRIM_PROJECTS_PER_RUN\) summary\.complete = false/);
+  });
+
   it('the trigger has its own secret and never reads the email-reminder one', () => {
     const controller = code('controllers/activitySweep.controller.ts');
     expect(controller).toMatch(/getActivitySweepCronSecret/);

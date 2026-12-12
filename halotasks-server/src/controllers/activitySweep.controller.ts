@@ -8,6 +8,7 @@ import { getActivitySweepCronSecret } from '../config/env';
 // startup). Same rules as the email-reminder trigger: `Authorization: Bearer <ACTIVITY_SWEEP_CRON_SECRET>`, compared in constant
 // time on SHA-256 digests; a DIFFERENT secret from the email one; no user token is accepted; with the secret unset the route does not
 // exist (404); the body and query are ignored. It exists only when PROJECTS_ENABLED=true (the route is not registered otherwise).
+// The 25 s budget of the sweep is soft (checked between operations), so an overlong database call can run past it.
 // Idempotent: a repeated or concurrent call is harmless (drains are idempotent). At most one sweep runs per process at a time; an
 // overlapping call gets 409 and can be retried. Answers counts only (no project, user, title or address).
 
