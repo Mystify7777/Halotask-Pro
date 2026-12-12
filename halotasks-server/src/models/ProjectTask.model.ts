@@ -1,4 +1,5 @@
 import { Error as MongooseError, Query, Schema, model } from 'mongoose';
+import { outboxField } from './outboxEvent.schema';
 import { DESCRIPTION_MAX_LENGTH, DUE_TIME_PATTERN, TAGS_MAX_COUNT, TAG_MAX_LENGTH, TASK_PRIORITIES, TITLE_MAX_LENGTH } from '../utils/taskValidators';
 
 /**
@@ -64,6 +65,8 @@ const projectTaskSchema = new Schema(
     createFp: { type: String, required: true, immutable: true },
     /** The last applied edit/close/reopen/delete/restore mutations, written in the SAME write as the change. Never returned. */
     appliedMutations: { type: [markerSchema], select: false, default: undefined },
+    /** Activity events waiting to be projected (P6, D10): appended in the SAME write as the change, removed by the projector. Never returned. */
+    outbox: outboxField,
     /** Incremented by every committed change, in the same write (R2). Never returned. */
     rev: { type: Number, required: true, default: 0 },
   },
@@ -76,6 +79,8 @@ projectTaskSchema.index({ projectId: 1, status: 1, deletedAt: 1, createdAt: 1 })
 projectTaskSchema.index({ projectId: 1, createdBy: 1, createMutationId: 1 }, { unique: true, partialFilterExpression: { createMutationId: { $type: 'string' } } });
 // The version token (R2): a covered per-project aggregate of count and sum of `rev`.
 projectTaskSchema.index({ projectId: 1, rev: 1 });
+// The sweeper (P6c) finds documents with an undrained outbox; a quiet system has none, so this index is empty.
+projectTaskSchema.index({ projectId: 1 }, { partialFilterExpression: { 'outbox.0': { $exists: true } } });
 
 // Documents: a time with no date is never stored.
 function enforceOnDocument(this: { dueTime?: unknown; dueDate?: unknown }) {

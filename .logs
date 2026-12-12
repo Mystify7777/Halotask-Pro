@@ -19,6 +19,36 @@
     {
       "date": "2026-12-12",
       "category": "Feature",
+      "title": "Project activity outbox for task and assignment changes (Team/Projects P6a, server)",
+      "description": "Server only, behind PROJECTS_ENABLED; no route, no sweeper, no client change. Every visible change to a project task or an assignment now appends ONE activity event to the outbox of the document it changes, in the SAME single-document write (D10 = C, G1): task events on ProjectTask, assignment events on the TaskAssignment row (assignment writes still never touch the task). A creation is part of the created document. A new ProjectActivity collection (unique eventId, create-only) receives the entries from an idempotent projector: it inserts first, treats a duplicate eventId as already done (G2), removes the event from the outbox only after its entry exists, stops at the first failure and keeps the rest (G3). After the commit the write module runs the drain inline; it never throws and never changes the answer. The drain's removal moves neither rev nor updatedAt. Capacity 50 is part of the write's own filter (outbox.49 must not exist): a full outbox drains once and retries, then the write is refused with 503 ACTIVITY_BACKLOG and nothing is written (G5). Replays, recorded no-ops, edits that change no field and refused changes emit nothing. Events carry a title snapshot, field NAMES (never values) and an assignment status; actor and target name snapshots are taken at projection. A write that changes something must state its event or pass null; a structure test pins who may touch an outbox. Known limits: nothing reads the feed yet (P6d); an event whose projection failed waits for the next change to that document until the sweeper (P6c); project, membership and invite events are P6b; ACTIVITY_BACKLOG is not yet pinned by the client (P6e). Verification: on a clean export of origin/main 4f8bda1 the server suite passed except the 19 files that need a downloaded MongoDB binary (18 existing real-MongoDB files, the real-MongoDB part of api.routes, and the new tests/projectActivity.realmongo.test.ts, all CI-gated; this sandbox cannot download it); tsc for src and tests passed; 24 mutation checks, 24 caught. Mocked: the models (strict in-memory doubles). Not run here: anything against a real MongoDB (unique index under concurrency, the room condition on a real array, Mongoose casting of outbox.49, real concurrent drains).",
+      "files": [
+        "docs/context.md",
+        "halotasks-server/src/config/projectLimits.ts",
+        "halotasks-server/src/models/ProjectActivity.model.ts",
+        "halotasks-server/src/models/ProjectTask.model.ts",
+        "halotasks-server/src/models/TaskAssignment.model.ts",
+        "halotasks-server/src/models/outboxEvent.schema.ts",
+        "halotasks-server/src/services/projectActivityOutbox.ts",
+        "halotasks-server/src/services/projectAssignments.ts",
+        "halotasks-server/src/services/projectTaskWrites.ts",
+        "halotasks-server/src/services/projectTasks.ts",
+        "halotasks-server/src/utils/projectActivityEvents.ts",
+        "halotasks-server/src/utils/projectActivityTypes.ts",
+        "halotasks-server/tests/helpers/projectTaskDoubles.ts",
+        "halotasks-server/tests/projectActivity.realmongo.test.ts",
+        "halotasks-server/tests/projectActivity.routes.test.ts",
+        "halotasks-server/tests/projectAssignments.routes.test.ts",
+        "halotasks-server/tests/projectTasks.routes.test.ts",
+        "halotasks-server/tests/projects.flag.test.ts",
+        "halotasks-server/tests/projects.routes.test.ts",
+        "halotasks-server/tests/projects.structure.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-12",
+      "category": "Feature",
       "title": "Project tasks, client assignments: assign, unassign, own status, everyone-done hint (Team/Projects P5e)",
       "description": "Client only; no server change. Assign, unassign and set an assignee's own status on the open tasks of a project, plus a read-time 'everyone is done' hint (D5.6). No restore UI (Q7). Controls appear only when the open list, the project answer and the members list are all fresh server answers of this session, the project is not archived, the browser is online and no write is in flight or unconfirmed; closed tasks and saved copies show who is assigned but offer no controls. Writes are the contract's target-state routes (PUT and DELETE with no body, PATCH with exactly {status}), no mutation id, all idempotent: after an unknown outcome a whole-response re-read of the task shows whether the person is assigned / not assigned / has that status, and 'not applied' offers a manual retry of the exact same request. The P5d follow-up lock applies: while an attempt is unconfirmed every other write control is locked, so two different assignment writes cannot reorder. A 200 counts only as exactly {task} for this project, not deleted, showing the wanted state for that person. Pinned refusals from the contract: 400 ASSIGNEE_NOT_A_MEMBER, 409 ASSIGNEE_LIMIT_REACHED, 404 Assignee not found, plus the shared task not found, busy, rate limit, forbidden, archived and project gone; anything else is an unknown outcome. The picker lists fresh members minus those already assigned; an assignee changes their own status, an Owner anyone's. The hint is computed when the task is shown, never stored or sent, and closes nothing. Known limits: assignments are read-only on closed tasks in the UI (the server allows a status change there, D5.3); the same-person-twice race is a harmless no-op; Chromium only; the assignee list order is the server's. Verification: client suite 146 files / 3,213 tests passed on a clean export of origin/main 07a135b with the case-collision fix (p5d-fix-case-collision-taskform.patch) and this patch; tsc --noEmit and the production build passed; 33 mutation checks, 30 caught (3 after new tests) and 3 equivalent (UI-unreachable defensive guards inside the page's assigned() helper); real Chromium against a faked API on the production build: 13 of 13 checks (assign, unassign, own and owner status, hint, refusal, lost-but-applied with one PUT, lost-and-locked with same-request retry, offline, archived, only project and health requests). Mocked: the HTTP service in page tests (the contract test replays through the real apiClient). Not run in a browser: the dev server and the 45 s poll. Needs a real server: nothing new (CI covers the server contract and real MongoDB).",
       "files": [
@@ -2593,5 +2623,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-12T03:01:19.751Z"
+  "lastUpdated": "2026-12-12T12:52:10.689Z"
 }

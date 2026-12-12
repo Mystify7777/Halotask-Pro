@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import {
   addMember, addProject, addUser, nextId, ProjectDouble, ProjectInviteDouble, ProjectMemberDouble, resetStore, startSessionDouble, store, UserDouble, type Row,
 } from './helpers/projectDoubles';
-import { addTask, ProjectTaskDouble, resetTaskStore, TaskAssignmentDouble, taskStore } from './helpers/projectTaskDoubles';
+import { addTask, ProjectActivityDouble, ProjectTaskDouble, resetTaskStore, TaskAssignmentDouble, taskStore } from './helpers/projectTaskDoubles';
 import { TEST_JWT_SECRET as SECRET } from './testConfig';
 
 // P5a: /api/projects/:projectId/tasks against the REAL app (flag on, requireAuth, limiters, middleware, controller, service)
@@ -32,6 +32,7 @@ beforeAll(async () => {
   vi.doMock('../src/models/ProjectInvite.model', () => ({ default: ProjectInviteDouble }));
   vi.doMock('../src/models/ProjectTask.model', () => ({ default: ProjectTaskDouble }));
   vi.doMock('../src/models/TaskAssignment.model', () => ({ default: TaskAssignmentDouble }));
+  vi.doMock('../src/models/ProjectActivity.model', () => ({ default: ProjectActivityDouble }));
   vi.doMock('../src/models/User.model', () => ({ default: UserDouble }));
   for (const model of ['Task', 'CompletionRecord', 'DayHistory']) vi.doMock(`../src/models/${model}.model`, () => ({ default: {} }));
   app = ((await import('../src/app.js')) as unknown as { default: Express }).default;
@@ -672,10 +673,10 @@ describe('isolation between projects', () => {
     const b = addProject(owner);
     const foreign = addTask(b._id, owner._id, { title: 'Theirs' });
     const { writeProjectTask } = await import('../src/services/projectTaskWrites.js');
-    const hit = await writeProjectTask({ projectId: a._id, taskId: foreign._id, marker: { id: 'direct-0001', fp: 'f', by: owner._id }, set: { title: 'Hijacked' } });
+    const hit = await writeProjectTask({ projectId: a._id, taskId: foreign._id, marker: { id: 'direct-0001', fp: 'f', by: owner._id }, set: { title: 'Hijacked' }, activity: null });
     expect(hit).toBeNull();
     expect([foreign.title, foreign.rev, foreign.appliedMutations]).toEqual(['Theirs', 0, undefined]);
-    const own = await writeProjectTask({ projectId: b._id, taskId: foreign._id, marker: { id: 'direct-0001', fp: 'f', by: owner._id }, set: { title: 'Mine' } });
+    const own = await writeProjectTask({ projectId: b._id, taskId: foreign._id, marker: { id: 'direct-0001', fp: 'f', by: owner._id }, set: { title: 'Mine' }, activity: null });
     expect(own).toMatchObject({ title: 'Mine', rev: 1 });
   });
 

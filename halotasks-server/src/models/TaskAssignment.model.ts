@@ -1,4 +1,5 @@
 import { Schema, model } from 'mongoose';
+import { outboxField } from './outboxEvent.schema';
 import { ASSIGNMENT_STATUSES } from '../utils/projectAssignmentValidators';
 
 /**
@@ -28,6 +29,8 @@ const assignmentSchema = new Schema(
     removedAt: { type: Date },
     /** Who added (or last re-added) the assignee. */
     assignedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    /** Activity events waiting to be projected (P6, D10): appended in the SAME write as the change, removed by the projector. Never returned. */
+    outbox: outboxField,
     /** Incremented by every committed change, in the same write (R2). Never returned. */
     rev: { type: Number, required: true, default: 0 },
   },
@@ -40,6 +43,8 @@ assignmentSchema.index({ taskId: 1, userId: 1 }, { unique: true });
 assignmentSchema.index({ projectId: 1, taskId: 1, removedAt: 1 });
 // The version token (R2): a covered per-project aggregate of count and sum of `rev`.
 assignmentSchema.index({ projectId: 1, rev: 1 });
+// The sweeper (P6c) finds rows with an undrained outbox; a quiet system has none, so this index is empty.
+assignmentSchema.index({ projectId: 1 }, { partialFilterExpression: { 'outbox.0': { $exists: true } } });
 
 // Every write path but create and findOneAndUpdate is refused: the invariants above and the single write module depend on it.
 assignmentSchema.pre(['updateOne', 'updateMany', 'replaceOne', 'findOneAndReplace', 'findOneAndDelete', 'deleteOne', 'deleteMany', 'insertMany', 'bulkWrite'] as never, function () {

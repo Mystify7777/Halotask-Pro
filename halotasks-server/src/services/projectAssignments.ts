@@ -4,8 +4,9 @@ import { PROJECT_FORBIDDEN } from '../middleware/projectAccess.middleware';
 import type { AssignmentStatus } from '../utils/projectAssignmentValidators';
 import { mayAssign, mayChangeAssignmentStatus } from '../utils/projectTaskRules';
 import { activeAssigneeIds, activeMemberIds, findAssignment } from './projectAssignmentReads';
-import { OBJECT_ID, TASK_BUSY, TASK_NOT_FOUND, guarded, isTaskId, readTask, reply, viewOf, type Row, type ServiceResult, type TaskContext } from './projectTasks';
+import { OBJECT_ID, TASK_BUSY, taskEvent, TASK_NOT_FOUND, guarded, isTaskId, readTask, reply, viewOf, type Row, type ServiceResult, type TaskContext } from './projectTasks';
 import { insertAssignment, writeAssignment } from './projectTaskWrites';
+import type { ActivityInput } from '../utils/projectActivityEvents';
 
 // Assignments of a project task (P5b, D5, Q8). Target-state operations: PUT states "this user is assigned", DELETE "this user is
 // not assigned", PATCH "this assignment has this status". Repeating one changes nothing, so none needs a mutation id, and a
@@ -35,6 +36,12 @@ const answer = async (ctx: TaskContext, taskId: string): Promise<ServiceResult> 
   return reply(200, { task: await viewOf(ctx, fresh) });
 };
 
+/** The activity event of a change to one assignment (P6): who did it, to whom, on which task (title snapshot). */
+const assignmentEvent = (ctx: TaskContext, type: ActivityInput['type'], taskId: string, target: string, title: unknown, data: Record<string, unknown> = {}): ActivityInput => ({
+  ...taskEvent(ctx, type, taskId, title, data),
+  targetUserId: target,
+});
+
 const idOf = (value: unknown): string | null => (typeof value === 'string' && OBJECT_ID.test(value) ? value.toLowerCase() : null);
 
 /** PUT: this user is assigned. Adds the assignee, or revives a removed row (status todo). Already assigned: 200, nothing written. */
@@ -56,7 +63,7 @@ export const assignUser = (ctx: TaskContext, taskId: unknown, userId: unknown): 
 
       if (!existing) {
         try {
-          await insertAssignment({ _id: new mongoose.Types.ObjectId(), projectId: ctx.projectId, taskId, userId: target, assignedBy: ctx.userId });
+          await insertAssignment({ _id: new mongoose.Types.ObjectId(), projectId: ctx.projectId, taskId, userId: target, assignedBy: ctx.userId }, assignmentEvent(ctx, 'task.assigned', taskId, target, task.title));
           return answer(ctx, taskId);
         } catch (error) {
           // another request added the same assignee first: read again, it is assigned now
@@ -71,6 +78,7 @@ export const assignUser = (ctx: TaskContext, taskId: unknown, userId: unknown): 
         require: { removedAt: { $ne: null } },
         set: { status: 'todo', assignedBy: ctx.userId },
         unset: { removedAt: 1, doneAt: 1 },
+        activity: assignmentEvent(ctx, 'task.assigned', taskId, target, task.title),
       });
       if (revived) return answer(ctx, taskId);
       // a miss: another request revived it first, so it is assigned now (the read at the top says so)
@@ -92,7 +100,7 @@ export const unassignUser = (ctx: TaskContext, taskId: unknown, userId: unknown)
       const existing = await findAssignment(ctx.projectId, taskId, target);
       if (!existing || existing.removedAt != null) return answer(ctx, taskId);
 
-      const removed = await writeAssignment({ projectId: ctx.projectId, taskId, userId: target, require: { removedAt: null }, set: { removedAt: new Date() } });
+      const removed = await writeAssignment({ projectId: ctx.projectId, taskId, userId: target, require: { removedAt: null }, set: { removedAt: new Date() }, activity: assignmentEvent(ctx, 'task.unassigned', taskId, target, task.title) });
       if (removed) return answer(ctx, taskId);
       // a miss: another request removed it first; the read at the top answers 200
     }
@@ -128,6 +136,7 @@ export const setAssignmentStatus = (ctx: TaskContext, taskId: unknown, userId: u
         require: { removedAt: null, status: { $ne: status } },
         set: status === 'done' ? { status, doneAt: new Date() } : { status },
         ...(status === 'done' ? {} : { unset: { doneAt: 1 as const } }),
+        activity: assignmentEvent(ctx, 'assignment.status', taskId, target, task.title, { status }),
       });
       if (written) return answer(ctx, taskId);
       // a miss: unassigned meanwhile, or already at this status; the read at the top decides

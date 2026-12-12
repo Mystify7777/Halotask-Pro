@@ -54,3 +54,15 @@ export const MUTATION_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
  * can overshoot it, like the open-task limit.
  */
 export const MAX_ACTIVE_ASSIGNEES = 20;
+
+// -- Project activity (P6, D10, D13) -----------------------------------------------------------------------------------
+
+/**
+ * How many activity events one document (a project task, an assignment row) may hold in its outbox before its next change is
+ * refused with 503 ACTIVITY_BACKLOG (D10 G5, backpressure). The outbox is normally empty again within the request that filled it;
+ * this only bounds a backlog that cannot be drained. An adjustable constant, not an architectural value.
+ */
+export const ACTIVITY_OUTBOX_CAPACITY = 50;
+
+/** The most bytes the JSON of one event's `data` may take. Builders pass small facts (a title, field names); a larger one is a bug. */
+export const ACTIVITY_DATA_MAX_BYTES = 1024;

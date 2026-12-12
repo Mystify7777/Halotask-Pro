@@ -16,6 +16,7 @@ import {
 import { TASK_FIELD_CONFLICT, evaluateBase, type BaseValues, type Verdict } from '../utils/taskConflict';
 import { TASK_DUE_DATE_REMOVED } from '../utils/taskValidators';
 import { activeAssigneeIds, aggregateAssignments, loadAssignees, type AssigneeView } from './projectAssignmentReads';
+import { ACTIVITY_BACKLOG, ACTIVITY_BACKLOG_MESSAGE, ActivityBacklogError, type ActivityInput } from '../utils/projectActivityEvents';
 import { insertProjectTask, writeProjectTask, type TaskMarker } from './projectTaskWrites';
 
 // The project task domain service (P5a; assignees on every view and in the close rule, P5b). Like services/projects.ts it does NOT authorize the caller as a member of the
@@ -78,11 +79,37 @@ export const guarded = async (run: () => Promise<ServiceResult>): Promise<Servic
       console.error('[ProjectTasks] Rejected malformed task data:', error);
       return reply(400, { message: 'Invalid task data' });
     }
+    // P6 (G5): the change could not be recorded as activity, so it was not made. Retryable.
+    if (error instanceof ActivityBacklogError) return reply(503, { message: ACTIVITY_BACKLOG_MESSAGE, code: ACTIVITY_BACKLOG });
     throw error;
   }
 };
 
 const isDuplicateKeyError = (error: unknown): boolean => (error as { code?: unknown } | null)?.code === 11000;
+
+/** The activity event of a change to one task (P6). The title is a snapshot, so a later rename or deletion keeps the entry readable. */
+export const taskEvent = (ctx: TaskContext, type: ActivityInput['type'], taskId: string, title: unknown, data: Record<string, unknown> = {}): ActivityInput => ({
+  type,
+  actorId: ctx.userId,
+  taskId,
+  data: { title: String(title ?? ''), ...data },
+});
+
+const sameTime = (a: unknown, b: unknown) => (a == null && b == null) || (a != null && b != null && new Date(a as Date).getTime() === new Date(b as Date).getTime());
+
+/** Names of the fields an edit actually changes, compared with the task as it was read. Never values (D10: no content in activity). */
+export const changedFieldNames = (current: Row, fields: UpdateTaskInput['fields']): string[] => {
+  const changed: string[] = [];
+  if (fields.title !== undefined && fields.title !== current.title) changed.push('title');
+  if (fields.description !== undefined && fields.description !== (current.description ?? '')) changed.push('description');
+  if (fields.priority !== undefined && fields.priority !== (current.priority ?? 'medium')) changed.push('priority');
+  if (fields.tags !== undefined && JSON.stringify(fields.tags) !== JSON.stringify(Array.from((current.tags ?? []) as string[]))) changed.push('tags');
+  if (fields.dueDate !== undefined && !sameTime(fields.dueDate, current.dueDate)) changed.push('dueDate');
+  if (fields.dueTime !== undefined && fields.dueTime !== (current.dueTime ?? undefined)) changed.push('dueTime');
+  if (fields.clear.dueDate && current.dueDate != null && !changed.includes('dueDate')) changed.push('dueDate');
+  if ((fields.clear.dueDate || (fields.clear.dueTime && fields.dueTime === undefined)) && current.dueTime != null && !changed.includes('dueTime')) changed.push('dueTime');
+  return changed;
+};
 
 // -- Reads ------------------------------------------------------------------------------------------------------------
 
@@ -198,8 +225,9 @@ export const createTask = (ctx: TaskContext, input: CreateTaskInput): Promise<Se
     if ((await countOpen(ctx)) >= MAX_OPEN_PROJECT_TASKS) return reply(409, { code: PROJECT_TASK_LIMIT_REACHED, message: LIMIT_MESSAGE });
 
     try {
+      const newId = new mongoose.Types.ObjectId();
       const created = await insertProjectTask({
-        _id: new mongoose.Types.ObjectId(),
+        _id: newId,
         projectId: ctx.projectId,
         createdBy: ctx.userId,
         createMutationId: mutationId,
@@ -210,7 +238,7 @@ export const createTask = (ctx: TaskContext, input: CreateTaskInput): Promise<Se
         tags: fields.tags ?? [],
         ...(fields.dueDate ? { dueDate: fields.dueDate } : {}),
         ...(fields.dueTime ? { dueTime: fields.dueTime } : {}),
-      });
+      }, taskEvent(ctx, 'task.created', String(newId), fields.title));
       return reply(201, { task: toTaskView(created as Row) }); // nobody is assigned to a new task
     } catch (error) {
       // Two requests with the same id raced: the unique index let one insert win. The other is a retry of it.
@@ -266,6 +294,7 @@ export const updateTask = (ctx: TaskContext, taskId: unknown, input: UpdateTaskI
         ...(fields.clear.dueTime && fields.dueTime === undefined ? { dueTime: 1 } : {}),
       };
 
+      const edited = changedFieldNames(current, fields);
       const written = (await writeProjectTask({
         projectId: ctx.projectId,
         taskId,
@@ -274,6 +303,8 @@ export const updateTask = (ctx: TaskContext, taskId: unknown, input: UpdateTaskI
         unset,
         require: { deletedAt: null, ...(relyOnStoredDueDate ? { dueDate: { $exists: true, $ne: null } } : {}) },
         and: verdict ? verdict.clauses : undefined,
+        // an edit that changes nothing is still applied and recorded as before, but is not an event
+        activity: edited.length > 0 ? taskEvent(ctx, 'task.edited', taskId, fields.title ?? current.title, { fields: edited }) : null,
       })) as Row | null;
       if (written) return reply(200, { task: await viewOf(ctx, written) });
 
@@ -319,6 +350,7 @@ export const changeTaskStatus = (ctx: TaskContext, taskId: unknown, mutationId: 
         marker,
         ...(noop ? {} : target === 'closed' ? { set: { status: 'closed', closedAt: now, closedBy: ctx.userId } } : { set: { status: 'open' }, unset: { closedAt: 1, closedBy: 1 } }),
         require: { status: noop ? target : from, deletedAt: null },
+        activity: noop ? null : taskEvent(ctx, target === 'closed' ? 'task.closed' : 'task.reopened', taskId, current.title),
       })) as Row | null;
       if (written) return reply(200, { task: await viewOf(ctx, written) });
       // A miss: gone or deleted (404), this mutation recorded meanwhile (replay), or the status changed after the read (the
@@ -350,6 +382,7 @@ export const deleteTask = (ctx: TaskContext, taskId: unknown, mutationId: string
         marker,
         set: { deletedAt: new Date(), deletedBy: ctx.userId },
         require: { deletedAt: null },
+        activity: taskEvent(ctx, 'task.deleted', taskId, current.title),
       })) as Row | null;
       if (written) return reply(200, { task: await viewOf(ctx, written) });
 
@@ -385,6 +418,7 @@ export const restoreTask = (ctx: TaskContext, taskId: unknown, mutationId: strin
         marker,
         ...(noop ? {} : { unset: { deletedAt: 1, deletedBy: 1 } }),
         require: { deletedAt: noop ? null : { $ne: null } },
+        activity: noop ? null : taskEvent(ctx, 'task.restored', taskId, current.title),
       })) as Row | null;
       if (written) return reply(200, { task: await viewOf(ctx, written) });
       // A miss: gone (404), recorded meanwhile (replay), or the deletion state changed after the read: read again.

@@ -8,7 +8,7 @@ import {
   addInvite, addMember, addProject, addUser, nextId, ProjectDouble, ProjectInviteDouble, ProjectMemberDouble, resetStore,
   startSessionDouble, store, UserDouble, type Row,
 } from './helpers/projectDoubles';
-import { addAssignment, addTask, assignmentStore, ProjectTaskDouble, resetTaskStore, TaskAssignmentDouble, taskStore } from './helpers/projectTaskDoubles';
+import { addAssignment, addTask, assignmentStore, ProjectActivityDouble, ProjectTaskDouble, resetTaskStore, TaskAssignmentDouble, taskStore } from './helpers/projectTaskDoubles';
 import { TEST_JWT_SECRET as SECRET } from './testConfig';
 
 // Issue #70: /api/projects against the REAL app (flag on, requireAuth, limiter, middleware, controller, service) with
@@ -35,6 +35,7 @@ beforeAll(async () => {
   vi.doMock('../src/models/ProjectInvite.model', () => ({ default: ProjectInviteDouble }));
   vi.doMock('../src/models/ProjectTask.model', () => ({ default: ProjectTaskDouble }));
   vi.doMock('../src/models/TaskAssignment.model', () => ({ default: TaskAssignmentDouble }));
+  vi.doMock('../src/models/ProjectActivity.model', () => ({ default: ProjectActivityDouble }));
   vi.doMock('../src/models/User.model', () => ({ default: UserDouble }));
   for (const model of ['Task', 'CompletionRecord', 'DayHistory']) vi.doMock(`../src/models/${model}.model`, () => ({ default: {} }));
   app = ((await import('../src/app.js')) as unknown as { default: Express }).default;

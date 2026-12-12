@@ -7,7 +7,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import {
   addMember, addProject, addUser, nextId, ProjectDouble, ProjectInviteDouble, ProjectMemberDouble, resetStore, startSessionDouble, store, UserDouble, type Row,
 } from './helpers/projectDoubles';
-import { addAssignment, addTask, assignmentStore, ProjectTaskDouble, resetTaskStore, TaskAssignmentDouble, taskStore } from './helpers/projectTaskDoubles';
+import { addAssignment, addTask, assignmentStore, ProjectActivityDouble, ProjectTaskDouble, resetTaskStore, TaskAssignmentDouble, taskStore } from './helpers/projectTaskDoubles';
+import { ROOM_FILTER } from '../src/utils/projectActivityEvents';
 import { TEST_JWT_SECRET as SECRET } from './testConfig';
 
 // P5b: assignments of a project task, against the REAL app (flag on, requireAuth, limiters, middleware, controller, services)
@@ -31,6 +32,7 @@ beforeAll(async () => {
   vi.doMock('../src/models/ProjectInvite.model', () => ({ default: ProjectInviteDouble }));
   vi.doMock('../src/models/ProjectTask.model', () => ({ default: ProjectTaskDouble }));
   vi.doMock('../src/models/TaskAssignment.model', () => ({ default: TaskAssignmentDouble }));
+  vi.doMock('../src/models/ProjectActivity.model', () => ({ default: ProjectActivityDouble }));
   vi.doMock('../src/models/User.model', () => ({ default: UserDouble }));
   for (const model of ['Task', 'CompletionRecord', 'DayHistory']) vi.doMock(`../src/models/${model}.model`, () => ({ default: {} }));
   app = ((await import('../src/app.js')) as unknown as { default: Express }).default;
@@ -623,9 +625,9 @@ describe('races (the doubles can only simulate "another request got there first"
     await call('delete', w.url(w.a), w.a);
     await call('put', w.url(w.a), w.a);
     expect(filters).toEqual([
-      { projectId: w.project._id, taskId: w.task._id, userId: w.a._id, removedAt: null, status: { $ne: 'doing' } },
-      { projectId: w.project._id, taskId: w.task._id, userId: w.a._id, removedAt: null },
-      { projectId: w.project._id, taskId: w.task._id, userId: w.a._id, removedAt: { $ne: null } },
+      { projectId: w.project._id, taskId: w.task._id, userId: w.a._id, removedAt: null, status: { $ne: 'doing' }, ...ROOM_FILTER },
+      { projectId: w.project._id, taskId: w.task._id, userId: w.a._id, removedAt: null, ...ROOM_FILTER },
+      { projectId: w.project._id, taskId: w.task._id, userId: w.a._id, removedAt: { $ne: null }, ...ROOM_FILTER },
     ]);
   });
 });

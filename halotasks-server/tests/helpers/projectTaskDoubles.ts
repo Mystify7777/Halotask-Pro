@@ -4,7 +4,7 @@ import { nextId, type Row } from './projectDoubles';
 // update it is given (so a dropped condition, a missing `$inc` or a missing marker changes what the code under test sees) and
 // THROWS on any key, operator, option or projection project code is not meant to use. It implements the operators the service
 // needs: equality (null matches a missing field), $ne, $exists, $and, $or, $size, dotted and positional paths, $set, $unset,
-// $push with $each/$slice, $inc.
+// $push with $each/$slice, $pull of outbox events, $inc.
 //
 // What they CANNOT show: the real unique indexes, Mongoose casting and validation, the models' own hooks, atomicity under real
 // concurrency. tests/projectTasks.realmongo.test.ts (CI-gated) is the gate for those.
@@ -31,7 +31,24 @@ export const assignmentStore = {
   beforeWrite: null as null | ((filter: Row, update: Row) => void),
 };
 
+/** The ProjectActivity collection (P6): created by the projector only. */
+export const activityLog = { rows: [] as Row[] };
+
+export const ProjectActivityDouble = {
+  create: async (input: Row) => {
+    taskStore.calls.push('ProjectActivity.create');
+    const allowed = ['eventId', 'projectId', 'type', 'at', 'actorId', 'actorName', 'taskId', 'targetUserId', 'targetName', 'data'];
+    for (const key of Object.keys(input)) if (!allowed.includes(key)) throw new Error(`unexpected activity field ${key}`);
+    for (const key of ['eventId', 'projectId', 'type', 'at', 'actorId']) if (input[key] === undefined) throw new Error(`activity field ${key} is required`);
+    // the unique eventId index (G2)
+    if (activityLog.rows.some((row) => row.eventId === input.eventId)) throw Object.assign(new Error('E11000 duplicate eventId'), { code: 11000 });
+    activityLog.rows.push({ ...input });
+    return { toObject: () => ({ ...input }) };
+  },
+};
+
 export function resetTaskStore() {
+  activityLog.rows.length = 0;
   assignmentStore.assignments.length = 0;
   assignmentStore.beforeWrite = null;
   taskStore.tasks.length = 0;
@@ -49,6 +66,7 @@ const note = (name: string) => taskStore.calls.push(name);
 
 // -- Matching ---------------------------------------------------------------------------------------------------------
 
+const OUTBOX_ROOM = /^outbox\.\d+$/;
 const KEYS = ['_id', 'projectId', 'createdBy', 'createMutationId', 'status', 'deletedAt', 'dueDate', 'dueTime', 'title', 'description', 'priority', 'tags', 'appliedMutations', 'appliedMutations.id', '$and', '$or'];
 
 const same = (a: unknown, b: unknown): boolean => {
@@ -96,7 +114,7 @@ const valuesAtRaw = (row: Row, key: string) => row[key];
 
 export function matches(row: Row, filter: Row, keys: string[] = KEYS): boolean {
   return Object.entries(filter).every(([key, wanted]) => {
-    if (!keys.includes(key) && !/^tags\.\d+$/.test(key)) throw new Error(`unexpected filter key ${key}`);
+    if (!keys.includes(key) && !/^tags\.\d+$/.test(key) && !OUTBOX_ROOM.test(key)) throw new Error(`unexpected filter key ${key}`);
     if (key === '$and') return (wanted as Row[]).every((clause) => matches(row, clause, keys));
     if (key === '$or') return (wanted as Row[]).some((clause) => matches(row, clause, keys));
     return matchField(row, key, wanted);
@@ -105,19 +123,21 @@ export function matches(row: Row, filter: Row, keys: string[] = KEYS): boolean {
 
 // -- Queries ----------------------------------------------------------------------------------------------------------
 
-const present = (row: Row, withMarkers: boolean): Row => {
+const present = (row: Row, withMarkers: boolean, withOutbox = false): Row => {
   const copy: Row = {};
   for (const [key, value] of Object.entries(row)) copy[key] = value instanceof Date ? new Date(value.getTime()) : Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' && !(entry instanceof Date) ? { ...entry } : entry)) : value;
   if (!withMarkers) delete copy.appliedMutations;
+  if (!withOutbox) delete copy.outbox;
   return copy;
 };
 
-function chain(run: (state: { markers: boolean; order: Row | null; skip: number; limit: number | null }) => unknown) {
-  const state = { markers: false, order: null as Row | null, skip: 0, limit: null as number | null };
+function chain(run: (state: { markers: boolean; outbox: boolean; order: Row | null; skip: number; limit: number | null }) => unknown) {
+  const state = { markers: false, outbox: false, order: null as Row | null, skip: 0, limit: null as number | null };
   const self = {
     select(fields: string) {
-      if (fields !== '+appliedMutations') throw new Error(`unexpected projection ${fields}`);
-      state.markers = true;
+      if (fields === '+appliedMutations') state.markers = true;
+      else if (fields === '+outbox') state.outbox = true;
+      else throw new Error(`unexpected projection ${fields}`);
       return self;
     },
     sort(order: Row) {
@@ -152,7 +172,23 @@ const sortRows = (rows: Row[], order: Row | null) =>
         return 0;
       });
 
-const CREATE_KEYS = ['_id', 'projectId', 'createdBy', 'createMutationId', 'createFp', 'title', 'description', 'priority', 'tags', 'dueDate', 'dueTime', 'status', 'rev'];
+const CREATE_KEYS = ['_id', 'projectId', 'createdBy', 'createMutationId', 'createFp', 'title', 'description', 'priority', 'tags', 'dueDate', 'dueTime', 'status', 'rev', 'outbox'];
+
+/**
+ * The projector's removal of projected events (P6): `$pull` by eventId only, with `timestamps: false` and NO `$inc`, so it is
+ * not a visible change. Strict: any other shape throws.
+ */
+function pullOutboxRow(rows: Row[], filter: Row, update: Row, options: Row) {
+  if (Object.keys(update).join() !== '$pull' || JSON.stringify(Object.keys(update.$pull)) !== '["outbox"]') throw new Error('unexpected $pull update');
+  if (options.timestamps !== false) throw new Error('an outbox pull must not touch timestamps');
+  const wanted = (update.$pull.outbox as { eventId: { $in: string[] } }).eventId.$in;
+  if (!Array.isArray(wanted)) throw new Error('unexpected $pull condition');
+  if (Object.keys(filter).join() !== '_id') throw new Error('an outbox pull is addressed by _id only');
+  const row = rows.find((r) => same(r._id, filter._id));
+  if (!row) return null;
+  row.outbox = (row.outbox ?? []).filter((event: Row) => !wanted.includes(event.eventId));
+  return { ...row, outbox: undefined };
+}
 
 export const ProjectTaskDouble = {
   create: async (input: Row) => {
@@ -165,14 +201,15 @@ export const ProjectTaskDouble = {
     const at = now();
     const row: Row = { description: '', priority: 'medium', tags: [], status: 'open', rev: 0, ...input, _id: String(input._id ?? nextId()), createdAt: at, updatedAt: at };
     taskStore.tasks.push(row);
-    return { toObject: () => present(row, false) };
+    // the real toObject() carries the outbox; the write module strips it before anything is returned
+    return { toObject: () => present(row, false, true) };
   },
 
   findOne: (filter: Row) =>
-    chain(({ markers }) => {
+    chain(({ markers, outbox }) => {
       note('ProjectTask.findOne');
       const row = taskStore.tasks.find((t) => matches(t, filter));
-      const answer = row ? present(row, markers) : null;
+      const answer = row ? present(row, markers, outbox) : null;
       taskStore.hooks.afterRead?.();
       return answer;
     }),
@@ -204,6 +241,10 @@ export const ProjectTaskDouble = {
 
   findOneAndUpdate: (filter: Row, update: Row, options: Row) =>
     chain(() => {
+      if (update.$pull) {
+        note('ProjectTask.pullOutbox'); // the projector's removal is not a visible write: kept apart from the writes tests count
+        return pullOutboxRow(taskStore.tasks, filter, update, options);
+      }
       note('ProjectTask.findOneAndUpdate');
       if (options.returnDocument !== 'after' || options.runValidators !== true) throw new Error('unexpected update options');
       for (const op of Object.keys(update)) if (!['$set', '$unset', '$push', '$inc'].includes(op)) throw new Error(`unexpected operator ${op}`);
@@ -213,16 +254,17 @@ export const ProjectTaskDouble = {
         }
       }
       if (update.$inc && JSON.stringify(update.$inc) !== '{"rev":1}') throw new Error('unexpected $inc');
-      if (update.$push && Object.keys(update.$push).join() !== 'appliedMutations') throw new Error('unexpected $push');
+      if (update.$push && Object.keys(update.$push).some((key) => !['appliedMutations', 'outbox'].includes(key))) throw new Error('unexpected $push');
       taskStore.hooks.beforeWrite?.(filter, update);
       const row = taskStore.tasks.find((t) => matches(t, filter));
       if (!row) return null;
       Object.assign(row, update.$set ?? {});
       for (const key of Object.keys(update.$unset ?? {})) delete row[key];
-      if (update.$push) {
+      if (update.$push?.appliedMutations) {
         const { $each, $slice } = update.$push.appliedMutations as { $each: Row[]; $slice: number };
         row.appliedMutations = [...(row.appliedMutations ?? []), ...$each].slice($slice);
       }
+      if (update.$push?.outbox) row.outbox = [...(row.outbox ?? []), update.$push.outbox];
       if (update.$inc) row.rev = (row.rev ?? 0) + 1;
       row.updatedAt = now();
       return present(row, false);
@@ -256,7 +298,7 @@ export function addTask(projectId: string, createdBy: string, extra: Row = {}): 
 // -- TaskAssignment (P5b) ---------------------------------------------------------------------------------------------
 
 const ASSIGNMENT_KEYS = ['_id', 'projectId', 'taskId', 'userId', 'status', 'removedAt'];
-const ASSIGNMENT_CREATE_KEYS = ['_id', 'projectId', 'taskId', 'userId', 'assignedBy', 'status', 'rev'];
+const ASSIGNMENT_CREATE_KEYS = ['_id', 'projectId', 'taskId', 'userId', 'assignedBy', 'status', 'rev', 'outbox'];
 const ASSIGNMENT_SET_KEYS = ['status', 'doneAt', 'removedAt', 'assignedBy'];
 
 export const TaskAssignmentDouble = {
@@ -274,16 +316,22 @@ export const TaskAssignmentDouble = {
   },
 
   findOne: (filter: Row) =>
-    chain(() => {
+    chain(({ outbox }) => {
       note('TaskAssignment.findOne');
       const row = assignmentStore.assignments.find((a) => matches(a, filter, ASSIGNMENT_KEYS));
-      return row ? { ...row } : null;
+      return row ? present(row, false, outbox) : null;
     }),
 
   find: (filter: Row) =>
     chain(({ order }) => {
       note('TaskAssignment.find');
-      return sortRows(assignmentStore.assignments.filter((a) => matches(a, filter, ASSIGNMENT_KEYS)), order).map((row) => ({ ...row }));
+      return sortRows(assignmentStore.assignments.filter((a) => matches(a, filter, ASSIGNMENT_KEYS)), order).map((row) => present(row, false));
+    }),
+
+  countDocuments: (filter: Row) =>
+    chain(() => {
+      note('TaskAssignment.countDocuments');
+      return assignmentStore.assignments.filter((a) => matches(a, filter, ASSIGNMENT_KEYS)).length;
     }),
 
   aggregate: async (pipeline: Row[]) => {
@@ -298,9 +346,14 @@ export const TaskAssignmentDouble = {
 
   findOneAndUpdate: (filter: Row, update: Row, options: Row) =>
     chain(() => {
+      if (update.$pull) {
+        note('TaskAssignment.pullOutbox');
+        return pullOutboxRow(assignmentStore.assignments, filter, update, options);
+      }
       note('TaskAssignment.findOneAndUpdate');
       if (options.returnDocument !== 'after' || options.runValidators !== true) throw new Error('unexpected update options');
-      for (const op of Object.keys(update)) if (!['$set', '$unset', '$inc'].includes(op)) throw new Error(`unexpected operator ${op}`);
+      for (const op of Object.keys(update)) if (!['$set', '$unset', '$push', '$inc'].includes(op)) throw new Error(`unexpected operator ${op}`);
+      if (update.$push && Object.keys(update.$push).join() !== 'outbox') throw new Error('unexpected $push');
       for (const key of [...Object.keys(update.$set ?? {}), ...Object.keys(update.$unset ?? {})]) {
         if (!ASSIGNMENT_SET_KEYS.includes(key)) throw new Error(`unexpected update field ${key}`);
       }
@@ -310,9 +363,10 @@ export const TaskAssignmentDouble = {
       if (!row) return null;
       Object.assign(row, update.$set ?? {});
       for (const key of Object.keys(update.$unset ?? {})) delete row[key];
+      if (update.$push?.outbox) row.outbox = [...(row.outbox ?? []), update.$push.outbox];
       row.rev = (row.rev ?? 0) + 1;
       row.updatedAt = now();
-      return { ...row };
+      return present(row, false);
     }),
 };
 

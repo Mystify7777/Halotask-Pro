@@ -5,6 +5,7 @@ import Project from '../src/models/Project.model';
 import ProjectInvite from '../src/models/ProjectInvite.model';
 import ProjectMember from '../src/models/ProjectMember.model';
 import ProjectTask from '../src/models/ProjectTask.model';
+import ProjectActivity from '../src/models/ProjectActivity.model';
 import TaskAssignment from '../src/models/TaskAssignment.model';
 
 // Issue #70: what can be checked without a database — the declared schemas and indexes, and the personal/project boundary
@@ -21,6 +22,8 @@ const PROJECT_FILES = [
   'controllers/projectAssignment.controller.ts',
   'controllers/projectTask.controller.ts',
   'middleware/projectAccess.middleware.ts',
+  'models/ProjectActivity.model.ts',
+  'models/outboxEvent.schema.ts',
   'models/ProjectInvite.model.ts',
   'models/Project.model.ts',
   'models/ProjectMember.model.ts',
@@ -34,8 +37,11 @@ const PROJECT_FILES = [
   'services/projects.ts',
   'services/projectAssignmentReads.ts',
   'services/projectAssignments.ts',
+  'services/projectActivityOutbox.ts',
   'services/projectTasks.ts',
   'services/projectTaskWrites.ts',
+  'utils/projectActivityEvents.ts',
+  'utils/projectActivityTypes.ts',
   'utils/projectPermissions.ts',
   'utils/projectValidators.ts',
   'utils/projectAssignmentValidators.ts',
@@ -178,7 +184,7 @@ describe('ProjectTask schema (D1, R2)', () => {
     expect(Object.keys(ProjectTask.schema.paths)).not.toContain('userId');
     expect(Object.keys(ProjectTask.schema.paths).sort()).toEqual([
       '__v', '_id', 'appliedMutations', 'closedAt', 'closedBy', 'createFp', 'createMutationId', 'createdAt', 'createdBy', 'deletedAt', 'deletedBy',
-      'description', 'dueDate', 'dueTime', 'priority', 'projectId', 'rev', 'status', 'tags', 'title', 'updatedAt',
+      'description', 'dueDate', 'dueTime', 'outbox', 'priority', 'projectId', 'rev', 'status', 'tags', 'title', 'updatedAt',
     ]);
     // no personal-only fields: subtasks, startTime, estimates, reminders, completion state (Q2)
     expect(Object.keys(ProjectTask.schema.paths).filter((p) => /subtasks|startTime|estimatedMinutes|reminderSent|completed|completionId|clientKey/.test(p))).toEqual([]);
@@ -237,9 +243,9 @@ describe('one write module (Q13, R2)', () => {
     expect(code('services/projectTasks.ts')).not.toMatch(/\$out|\$merge/);
   });
 
-  it('no activity, outbox, notification, Growth or completion code exists in the project task files (P6 and later)', () => {
+  it('no notification, Growth or completion code exists in the project task files (the activity outbox is P6, P8 adds notifications)', () => {
     for (const file of PROJECT_FILES.filter((f) => /projectTask|ProjectTask/.test(f))) {
-      expect([file, /outbox|activity|notif|award|growth|CompletionRecord|DayHistory/i.test(code(file))]).toEqual([file, false]);
+      expect([file, /notif|award|growth|CompletionRecord|DayHistory/i.test(code(file))]).toEqual([file, false]);
     }
   });
 
@@ -267,7 +273,7 @@ describe('TaskAssignment schema (D5, Q8, R2)', () => {
 
   it('has exactly these fields; the row names the assignee in `userId` and carries no activity, notification or task data', () => {
     expect(Object.keys(TaskAssignment.schema.paths).sort()).toEqual([
-      '__v', '_id', 'assignedBy', 'createdAt', 'doneAt', 'projectId', 'removedAt', 'rev', 'status', 'taskId', 'updatedAt', 'userId',
+      '__v', '_id', 'assignedBy', 'createdAt', 'doneAt', 'outbox', 'projectId', 'removedAt', 'rev', 'status', 'taskId', 'updatedAt', 'userId',
     ]);
   });
 
@@ -323,9 +329,9 @@ describe('one write module covers assignments too (Q13, R2)', () => {
     expect(text).toMatch(/writeAssignment/);
   });
 
-  it('the assignment files hold no activity, outbox, notification, Growth or completion code (P6 and later)', () => {
+  it('the assignment files hold no notification, Growth or completion code (P8 adds notifications)', () => {
     for (const file of PROJECT_FILES.filter((f) => /Assignment/.test(f))) {
-      expect([file, /outbox|activity|notif|award|growth|CompletionRecord|DayHistory/i.test(code(file))]).toEqual([file, false]);
+      expect([file, /notif|award|growth|CompletionRecord|DayHistory/i.test(code(file))]).toEqual([file, false]);
     }
   });
 
@@ -368,5 +374,69 @@ describe('membership writes run under the project lock (R2)', () => {
     expect(sites.length).toBeGreaterThanOrEqual(4);
     for (const site of sites) expect([site.name, /\bsession\b/.test(site.call)]).toEqual([site.name, true]);
     expect(code('services/projectMembership.ts').match(/withProjectLock\(/g)!.length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+
+// -- P6a: the activity outbox ---------------------------------------------------------------------------------------------
+
+describe('activity outbox (P6, D10)', () => {
+  const hosts = [
+    ['ProjectTask', ProjectTask],
+    ['TaskAssignment', TaskAssignment],
+  ] as const;
+
+  it.each(hosts)('%s: the outbox is never selected by default and the sweeper index is partial on a non-empty outbox', (_name, Model) => {
+    const paths = Model.schema.paths as Record<string, { options: Record<string, unknown> }>;
+    expect(paths.outbox.options.select).toBe(false);
+    expect(Model.schema.indexes()).toContainEqual([{ projectId: 1 }, expect.objectContaining({ partialFilterExpression: { 'outbox.0': { $exists: true } } })]);
+  });
+
+  it('ProjectActivity: exactly these fields, unique eventId, the feed index, no timestamps, closed type list', () => {
+    expect(Object.keys(ProjectActivity.schema.paths).sort()).toEqual(['__v', '_id', 'actorId', 'actorName', 'at', 'data', 'eventId', 'projectId', 'targetName', 'targetUserId', 'taskId', 'type']);
+    const declared = ProjectActivity.schema.indexes();
+    expect(declared).toContainEqual([{ eventId: 1 }, expect.objectContaining({ unique: true })]);
+    expect(declared).toContainEqual([{ projectId: 1, at: -1, eventId: -1 }, expect.any(Object)]);
+    expect(declared.filter(([, options]) => options?.unique)).toHaveLength(1);
+    const paths = ProjectActivity.schema.paths as Record<string, { options: Record<string, unknown> }>;
+    for (const field of ['eventId', 'projectId', 'type', 'at', 'actorId']) expect(paths[field].options.immutable).toBe(true);
+    expect(ProjectActivity.schema.options.timestamps).toBeFalsy();
+  });
+
+  it('ProjectActivity refuses every write path but create', async () => {
+    for (const run of [
+      () => ProjectActivity.updateOne({}, { $set: { actorName: 'x' } }).exec(),
+      () => ProjectActivity.findOneAndUpdate({}, { $set: { actorName: 'x' } }).exec(),
+      () => ProjectActivity.deleteMany({}).exec(),
+      () => ProjectActivity.insertMany([]),
+    ]) await expect(run()).rejects.toThrow(/only created/);
+  });
+
+  it('only the write module appends to or removes from an outbox; the projector reaches the models only through it', () => {
+    for (const file of PROJECT_FILES) {
+      const text = code(file);
+      const mutates = /\$push:\s*\{[^}]*outbox|\$pull:\s*\{\s*outbox|outbox:\s*\[/.test(text);
+      expect([file, mutates]).toEqual([file, file === 'services/projectTaskWrites.ts']);
+    }
+    const projector = code('services/projectActivityOutbox.ts');
+    expect(projector).not.toMatch(/ProjectTask\.model|TaskAssignment\.model/);
+    expect(projector).toMatch(/readOutbox/);
+    expect(projector).toMatch(/pullOutbox/);
+  });
+
+  it('every write function of the write module appends its event, checks room, and triggers the drain', () => {
+    const text = code('services/projectTaskWrites.ts');
+    for (const name of ['insertProjectTask', 'insertAssignment']) {
+      const body = text.slice(text.indexOf(`export const ${name}`)).split('\nexport ')[0];
+      expect([name, /outbox:\s*\[buildEvent\(activity\)\]/.test(body), /drainQuietly/.test(body)]).toEqual([name, true, true]);
+    }
+    for (const name of ['writeProjectTask', 'writeAssignment']) {
+      const body = text.slice(text.indexOf(`export const ${name}`)).split('\nexport ')[0];
+      expect([name, /ROOM_FILTER/.test(body), /outbox:\s*event/.test(body) || /\$push:\s*\{\s*outbox:\s*event/.test(body), /withRoom/.test(body), /drainQuietly/.test(body)]).toEqual([name, true, true, true, true]);
+    }
+    // the projector's removal is not a visible change
+    expect(text).toMatch(/timestamps:\s*false/);
+    const pull = text.slice(text.indexOf('export const pullOutbox')).split('\nconst ')[0];
+    expect(pull).not.toMatch(/\$inc|rev/);
   });
 });
