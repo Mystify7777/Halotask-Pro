@@ -2,6 +2,8 @@ import Project from '../models/Project.model';
 import ProjectMember from '../models/ProjectMember.model';
 import User from '../models/User.model';
 import { MAX_OWNED_ACTIVE_PROJECTS } from '../config/projectLimits';
+import { drainQuietly } from './projectActivityOutbox';
+import { insertProject, writeProjectDocument } from './projectTaskWrites';
 import type { MemberStatus, ProjectRole, ProjectStatus } from '../utils/projectPermissions';
 import type { ProjectInput } from '../utils/projectValidators';
 
@@ -63,14 +65,19 @@ async function countOwnedActiveProjects(userId: string): Promise<number> {
 export async function createProject(userId: string, input: ProjectInput & { name: string }) {
   if ((await countOwnedActiveProjects(userId)) >= MAX_OWNED_ACTIVE_PROJECTS) return null;
 
-  const project = await Project.create({
-    name: input.name,
-    ...(input.description ? { description: input.description } : {}),
-    createdBy: userId,
-  });
-  await ProjectMember.create({ projectId: project._id, userId, role: 'owner', status: ACTIVE_MEMBER });
+  // The creation event is part of the project document itself (P6b): the project and its event exist together or not at all.
+  const project = (await insertProject(
+    {
+      name: input.name,
+      ...(input.description ? { description: input.description } : {}),
+      createdBy: userId,
+    },
+    { type: 'project.created', actorId: userId, data: { name: input.name } },
+  )) as unknown as ProjectRecord;
+  await ProjectMember.create({ projectId: String(project._id), userId, role: 'owner', status: ACTIVE_MEMBER });
+  await drainQuietly({ kind: 'project', filter: { _id: project._id } });
 
-  return toProjectView(project.toObject() as unknown as ProjectRecord, 'owner');
+  return toProjectView(project, 'owner');
 }
 
 /** Projects the caller is an active member of, newest first. Archived ones only when asked (D12). */
@@ -93,7 +100,7 @@ export async function listProjects(userId: string, includeArchived: boolean) {
  * Updates name/description only while the project is still active: the status is part of the write's filter, so an
  * archive that lands after the permission check cannot be written over. null = it is no longer active.
  */
-export async function updateProject(projectId: string, input: ProjectInput): Promise<ProjectRecord | null> {
+export async function updateProject(projectId: string, actorId: string, input: ProjectInput): Promise<ProjectRecord | null> {
   const set: Record<string, string> = {};
   if (input.name !== undefined) set.name = input.name;
   if (typeof input.description === 'string') set.description = input.description;
@@ -103,27 +110,27 @@ export async function updateProject(projectId: string, input: ProjectInput): Pro
     ...(input.description === null ? { $unset: { description: '' } } : {}),
   };
 
-  return (await Project.findOneAndUpdate({ _id: projectId, status: 'active' }, update, {
-    returnDocument: 'after',
-    runValidators: true,
-  }).lean()) as ProjectRecord | null;
+  // Field NAMES only, never values (D10). Nothing to record when the input names no field.
+  const fields = [...Object.keys(set), ...(input.description === null ? ['description'] : [])];
+  const activity = fields.length > 0 ? { type: 'project.updated' as const, actorId, data: { fields } } : null;
+  return (await writeProjectDocument({ _id: projectId, status: 'active' }, update, activity)) as ProjectRecord | null;
 }
 
 /**
  * Moves a project to `target`. Idempotent: the write only matches a project in the OTHER state, so repeating it changes
  * nothing (the first `archivedAt` is kept) and the stored project is returned. null = no such project.
  */
-export async function setProjectStatus(projectId: string, target: ProjectStatus): Promise<ProjectRecord | null> {
+export async function setProjectStatus(projectId: string, actorId: string, target: ProjectStatus): Promise<ProjectRecord | null> {
   const from: ProjectStatus = target === 'archived' ? 'active' : 'archived';
   const update =
     target === 'archived'
       ? { $set: { status: target, archivedAt: new Date() } }
       : { $set: { status: target }, $unset: { archivedAt: '' } };
 
-  const changed = await Project.findOneAndUpdate({ _id: projectId, status: from }, update, {
-    returnDocument: 'after',
-    runValidators: true,
-  }).lean();
+  const changed = await writeProjectDocument({ _id: projectId, status: from }, update, {
+    type: target === 'archived' ? 'project.archived' : 'project.unarchived',
+    actorId,
+  });
 
   return (changed ?? (await Project.findById(projectId).lean())) as ProjectRecord | null;
 }

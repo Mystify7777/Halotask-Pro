@@ -26,7 +26,8 @@ export type OutboxEvent = {
 
 /** Thrown by a write when the document's outbox is full and could not be drained: nothing was written (G5). */
 export class ActivityBacklogError extends Error {
-  constructor() {
+  /** The project whose own outbox is full, when the full outbox is the Project document's (membership and project events). */
+  constructor(readonly projectId?: string) {
     super('The activity outbox is full');
   }
 }

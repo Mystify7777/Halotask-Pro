@@ -1507,6 +1507,12 @@ Client only; no server change and no personal client file changed. Read only: no
 
 ### December 2026
 
+#### Project, membership and invitation activity events (Team/Projects P6b, server)
+
+**2026-12-12 · Feature · completed · Priority: high**
+
+Server only, behind PROJECTS_ENABLED; no route, no sweeper, no client change. The Project document becomes an outbox host. Project create/update/archive/unarchive carry their event in the same single-document write; invitation sent/revoked and membership joined/left/removed/owner-transferred append their event INSIDE the membership transaction, so an abort takes it back and a commit keeps it (G1). Accepting an invitation is ONE member.joined (no invite.accepted type). withProjectLock drains inline after the commit; a full outbox drains once and the transaction is re-run once, then 503 ACTIVITY_BACKLOG with nothing written (G5). Idempotent no-ops emit nothing; removing an already-inactive member whose re-invitation is pending records invite.revoked. invite.sent never carries the address; project.updated lists field names only. updateProject and setProjectStatus now take the actor id. Known limits: nothing reads the feed yet (P6d); the sweeper is P6c; ACTIVITY_BACKLOG is not yet pinned by the client (P6e). Verification: on a clean export of origin/main ed374c7 the server suite passed except the files that need a downloaded MongoDB binary (CI-gated, including the new tests/projectActivity.project.realmongo.test.ts); tsc for src and tests passed; 17 mutation checks, 17 caught. Mocked: the models (strict in-memory doubles). Not run here: anything against a real MongoDB replica set.
+
 #### Project activity outbox for task and assignment changes (Team/Projects P6a, server)
 
 **2026-12-12 · Feature · completed · Priority: high**

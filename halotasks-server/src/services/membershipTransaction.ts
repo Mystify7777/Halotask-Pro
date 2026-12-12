@@ -1,5 +1,6 @@
 import mongoose, { type ClientSession } from 'mongoose';
 import Project from '../models/Project.model';
+import { drainQuietly } from './projectActivityOutbox';
 import type { ProjectRecord } from './projects';
 
 // The one way membership changes are written (P3): a multi-document transaction that first takes the project's membership
@@ -61,6 +62,8 @@ export async function withProjectLock<T>(
       },
       { readPreference: 'primary', readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } },
     );
+    // Committed (P6b): project the events the change appended. Never throws; a failure leaves them for the next trigger.
+    await drainQuietly({ kind: 'project', filter: { _id: projectId } });
     return result;
   } catch (error) {
     if (isStandaloneRefusal(error)) throw new TransactionsUnavailableError();

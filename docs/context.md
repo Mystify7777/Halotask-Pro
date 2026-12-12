@@ -2274,6 +2274,15 @@ Server only, behind `PROJECTS_ENABLED`; no route, no sweeper, no client change (
 - **Not a visible change:** the drain's removal moves neither `rev` nor `updatedAt` (`timestamps: false`, no `$inc`), so it cannot wake a poller or disturb a conflict base. `ProjectActivity` has its own model guards: create only.
 - **Known limits:** nothing reads the feed yet (P6d); events whose projection failed wait for the next change to that document until P6c adds the sweeper; project, membership and invite events are P6b; `ACTIVITY_BACKLOG` is not yet pinned in the client's refusal classifier (P6e), so the P5d/P5e write flows show their generic unknown-outcome text for it. A write that misses for an ordinary reason while the outbox happens to be full is also reported as 503 (retryable, nothing written). The real-MongoDB file (`tests/projectActivity.realmongo.test.ts`) is the gate for the unique index, the room condition on a real array and concurrency; it runs in CI only.
 
+## Project Activity Outbox, Project/Membership Events (Team/Projects P6b)
+
+Server only, behind PROJECTS_ENABLED. The Project document is a third outbox host (`outbox`, select:false, capacity 50, partial index on `outbox.0`). Events: `project.created/updated/archived/unarchived`, `invite.sent/revoked`, `member.joined/left/removed`, `owner.transferred` (accepting an invitation is ONE `member.joined`; there is no `invite.accepted`).
+- Membership and invitation events are appended INSIDE the membership transaction (`appendProjectEvent`, room filter in its own filter), so an abort takes the event back and a commit keeps it. `withProjectLock` drains inline after the commit (never throws).
+- Create/update/archive use `insertProject` / `writeProjectDocument` (single-document write carrying its event). `updateProject` / `setProjectStatus` take the actor id. Idempotent no-ops (repeat archive, update with no fields, remove of an already-inactive member with nothing pending) emit nothing. Removing an already-inactive member whose re-invitation is pending revokes it and records `invite.revoked` (one per invitation actually revoked).
+- A full outbox drains once and retries; still full -> `ACTIVITY_BACKLOG` (503, nothing written). For membership transactions the whole transaction is re-run once after a drain.
+- `invite.sent` never carries the address; `project.updated` lists field names sent, never values.
+- Known limits: nothing reads the feed until P6d; sweeper is P6c; the client does not pin `ACTIVITY_BACKLOG` until P6e.
+
 ## Documentation System
 
 The main documentation index is:

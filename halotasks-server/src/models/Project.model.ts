@@ -1,4 +1,5 @@
 import { Schema, model } from 'mongoose';
+import { outboxField } from './outboxEvent.schema';
 import { PROJECT_DESCRIPTION_MAX_LENGTH, PROJECT_NAME_MAX_LENGTH } from '../config/projectLimits';
 import { PROJECT_STATUSES } from '../utils/projectPermissions';
 
@@ -19,10 +20,15 @@ const projectSchema = new Schema(
      * them and an archive, cannot both commit from the same view of the project. Never returned by the API.
      */
     membershipRevision: { type: Number, required: true, default: 0 },
+    /** Activity events waiting to be projected (P6b, D10): appended in the SAME write or transaction as the change. Never returned. */
+    outbox: outboxField,
     /** Attribution only. It grants nothing: authorization never reads it. */
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
   },
   { timestamps: true },
 );
+
+// The sweeper (P6c) finds projects with an undrained outbox; a quiet system has none, so this index is empty.
+projectSchema.index({ status: 1 }, { partialFilterExpression: { 'outbox.0': { $exists: true } } });
 
 export default model('Project', projectSchema);

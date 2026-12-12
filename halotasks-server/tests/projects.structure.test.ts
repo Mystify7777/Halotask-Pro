@@ -130,8 +130,8 @@ describe('declared schema', () => {
     ]);
   });
 
-  it('Project has no userId, and neither model carries task or activity fields', () => {
-    expect(Object.keys(Project.schema.paths).sort()).toEqual(['__v', '_id', 'archivedAt', 'createdAt', 'createdBy', 'description', 'membershipRevision', 'name', 'status', 'updatedAt']);
+  it('Project has no userId, and neither model carries task fields (the Project outbox is P6b)', () => {
+    expect(Object.keys(Project.schema.paths).sort()).toEqual(['__v', '_id', 'archivedAt', 'createdAt', 'createdBy', 'description', 'membershipRevision', 'name', 'outbox', 'status', 'updatedAt']);
     expect(Object.keys(ProjectMember.schema.paths).sort()).toEqual(['__v', '_id', 'createdAt', 'endedAt', 'joinedAt', 'projectId', 'role', 'status', 'updatedAt', 'userId']);
   });
 
@@ -438,5 +438,26 @@ describe('activity outbox (P6, D10)', () => {
     expect(text).toMatch(/timestamps:\s*false/);
     const pull = text.slice(text.indexOf('export const pullOutbox')).split('\nconst ')[0];
     expect(pull).not.toMatch(/\$inc|rev/);
+  });
+
+  it('Project: the outbox is never selected by default and the sweeper index is partial on a non-empty outbox', () => {
+    const paths = Project.schema.paths as Record<string, { options: Record<string, unknown> }>;
+    expect(paths.outbox.options.select).toBe(false);
+    expect(Project.schema.indexes()).toContainEqual([{ status: 1 }, expect.objectContaining({ partialFilterExpression: { 'outbox.0': { $exists: true } } })]);
+  });
+
+  it('every membership and invitation transaction appends its event; every project write goes through the write module (P6b)', () => {
+    const count = (text: string, needle: RegExp) => (text.match(needle) ?? []).length;
+    const membership = code('services/projectMembership.ts');
+    const invites = code('services/projectInvites.ts');
+    // 4 transactions; remove has two appends (member.removed, and invite.revoked for an already-inactive target).
+    expect([count(membership, /withProjectLock\(/g), count(membership, /appendProjectEvent\(/g)]).toEqual([4, 5]);
+    expect([count(invites, /withProjectLock\(/g), count(invites, /appendProjectEvent\(/g)]).toEqual([2, 2]);
+    const projects = code('services/projects.ts');
+    expect(projects).not.toMatch(/Project\.(create|findOneAndUpdate|updateOne)/);
+    expect([count(projects, /writeProjectDocument\(/g), count(projects, /insertProject\(/g)]).toEqual([2, 1]);
+    // the commit is followed by the inline drain, and a full outbox is made room for once
+    expect(code('services/membershipTransaction.ts')).toMatch(/drainQuietly\(\{ kind: 'project'/);
+    expect(membership).toMatch(/ActivityBacklogError/);
   });
 });

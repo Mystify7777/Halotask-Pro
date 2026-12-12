@@ -7,6 +7,7 @@ import { appOrigin, buildInvitationMessage, inviteLink } from '../utils/invitati
 import { getEmailService } from './emailService';
 import { withProjectLock } from './membershipTransaction';
 import { authorize, outcome, refuse } from './projectMembership';
+import { appendProjectEvent } from './projectTaskWrites';
 
 // Sending, listing and revoking invitations (P3). Sending and revoking each write in a transaction under the project's
 // membership lock and check the caller's permission again inside it, like every other membership change; so they take
@@ -89,6 +90,8 @@ export async function sendInvitation(projectId: string, inviterId: string, email
       // The stored name, not the one in the sign-in token.
       const inviter = await User.findById(inviterId).select('name').session(session).lean();
       const invite = await storeInvite(projectId, email, inviterId, tokenHash, session);
+      // Never the address (D10: no personal data in activity); the Owner sees it on the invitation list.
+      await appendProjectEvent(projectId, { type: 'invite.sent', actorId: inviterId }, session);
       return { invite, projectName: project!.name, inviterName: inviter?.name ?? '' };
     }),
   );
@@ -140,6 +143,7 @@ export const revokeInvitation = (projectId: string, actorId: string, inviteId: s
           { $set: { status: 'revoked', revokedAt: new Date() } },
           { session, runValidators: true },
         );
+        await appendProjectEvent(projectId, { type: 'invite.revoked', actorId }, session);
       }
       return null;
     }),

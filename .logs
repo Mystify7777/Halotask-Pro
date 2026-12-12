@@ -19,6 +19,34 @@
     {
       "date": "2026-12-12",
       "category": "Feature",
+      "title": "Project, membership and invitation activity events (Team/Projects P6b, server)",
+      "description": "Server only, behind PROJECTS_ENABLED; no route, no sweeper, no client change. The Project document becomes an outbox host. Project create/update/archive/unarchive carry their event in the same single-document write; invitation sent/revoked and membership joined/left/removed/owner-transferred append their event INSIDE the membership transaction, so an abort takes it back and a commit keeps it (G1). Accepting an invitation is ONE member.joined (no invite.accepted type). withProjectLock drains inline after the commit; a full outbox drains once and the transaction is re-run once, then 503 ACTIVITY_BACKLOG with nothing written (G5). Idempotent no-ops emit nothing; removing an already-inactive member whose re-invitation is pending records invite.revoked. invite.sent never carries the address; project.updated lists field names only. updateProject and setProjectStatus now take the actor id. Known limits: nothing reads the feed yet (P6d); the sweeper is P6c; ACTIVITY_BACKLOG is not yet pinned by the client (P6e). Verification: on a clean export of origin/main ed374c7 the server suite passed except the files that need a downloaded MongoDB binary (CI-gated, including the new tests/projectActivity.project.realmongo.test.ts); tsc for src and tests passed; 17 mutation checks, 17 caught. Mocked: the models (strict in-memory doubles). Not run here: anything against a real MongoDB replica set.",
+      "files": [
+        "docs/context.md",
+        "halotasks-server/src/controllers/project.controller.ts",
+        "halotasks-server/src/controllers/projectMembership.controller.ts",
+        "halotasks-server/src/models/Project.model.ts",
+        "halotasks-server/src/services/membershipTransaction.ts",
+        "halotasks-server/src/services/projectInvites.ts",
+        "halotasks-server/src/services/projectMembership.ts",
+        "halotasks-server/src/services/projectTaskWrites.ts",
+        "halotasks-server/src/services/projects.ts",
+        "halotasks-server/src/utils/projectActivityEvents.ts",
+        "halotasks-server/src/utils/projectActivityTypes.ts",
+        "halotasks-server/tests/helpers/projectDoubles.ts",
+        "halotasks-server/tests/projectActivity.project.realmongo.test.ts",
+        "halotasks-server/tests/projectActivity.project.routes.test.ts",
+        "halotasks-server/tests/projectActivity.routes.test.ts",
+        "halotasks-server/tests/projectInvitations.routes.test.ts",
+        "halotasks-server/tests/projects.realmongo.test.ts",
+        "halotasks-server/tests/projects.structure.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-12",
+      "category": "Feature",
       "title": "Project activity outbox for task and assignment changes (Team/Projects P6a, server)",
       "description": "Server only, behind PROJECTS_ENABLED; no route, no sweeper, no client change. Every visible change to a project task or an assignment now appends ONE activity event to the outbox of the document it changes, in the SAME single-document write (D10 = C, G1): task events on ProjectTask, assignment events on the TaskAssignment row (assignment writes still never touch the task). A creation is part of the created document. A new ProjectActivity collection (unique eventId, create-only) receives the entries from an idempotent projector: it inserts first, treats a duplicate eventId as already done (G2), removes the event from the outbox only after its entry exists, stops at the first failure and keeps the rest (G3). After the commit the write module runs the drain inline; it never throws and never changes the answer. The drain's removal moves neither rev nor updatedAt. Capacity 50 is part of the write's own filter (outbox.49 must not exist): a full outbox drains once and retries, then the write is refused with 503 ACTIVITY_BACKLOG and nothing is written (G5). Replays, recorded no-ops, edits that change no field and refused changes emit nothing. Events carry a title snapshot, field NAMES (never values) and an assignment status; actor and target name snapshots are taken at projection. A write that changes something must state its event or pass null; a structure test pins who may touch an outbox. Known limits: nothing reads the feed yet (P6d); an event whose projection failed waits for the next change to that document until the sweeper (P6c); project, membership and invite events are P6b; ACTIVITY_BACKLOG is not yet pinned by the client (P6e). Verification: on a clean export of origin/main 4f8bda1 the server suite passed except the 19 files that need a downloaded MongoDB binary (18 existing real-MongoDB files, the real-MongoDB part of api.routes, and the new tests/projectActivity.realmongo.test.ts, all CI-gated; this sandbox cannot download it); tsc for src and tests passed; 24 mutation checks, 24 caught. Mocked: the models (strict in-memory doubles). Not run here: anything against a real MongoDB (unique index under concurrency, the room condition on a real array, Mongoose casting of outbox.49, real concurrent drains).",
       "files": [
@@ -2623,5 +2651,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-12T12:52:10.689Z"
+  "lastUpdated": "2026-12-12T19:06:51.165Z"
 }

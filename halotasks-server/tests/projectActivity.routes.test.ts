@@ -89,7 +89,9 @@ const crash = () => {
 describe('event building', () => {
   it('the activity types are exactly these: adding one is a reviewed change to this literal', async () => {
     const { ACTIVITY_TYPES } = await import('../src/utils/projectActivityTypes.js');
-    expect([...ACTIVITY_TYPES]).toEqual(['task.created', 'task.edited', 'task.closed', 'task.reopened', 'task.deleted', 'task.restored', 'task.assigned', 'task.unassigned', 'assignment.status']);
+    expect([...ACTIVITY_TYPES]).toEqual(['task.created', 'task.edited', 'task.closed', 'task.reopened', 'task.deleted', 'task.restored', 'task.assigned', 'task.unassigned', 'assignment.status',
+      'project.created', 'project.updated', 'project.archived', 'project.unarchived', 'invite.sent', 'invite.revoked', 'member.joined', 'member.left', 'member.removed', 'owner.transferred',
+    ]);
   });
 
   it('a built event has a fresh unique id and the server clock; unknown types, bad ids and oversized data are refused', async () => {

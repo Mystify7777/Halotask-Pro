@@ -1,4 +1,5 @@
-import mongoose from 'mongoose';
+import mongoose, { type ClientSession } from 'mongoose';
+import Project from '../models/Project.model';
 import ProjectTask from '../models/ProjectTask.model';
 import TaskAssignment from '../models/TaskAssignment.model';
 import { ACTIVITY_OUTBOX_CAPACITY, PROJECT_TASK_MARKER_WINDOW } from '../config/projectLimits';
@@ -18,19 +19,21 @@ import { drainQuietly } from './projectActivityOutbox';
 // -- The outbox (P6) --------------------------------------------------------------------------------------------------
 
 /** One host document of an outbox: which model, and the filter that finds it. */
-export type OutboxHost = { kind: 'task' | 'assignment'; filter: Record<string, unknown> };
+export type OutboxHost = { kind: 'task' | 'assignment' | 'project'; filter: Record<string, unknown> };
 // The two models share the query methods used here; one structural type keeps the union from blocking the call.
 type HostModel = {
   findOne: (filter: Record<string, unknown>) => { select: (fields: string) => { lean: () => Promise<unknown> } };
   findOneAndUpdate: (filter: Record<string, unknown>, update: Record<string, unknown>, options: Record<string, unknown>) => { lean: () => Promise<unknown> };
   countDocuments: (filter: Record<string, unknown>) => PromiseLike<number>;
 };
-const hostModel = (host: OutboxHost): HostModel => (host.kind === 'task' ? ProjectTask : TaskAssignment) as unknown as HostModel;
+const hostModel = (host: OutboxHost): HostModel =>
+  (host.kind === 'task' ? ProjectTask : host.kind === 'assignment' ? TaskAssignment : Project) as unknown as HostModel;
 
 /** The pending events of a host document (oldest first), and what the projector needs to know about it. null = no such document. */
 export const readOutbox = async (host: OutboxHost): Promise<{ id: string; projectId: unknown; events: OutboxEvent[] } | null> => {
   const row = (await hostModel(host).findOne(host.filter).select('+outbox').lean()) as { _id: unknown; projectId: unknown; outbox?: OutboxEvent[] } | null;
-  return row ? { id: String(row._id), projectId: row.projectId, events: row.outbox ?? [] } : null;
+  // A Project document is its own project: its id is what the feed groups by.
+  return row ? { id: String(row._id), projectId: host.kind === 'project' ? row._id : row.projectId, events: row.outbox ?? [] } : null;
 };
 
 /**
@@ -200,4 +203,48 @@ export const writeAssignment = async ({ projectId, taskId, userId, require, set,
   const written = event ? await withRoom(attempt, host) : await attempt();
   if (written && event) await drainQuietly(host);
   return written;
+};
+
+// -- The project document as a host (P6b) -----------------------------------------------------------------------------
+// Project, membership and invitation events ride the `Project` document: every membership transaction already writes it first
+// (the lock), and a project-level change is a single-document write of it. Same rules as above: one event per change, appended
+// in the same write or transaction, a full outbox refuses the change, the drain moves nothing a client can see.
+
+/**
+ * Appends one event to a project's outbox INSIDE a membership transaction (so it commits or aborts with the change it
+ * describes). A full outbox throws, which aborts the transaction: the caller drains and tries the whole change once more
+ * (services/projectMembership.ts `outcome`), and a second failure is reported as 503 ACTIVITY_BACKLOG. Not `updatedAt`.
+ */
+export const appendProjectEvent = async (projectId: string, activity: ActivityInput, session: ClientSession): Promise<void> => {
+  const written = await Project.findOneAndUpdate(
+    { _id: projectId, ...ROOM_FILTER },
+    { $push: { outbox: buildEvent(activity) } },
+    { session, timestamps: false, returnDocument: 'after' },
+  ).lean();
+  if (!written) throw new ActivityBacklogError(projectId);
+};
+
+/**
+ * One conditional single-document write of a project, with its event in the same write. `activity: null` = deliberately none
+ * (the caller has nothing to record). Returns null when the filter matches nothing, as before.
+ */
+export const writeProjectDocument = async (filter: Record<string, unknown>, update: Record<string, unknown>, activity: ActivityInput | null) => {
+  const event = activity ? buildEvent(activity) : null;
+  const host: OutboxHost = { kind: 'project', filter: { _id: filter._id } };
+  const attempt = () =>
+    Project.findOneAndUpdate(
+      { ...filter, ...(event ? ROOM_FILTER : {}) },
+      event ? { ...update, $push: { outbox: event } } : update,
+      { returnDocument: 'after', runValidators: true },
+    ).lean();
+  const written = event ? await withRoom(attempt, host) : await attempt();
+  if (written && event) await drainQuietly(host);
+  return written;
+};
+
+/** Creates a project together with its creation event (one document, one write). */
+export const insertProject = async (doc: Record<string, unknown>, activity: ActivityInput) => {
+  const created = await Project.create({ ...doc, outbox: [buildEvent(activity)] });
+  const { outbox: _outbox, ...record } = created.toObject() as unknown as Record<string, unknown>;
+  return record;
 };

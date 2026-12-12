@@ -171,16 +171,16 @@ describe('real MongoDB: lifecycle writes', () => {
   it('an update after the archive writes nothing (the status is part of the write filter)', async () => {
     const alice = await makeUser('alice');
     const id = await create(alice, 'before');
-    await projects.setProjectStatus(id, 'archived');
-    expect(await projects.updateProject(id, { name: 'after', description: null })).toBeNull();
+    await projects.setProjectStatus(id, alice.id, 'archived');
+    expect(await projects.updateProject(id, alice.id, { name: 'after', description: null })).toBeNull();
     expect((await stored(id))?.name).toBe('before');
   });
 
   it('an update sets and clears the description', async () => {
     const alice = await makeUser('alice');
     const id = await create(alice);
-    expect((await projects.updateProject(id, { description: 'text' }))?.description).toBe('text');
-    await projects.updateProject(id, { description: null });
+    expect((await projects.updateProject(id, alice.id, { description: 'text' }))?.description).toBe('text');
+    await projects.updateProject(id, alice.id, { description: null });
     const doc = await stored(id);
     expect(doc && 'description' in doc).toBe(false);
   });
