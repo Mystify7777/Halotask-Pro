@@ -102,7 +102,8 @@ describe('the open list', () => {
     }
   });
 
-  it('names come from the members list; a user who is not in it is a Former member', async () => {
+  it('names come from the members list; a user who is not in it is a Former member (read-only view: no controls without a fresh project answer)', async () => {
+    svc.get.mockRejectedValue(networkError());
     svc.tasksOpen.mockResolvedValue(openAnswer([makeTask({ assignees: [makeAssignee({ userId: UID_A, status: 'doing' }), makeAssignee({ userId: UID_B })] })]));
     renderPage();
     expect(await screen.findByText(`Assigned: Ada (doing), ${FORMER_MEMBER} (todo)`)).toBeTruthy();
@@ -211,6 +212,8 @@ describe('the poll (Q11)', () => {
     svc.tasksKnown.mockResolvedValue({ status: 200, data: { unchanged: true, version: 'v1' } });
     await tick(TASK_POLL_MS - 1);
     expect(svc.tasksKnown).not.toHaveBeenCalled();
+    // The first answer is saved asynchronously: wait until it is there, or `before` can be read too early and differ from the later read.
+    await waitFor(async () => expect(await readProjectCache('a', projectKeys.tasks('a', PID))).toBeTruthy());
     const before = (await readProjectCache('a', projectKeys.tasks('a', PID)))?.savedAt;
     await tick(1);
     expect(svc.tasksKnown).toHaveBeenCalledTimes(1);

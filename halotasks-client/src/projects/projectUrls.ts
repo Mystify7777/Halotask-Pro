@@ -11,4 +11,5 @@ export const tasksKnownUrl = (projectId: string, known: string): string => proje
 export const tasksClosedUrl = (projectId: string, page: number): string => projectUrl(projectId, `/tasks?status=closed&page=${page}&limit=${CLOSED_PAGE_SIZE}`);
 export const CLOSED_PAGE_SIZE = 200;
 export const taskUrl = (projectId: string, taskId: string, tail = ''): string => projectUrl(projectId, `/tasks/${encodeURIComponent(taskId)}${tail}`);
+export const assigneeUrl = (projectId: string, taskId: string, userId: string): string => taskUrl(projectId, taskId, `/assignees/${encodeURIComponent(userId)}`);
 export const tasksCreateUrl = (projectId: string): string => projectUrl(projectId, '/tasks');

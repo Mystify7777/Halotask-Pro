@@ -1,5 +1,5 @@
 import { apiClient, type BoundSession, type SessionRequestConfig } from '../services/api';
-import { LIST_URL, projectUrl, taskUrl, tasksClosedUrl, tasksCreateUrl, tasksKnownUrl, tasksOpenUrl } from './projectUrls';
+import { LIST_URL, assigneeUrl, projectUrl, taskUrl, tasksClosedUrl, tasksCreateUrl, tasksKnownUrl, tasksOpenUrl } from './projectUrls';
 import type { Project, ProjectMemberRow } from './types';
 
 // Reads (P4a) and, since P4c, writes. A read is "as the current session"; callers compare `sessionGeneration` before they use the
@@ -131,6 +131,22 @@ export const projectService = {
   },
   taskDelete: async (projectId: string, taskId: string, mutationId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
     const response = await apiClient.post<unknown>(taskUrl(projectId, taskId, '/delete'), { mutationId }, bound(session));
+    return { status: response.status, data: response.data };
+  },
+  /**
+   * Assignments (P5e): target-state operations, no mutation id and no body for PUT and DELETE (halotasks-server contract: assign,
+   * unassign, assignmentStatus). Every answer is the task as it is after the request.
+   */
+  assignmentPut: async (projectId: string, taskId: string, userId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.put<unknown>(assigneeUrl(projectId, taskId, userId), undefined, bound(session));
+    return { status: response.status, data: response.data };
+  },
+  assignmentDelete: async (projectId: string, taskId: string, userId: string, session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.delete<unknown>(assigneeUrl(projectId, taskId, userId), bound(session));
+    return { status: response.status, data: response.data };
+  },
+  assignmentStatus: async (projectId: string, taskId: string, userId: string, status: 'todo' | 'doing' | 'done', session: BoundSession): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.patch<unknown>(assigneeUrl(projectId, taskId, userId), { status }, bound(session));
     return { status: response.status, data: response.data };
   },
   /** One task, the whole response, for the re-read that settles an ambiguous write. */

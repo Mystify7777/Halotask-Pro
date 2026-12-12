@@ -98,7 +98,10 @@ export type WriteRefusal =
   | 'mutation-id-reused'
   | 'busy'
   | 'due-date-removed'
-  | 'conflict';
+  | 'conflict'
+  | 'assignee-not-member'
+  | 'assignee-limit'
+  | 'assignee-not-found';
 export type WriteFailure =
   | { kind: 'refused'; reason: WriteRefusal; message: string }
   | { kind: 'gone' }

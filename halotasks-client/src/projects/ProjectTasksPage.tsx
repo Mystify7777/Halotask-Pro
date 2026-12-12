@@ -3,14 +3,15 @@ import { Link, useParams } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { useIntentId } from './mutationId';
 import { projectKeys } from './projectCache';
+import { assignmentStatusOp, assignOp, unassignOp } from './projectAssignmentOps';
 import { createOp, deleteOp, statusOp, updateOp, type TaskHandlers } from './projectTaskOps';
 import { projectService } from './projectService';
 import { projectUrl } from './projectUrls';
 import { CachedNotice, ReadProblem } from './ReadNotice';
 import TaskForm from './TaskForm';
-import { createBody, draftOf, EMPTY_DRAFT, showValue, updateBody, type TaskDraft } from './taskForm';
+import { createBody, draftOf, EMPTY_DRAFT, showValue, updateBody, type TaskDraft } from './taskDraft';
 import type { ConflictAnswer } from './taskWriteResponses';
-import type { Project, ProjectMemberRow, ProjectTask } from './types';
+import type { AssignmentStatus, Project, ProjectMemberRow, ProjectTask } from './types';
 import { useClosedTasks } from './useClosedTasks';
 import { useProjectRead } from './useProjectRead';
 import { useProjectTasks } from './useProjectTasks';
@@ -39,7 +40,67 @@ type Controls = {
   onAskDelete: () => void;
   onDelete: () => void;
   onCancelDelete: () => void;
+  /** Assignments (P5e), open tasks only, offered only when the members list is a fresh answer. */
+  team: {
+    eligible: { userId: string; name: string }[];
+    onAssign: (userId: string) => void;
+    onUnassign: (userId: string) => void;
+    onStatus: (userId: string, status: AssignmentStatus) => void;
+  } | null;
 };
+
+export const STATUS_LABEL: Record<AssignmentStatus, string> = { todo: 'To do', doing: 'Doing', done: 'Done' };
+/** Everyone assigned is done (D5.6): a hint computed when the task is shown, never stored or sent. */
+export const everyoneDone = (task: ProjectTask): boolean => task.status === 'open' && task.assignees.length > 0 && task.assignees.every((a) => a.status === 'done');
+
+function Assignees({ task, names, controls }: { task: ProjectTask; names: Map<string, string> | null; controls: Controls | null }) {
+  const [chosen, setChosen] = useState('');
+  const team = controls && task.status === 'open' ? controls.team : null;
+  const eligible = team ? team.eligible.filter((member) => !task.assignees.some((a) => a.userId === member.userId)) : [];
+  const pick = eligible.some((member) => member.userId === chosen) ? chosen : '';
+  if (task.assignees.length === 0 && !team) return null;
+  return (
+    <div className={styles.meta}>
+      {task.assignees.length > 0 ? (
+        team && controls && names ? (
+          <ul aria-label={`Assigned to ${task.title}`}>
+            {task.assignees.map((a) => {
+              const name = names.get(a.userId) || FORMER_MEMBER;
+              const mayStatus = a.userId === controls.me || controls.role === 'owner';
+              return (
+                <li key={a.userId}>
+                  {name}{' '}
+                  {mayStatus ? (
+                    <select aria-label={`Status of ${name} on ${task.title}`} value={a.status} disabled={controls.locked} onChange={(event) => team.onStatus(a.userId, event.target.value as AssignmentStatus)}>
+                      {(Object.keys(STATUS_LABEL) as AssignmentStatus[]).map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}
+                    </select>
+                  ) : (
+                    `(${STATUS_LABEL[a.status]})`
+                  )}{' '}
+                  <button type="button" disabled={controls.locked} onClick={() => team.onUnassign(a.userId)} aria-label={`Unassign ${name} from ${task.title}`}>Unassign</button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : names ? (
+          `Assigned: ${task.assignees.map((a) => `${names.get(a.userId) || FORMER_MEMBER} (${a.status})`).join(', ')}`
+        ) : (
+          `${task.assignees.length} assigned`
+        )
+      ) : null}
+      {everyoneDone(task) ? <p role="status">Everyone assigned is done.{controls && mayClose(task, controls.me, controls.role) ? ' You can close this task.' : ''}</p> : null}
+      {team && controls ? (
+        <div>
+          <select aria-label={`Assign someone to ${task.title}`} value={pick} disabled={controls.locked || eligible.length === 0} onChange={(event) => setChosen(event.target.value)}>
+            <option value="">{eligible.length === 0 ? 'Everyone is assigned' : 'Assign someone…'}</option>
+            {eligible.map((member) => <option key={member.userId} value={member.userId}>{member.name}</option>)}
+          </select>{' '}
+          <button type="button" disabled={controls.locked || pick === ''} onClick={() => { team.onAssign(pick); setChosen(''); }} aria-label={`Assign to ${task.title}`}>Assign</button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function TaskRow({ task, names, controls }: { task: ProjectTask; names: Map<string, string> | null; controls: Controls | null }) {
   const due = dueText(task);
@@ -54,13 +115,7 @@ function TaskRow({ task, names, controls }: { task: ProjectTask; names: Map<stri
         {due && task.tags.length > 0 ? ' · ' : ''}
         {task.tags.map((tag) => `#${tag}`).join(' ')}
       </div>
-      {task.assignees.length > 0 ? (
-        <div className={styles.meta}>
-          {names
-            ? `Assigned: ${task.assignees.map((a) => `${names.get(a.userId) || FORMER_MEMBER} (${a.status})`).join(', ')}`
-            : `${task.assignees.length} assigned`}
-        </div>
-      ) : null}
+      <Assignees task={task} names={names} controls={controls} />
       {controls ? (
         controls.confirmingDelete ? (
           <div role="group" aria-label={`Confirm delete ${task.title}`}>
@@ -220,6 +275,12 @@ export default function ProjectTasksPage() {
     const id = intent.idFor(JSON.stringify([target === 'closed' ? 'close' : 'reopen', projectId, me, task.id]));
     start(() => statusOp(projectId, task.id, target, id, handlers(target === 'closed' ? 'Task closed.' : 'Task reopened.')));
   };
+  // Assign only a person the (fresh) members list shows; unassign and set a status only for someone the task shows as assigned; open tasks only.
+  const assigned = (task: ProjectTask, userId: string, adding: boolean, make: () => WriteOp<ProjectTask>) => {
+    if (locked || !names || task.status !== 'open') return;
+    if (adding ? !names.has(userId) : !task.assignees.some((a) => a.userId === userId)) return;
+    start(make);
+  };
   const remove = (task: ProjectTask) => {
     if (locked) return;
     const id = intent.idFor(JSON.stringify(['delete', projectId, me, task.id]));
@@ -238,6 +299,15 @@ export default function ProjectTasksPage() {
           onAskDelete: () => setUi({ mode: 'delete', task }),
           onDelete: () => remove(task),
           onCancelDelete: () => setUi({ mode: 'none' }),
+          team:
+            members.state.kind === 'fresh' && names
+              ? {
+                  eligible: members.state.data.map((m) => ({ userId: m.userId, name: m.name })),
+                  onAssign: (userId) => assigned(task, userId, true, () => assignOp(projectId, task.id, userId, handlers('Assigned.'))),
+                  onUnassign: (userId) => assigned(task, userId, false, () => unassignOp(projectId, task.id, userId, handlers('Unassigned.'))),
+                  onStatus: (userId, status) => assigned(task, userId, false, () => assignmentStatusOp(projectId, task.id, userId, status, handlers('Status updated.'))),
+                }
+              : null,
         }
       : null;
 

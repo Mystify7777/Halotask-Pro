@@ -44,7 +44,7 @@ const createdAsAsked = (task: ProjectTask, body: TaskCreateBody): boolean =>
   showsFields(task, { title: body.title, description: body.description ?? '', priority: body.priority ?? 'medium', tags: body.tags ?? [], dueDate: body.dueDate ?? null, dueTime: body.dueTime ?? null });
 
 /** The task, judged on the whole response: 200 and exactly `{task}` (deleted or not); an exact "Task not found" is `taskGone`; anything else throws (no evidence). */
-async function readTask(projectId: string, taskId: string, session: BoundSession): Promise<Gone | { gone: false; taskGone: true } | { gone: false; taskGone: false; task: ProjectTask }> {
+export async function readTask(projectId: string, taskId: string, session: BoundSession): Promise<Gone | { gone: false; taskGone: true } | { gone: false; taskGone: false; task: ProjectTask }> {
   try {
     const answer = await projectService.taskAnswer(projectId, taskId, session);
     const task =

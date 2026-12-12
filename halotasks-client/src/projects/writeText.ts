@@ -20,6 +20,9 @@ export const REFUSAL_TEXT = {
   busy: 'The task kept changing, so nothing was changed. Try again.',
   'due-date-removed': 'Its due date was removed while you were editing. Nothing was changed.',
   conflict: 'Someone else changed this task while you were editing. Nothing was changed.',
+  'assignee-not-member': 'Only a current member of this project can be assigned.',
+  'assignee-limit': 'A task can have at most 20 assignees. Unassign someone first.',
+  'assignee-not-found': "That person isn't assigned to this task any more.",
 } as const;
 
 export function writePhaseText(
