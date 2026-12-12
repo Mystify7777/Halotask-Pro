@@ -25,9 +25,17 @@ type HostModel = {
   findOne: (filter: Record<string, unknown>) => { select: (fields: string) => { lean: () => Promise<unknown> } };
   findOneAndUpdate: (filter: Record<string, unknown>, update: Record<string, unknown>, options: Record<string, unknown>) => { lean: () => Promise<unknown> };
   countDocuments: (filter: Record<string, unknown>) => PromiseLike<number>;
+  find: (filter: Record<string, unknown>) => { select: (fields: string) => { limit: (n: number) => { lean: () => Promise<unknown> } } };
 };
-const hostModel = (host: OutboxHost): HostModel =>
-  (host.kind === 'task' ? ProjectTask : host.kind === 'assignment' ? TaskAssignment : Project) as unknown as HostModel;
+const modelOf = (kind: OutboxHost['kind']): HostModel =>
+  (kind === 'task' ? ProjectTask : kind === 'assignment' ? TaskAssignment : Project) as unknown as HostModel;
+const hostModel = (host: OutboxHost): HostModel => modelOf(host.kind);
+
+/** Ids of host documents of one kind that still hold events (the partial `outbox.0` index), at most `limit`. For the sweeper (P6c). */
+export const pendingHostIds = async (kind: OutboxHost['kind'], limit: number): Promise<string[]> => {
+  const rows = (await modelOf(kind).find({ 'outbox.0': { $exists: true } }).select('_id').limit(limit).lean()) as Array<{ _id: unknown }>;
+  return rows.map((row) => String(row._id));
+};
 
 /** The pending events of a host document (oldest first), and what the projector needs to know about it. null = no such document. */
 export const readOutbox = async (host: OutboxHost): Promise<{ id: string; projectId: unknown; events: OutboxEvent[] } | null> => {

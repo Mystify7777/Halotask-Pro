@@ -64,5 +64,11 @@ export const MAX_ACTIVE_ASSIGNEES = 20;
  */
 export const ACTIVITY_OUTBOX_CAPACITY = 50;
 
+/** How long an activity entry is kept (D13). Enforced by a TTL index on ProjectActivity.at; changing it needs a collMod on the live collection. */
+export const ACTIVITY_RETENTION_DAYS = 180;
+
+/** The most entries one project's feed keeps (D13). The sweeper deletes the oldest beyond it. */
+export const ACTIVITY_MAX_PER_PROJECT = 5000;
+
 /** The most bytes the JSON of one event's `data` may take. Builders pass small facts (a title, field names); a larger one is a bug. */
 export const ACTIVITY_DATA_MAX_BYTES = 1024;

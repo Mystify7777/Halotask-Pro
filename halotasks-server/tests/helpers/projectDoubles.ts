@@ -169,7 +169,8 @@ function matches(row: Row, filter: Row, allowed: string[]): boolean {
   });
 }
 
-function query(run: (projection: string | null, order: Row | null, session: unknown) => unknown) {
+function query(run: (projection: string | null, order: Row | null, session: unknown, cap: number | null) => unknown) {
+  let cap: number | null = null;
   let projection: string | null = null;
   let order: Row | null = null;
   let session: unknown;
@@ -186,10 +187,14 @@ function query(run: (projection: string | null, order: Row | null, session: unkn
       order = spec;
       return chain;
     },
-    lean: async () => run(projection, order, session),
+    limit(n: number) {
+      cap = n;
+      return chain;
+    },
+    lean: async () => run(projection, order, session, cap),
     // countDocuments(...).session(s) is awaited directly.
     then(resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) {
-      return Promise.resolve().then(() => run(projection, order, session)).then(resolve, reject);
+      return Promise.resolve().then(() => run(projection, order, session, cap)).then(resolve, reject);
     },
   };
   return chain;
@@ -267,9 +272,11 @@ export const ProjectDouble = {
       return row ? project(row, fields) : null;
     }),
   find: (filter: Row) =>
-    query((fields, order, session) => {
+    query((fields, order, session, cap) => {
       record('Project.find', session);
-      return sorted(store.projects.filter((p) => matches(p, filter, ['_id', 'status'])), order).map((p) => project(p, fields));
+      return sorted(store.projects.filter((p) => matches(p, filter, ['_id', 'status', 'outbox'])), order)
+        .slice(0, cap === null ? undefined : cap)
+        .map((p) => project(p, fields));
     }),
   countDocuments: async (filter: Row) => {
     record('Project.countDocuments', undefined);

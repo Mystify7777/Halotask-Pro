@@ -1,3 +1,4 @@
+import { Types } from 'mongoose';
 import ProjectActivity from '../models/ProjectActivity.model';
 import User from '../models/User.model';
 import { isDuplicateKey } from '../utils/projectActivityEvents';
@@ -9,8 +10,8 @@ import { pullOutbox, readOutbox, type OutboxHost } from './projectTaskWrites';
 //   - projects outbox events into ProjectActivity, idempotently: the unique `eventId` index turns a second projection of one
 //     event into "already done" (G2), so any number of concurrent or repeated drains yield one entry per event;
 //   - removes an event from the outbox only AFTER its entry exists, so a failure anywhere leaves it to be drained later (G3).
-// A drain never throws into a request and never touches `rev`, `updatedAt` or anything a client can see. The background sweeper that
-// is the only trigger when no further write ever comes is P6c; the feed route is P6d. Nothing here authorizes anyone.
+// A drain never throws into a request and never touches `rev`, `updatedAt` or anything a client can see. The background sweeper (services/projectActivitySweeper.ts, P6c) is the
+// trigger when no further write ever comes; the feed route is P6d. Nothing here authorizes anyone.
 
 /**
  * The seams a test may replace (`vi.spyOn(activityStore, 'insert')`) to make the projection fail between a write and its drain.
@@ -22,6 +23,22 @@ export const activityStore = {
     if (ids.length === 0) return new Map();
     const users = (await User.find({ _id: { $in: ids } }).select('name').lean()) as unknown as Array<{ _id: unknown; name?: string }>;
     return new Map(users.map((user) => [String(user._id), user.name ?? '']));
+  },
+  /** Projects whose feed holds more than `max` entries (an index-only group), at most `limit` of them. For the sweeper (P6c). */
+  overLimit: async (max: number, limit: number): Promise<string[]> => {
+    const rows = (await ProjectActivity.aggregate([{ $group: { _id: '$projectId', n: { $sum: 1 } } }, { $match: { n: { $gt: max } } }, { $limit: limit }])) as Array<{ _id: unknown }>;
+    return rows.map((row) => String(row._id));
+  },
+  /** Deletes a project's entries beyond its `max` newest (by the feed order (at, eventId)). Returns how many. The one delete path (D13). */
+  trim: async (projectId: string, max: number): Promise<number> => {
+    const edge = (await ProjectActivity.find({ projectId }).sort({ at: -1, eventId: -1 }).skip(max).limit(1).select('at eventId').lean()) as unknown as Array<{ at: Date; eventId: string }>;
+    if (edge.length === 0) return 0;
+    const { at, eventId } = edge[0];
+    const result = await ProjectActivity.collection.deleteMany({
+      projectId: new Types.ObjectId(projectId),
+      $or: [{ at: { $lt: at } }, { at, eventId: { $lte: eventId } }],
+    });
+    return result.deletedCount;
   },
 };
 

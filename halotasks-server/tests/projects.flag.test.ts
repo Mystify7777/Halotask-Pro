@@ -90,6 +90,7 @@ const PATHS: Array<['get' | 'post' | 'patch' | 'put' | 'delete', string]> = [
   ['post', `/api/projects/${ID}/transfer-ownership`],
   ['post', '/api/invitations/accept'],
   ['get', '/api/invitations'],
+  ['post', '/api/internal/activity/sweep'], // P6c: the sweep trigger exists only with the flag
 ];
 
 describe.each([undefined, '', 'false', 'TRUE', '1', 'yes', ' true', 'true '])('PROJECTS_ENABLED=%j', (value) => {

@@ -3,10 +3,12 @@ import mongoose from 'mongoose';
 import app from './app';
 import { connectDB } from './config/db';
 import {
+  getActivitySweepCronSecret,
   getEmailReminderCronSecret,
   getEmailReminderDailyCap,
   getGroqApiKey,
   getMongoConfig,
+  isProjectsEnabled,
   getResetTokenTtlMinutes,
   getTrustProxyHops,
 } from './config/env';
@@ -48,6 +50,15 @@ try {
   exitWithFatalError('Invalid email reminder configuration', error);
 }
 
+// Team/Projects P6c: the activity sweep trigger is optional too (the startup sweep still runs); a secret that is set but too short is refused.
+try {
+  if (isProjectsEnabled() && !getActivitySweepCronSecret()) {
+    console.warn('[ProjectActivity] ACTIVITY_SWEEP_CRON_SECRET not configured. Activity events are only swept at startup and by later changes.');
+  }
+} catch (error) {
+  exitWithFatalError('Invalid activity sweep configuration', error);
+}
+
 // AI task creation is optional: without GROQ_API_KEY the endpoint answers 503 and the rest of the app
 // is unaffected, so warn (like missing VAPID keys) rather than refuse to start.
 if (!getGroqApiKey()) {
@@ -82,6 +93,12 @@ const startServer = async () => {
   const server = app.listen(port, () => {
     console.log(`[Server] Running on port ${port} (${process.env.NODE_ENV ?? 'development'})`);
   });
+
+  // Team/Projects P6c: events stranded by a restart or a failed projection are drained at startup; the scheduled sweep covers a
+  // host that stays up. Never blocks startup and never throws (runStartupSweep catches everything).
+  if (isProjectsEnabled()) {
+    void import('./services/projectActivitySweeper.js').then(({ runStartupSweep }) => runStartupSweep()).catch(() => undefined);
+  }
 
   // ── Graceful shutdown ────────────────────────────────────────────────────
   // Stop accepting new connections, wait for in-flight requests to finish,

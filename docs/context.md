@@ -2283,6 +2283,14 @@ Server only, behind PROJECTS_ENABLED. The Project document is a third outbox hos
 - `invite.sent` never carries the address; `project.updated` lists field names sent, never values.
 - Known limits: nothing reads the feed until P6d; sweeper is P6c; the client does not pin `ACTIVITY_BACKLOG` until P6e.
 
+## Project Activity Sweeper and Retention (Team/Projects P6c)
+
+Server only, behind PROJECTS_ENABLED. Nothing reads the feed yet (P6d).
+- **Sweeper** (`services/projectActivitySweeper.ts`, `sweepActivity`): finds every Project, ProjectTask and TaskAssignment document that still holds outbox events (the partial `outbox.0` index, `pendingHostIds`) and drains it through the projector (`drainHost`), so an event whose projection failed is never stranded when no later change to its document comes. Each host is tried at most once per run (a host that cannot be drained is counted in `failed` and cannot stall the run); the run is bounded by a time budget (25 s) and 2,000 hosts per kind and reports `{hosts, drained, failed, trimmed, complete}`. A drain is idempotent (unique `eventId`), so overlapping, repeated or concurrent sweeps are harmless. It never moves `rev`, `updatedAt` or `membershipRevision`.
+- **Triggers:** `POST /api/internal/activity/sweep` with `Authorization: Bearer <ACTIVITY_SWEEP_CRON_SECRET>` (an external scheduler every 5-15 minutes: the production host scales down when idle, so there is no in-process timer), and one sweep after the server starts listening (`runStartupSweep`, never throws, never blocks startup). The route exists only with `PROJECTS_ENABLED=true`; with the secret unset it answers 404; a wrong or missing credential 401 (constant-time digest compare); an overlapping call 409; a failed run 500 `{message}` with no detail. The secret is separate from `EMAIL_REMINDER_CRON_SECRET` (min 32 characters, `getActivitySweepCronSecret`); the body and query are ignored; the answer is counts only.
+- **Retention (D13):** age: a TTL index on `ProjectActivity.at` (`ACTIVITY_RETENTION_DAYS` = 180; changing it later needs `collMod` on the live collection). Count: after draining, the sweeper finds projects over `ACTIVITY_MAX_PER_PROJECT` (5,000; an index-only group) and deletes the entries beyond the newest 5,000 by the feed order `(at, eventId)`, at most 25 projects per run. The cap's `deleteMany` (`activityStore.trim`, a native collection call) is the only delete path in code; the model still refuses every Mongoose update/delete.
+- **Known limits:** until a scheduler is configured only startup and later changes sweep; the TTL monitor runs about once a minute, so an entry may outlive its age briefly; a project that grows past the cap is trimmed at the next sweep, not at once.
+
 ## Documentation System
 
 The main documentation index is:

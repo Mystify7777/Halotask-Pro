@@ -17,6 +17,7 @@ const OTHER = '665f1c2e9b1e8a00000000b2';
 
 const PROJECT_FILES = [
   'config/projectLimits.ts',
+  'controllers/activitySweep.controller.ts',
   'controllers/project.controller.ts',
   'controllers/projectMembership.controller.ts',
   'controllers/projectAssignment.controller.ts',
@@ -38,6 +39,7 @@ const PROJECT_FILES = [
   'services/projectAssignmentReads.ts',
   'services/projectAssignments.ts',
   'services/projectActivityOutbox.ts',
+  'services/projectActivitySweeper.ts',
   'services/projectTasks.ts',
   'services/projectTaskWrites.ts',
   'utils/projectActivityEvents.ts',
@@ -459,5 +461,52 @@ describe('activity outbox (P6, D10)', () => {
     // the commit is followed by the inline drain, and a full outbox is made room for once
     expect(code('services/membershipTransaction.ts')).toMatch(/drainQuietly\(\{ kind: 'project'/);
     expect(membership).toMatch(/ActivityBacklogError/);
+  });
+});
+
+describe('activity sweeper and retention (P6c)', () => {
+  it('ProjectActivity: the TTL index keeps entries ACTIVITY_RETENTION_DAYS, on `at`, and is the only expiring index', () => {
+    const ttl = ProjectActivity.schema.indexes().filter(([, options]) => options?.expireAfterSeconds !== undefined);
+    expect(ttl).toEqual([[{ at: 1 }, expect.objectContaining({ expireAfterSeconds: 180 * 24 * 60 * 60 })]]);
+    expect(code('models/ProjectActivity.model.ts')).toMatch(/ACTIVITY_RETENTION_DAYS \* 24 \* 60 \* 60/);
+  });
+
+  it('only the projector module deletes activity entries (the cap); no other project file deletes anything of the feed', () => {
+    for (const file of PROJECT_FILES) {
+      const text = code(file);
+      const deletes = /\bProjectActivity\.(collection\.)?(deleteMany|deleteOne|findOneAndDelete)\(/.test(text);
+      expect([file, deletes]).toEqual([file, file === 'services/projectActivityOutbox.ts']);
+    }
+  });
+
+  it('the sweeper writes nothing itself: it only drains through the projector and trims through its store', () => {
+    const text = code('services/projectActivitySweeper.ts');
+    expect(text).not.toMatch(/findOneAndUpdate|updateOne|updateMany|deleteMany|\$pull|\$push|\.create\(|\.model'/);
+    expect(text).toMatch(/drainHost\(/);
+    expect(text).toMatch(/activityStore\.trim\(/);
+    expect(text).toMatch(/activityStore\.overLimit\(/);
+  });
+
+  it('every host is tried at most once per run (the attempted set guards the loop)', () => {
+    const text = code('services/projectActivitySweeper.ts');
+    expect(text).toMatch(/attempted\.has\(id\)/);
+    expect(text).toMatch(/attempted\.add\(id\)/);
+    expect(text).toMatch(/MAX_HOSTS_PER_KIND/);
+  });
+
+  it('the trigger exists only with PROJECTS_ENABLED, loads the sweeper lazily, and the process starts one sweep after connecting', () => {
+    const routes = fs.readFileSync(path.join(src, 'routes/internal.routes.ts'), 'utf8');
+    expect(routes).toMatch(/if \(isProjectsEnabled\(\)\) router\.post\('\/activity\/sweep'/);
+    const controller = fs.readFileSync(path.join(src, 'controllers/activitySweep.controller.ts'), 'utf8');
+    expect(controller).not.toMatch(/^import .*projectActivitySweeper/m);
+    expect(controller).toMatch(/await import\('\.\.\/services\/projectActivitySweeper\.js'\)/);
+    const server = fs.readFileSync(path.join(src, 'server.ts'), 'utf8');
+    expect(server).toMatch(/if \(isProjectsEnabled\(\)\) \{\s*void import\('\.\/services\/projectActivitySweeper\.js'\)\.then\(\(\{ runStartupSweep \}\) => runStartupSweep\(\)\)/);
+  });
+
+  it('the trigger has its own secret and never reads the email-reminder one', () => {
+    const controller = code('controllers/activitySweep.controller.ts');
+    expect(controller).toMatch(/getActivitySweepCronSecret/);
+    expect(controller).not.toMatch(/EmailReminder|EMAIL_REMINDER/);
   });
 });
