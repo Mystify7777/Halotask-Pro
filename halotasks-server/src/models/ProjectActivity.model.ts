@@ -1,4 +1,5 @@
 import { Schema, model } from 'mongoose';
+import { ACTIVITY_RETENTION_DAYS } from '../config/projectLimits';
 import { ACTIVITY_TYPES } from '../utils/projectActivityTypes';
 
 /**
@@ -31,7 +32,11 @@ activitySchema.index({ eventId: 1 }, { unique: true });
 // The feed of one project, newest first (read by GET /activity, P6d).
 activitySchema.index({ projectId: 1, at: -1, eventId: -1 });
 
-// Only create. Retention (P6c) will add its one delete path here; nothing ever edits an entry.
+// Retention (P6c, D13): MongoDB's TTL monitor removes entries older than ACTIVITY_RETENTION_DAYS. The per-project count cap is the
+// sweeper's own delete (activityStore.trim in services/projectActivityOutbox.ts, a native deleteMany: the one delete path in code).
+activitySchema.index({ at: 1 }, { expireAfterSeconds: ACTIVITY_RETENTION_DAYS * 24 * 60 * 60 });
+
+// Only create. Nothing ever edits an entry, and no Mongoose delete is allowed.
 activitySchema.pre(
   ['updateOne', 'updateMany', 'replaceOne', 'findOneAndUpdate', 'findOneAndReplace', 'findOneAndDelete', 'deleteOne', 'deleteMany', 'insertMany', 'bulkWrite'] as never,
   function () {

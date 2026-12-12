@@ -195,6 +195,34 @@ export function getEmailReminderCronSecret(env: NodeJS.ProcessEnv = process.env)
   return secret;
 }
 
+/**
+ * The shared secret that authenticates the external scheduler calling POST /api/internal/activity/sweep (ACTIVITY_SWEEP_CRON_SECRET,
+ * Team/Projects P6c). Unset or blank means the trigger is DISABLED (the route answers 404). Set but shorter than 32 characters
+ * throws. It is a different secret from EMAIL_REMINDER_CRON_SECRET, so one leaked trigger never opens the other. The value never
+ * appears in a message.
+ */
+export function getActivitySweepCronSecret(env: NodeJS.ProcessEnv = process.env): string | null {
+  const raw = env.ACTIVITY_SWEEP_CRON_SECRET;
+  if (raw === undefined || raw.trim() === '') return null;
+  const secret = raw.trim();
+  if (secret.length < EMAIL_REMINDER_CRON_SECRET_MIN_LENGTH) {
+    throw new Error(`ACTIVITY_SWEEP_CRON_SECRET must be at least ${EMAIL_REMINDER_CRON_SECRET_MIN_LENGTH} characters`);
+  }
+  return secret;
+}
+
+/**
+ * The two scheduler secrets must differ, so a leak of one never opens the other trigger (P6c). Throws when both are set to the
+ * same value; unset or different secrets pass. Never echoes a value. Called at startup (server.ts).
+ */
+export function assertDistinctCronSecrets(env: NodeJS.ProcessEnv = process.env): void {
+  const email = getEmailReminderCronSecret(env);
+  const activity = getActivitySweepCronSecret(env);
+  if (email !== null && activity !== null && email === activity) {
+    throw new Error('ACTIVITY_SWEEP_CRON_SECRET must differ from EMAIL_REMINDER_CRON_SECRET');
+  }
+}
+
 export const DEFAULT_EMAIL_REMINDER_DAILY_CAP = 20;
 
 /**

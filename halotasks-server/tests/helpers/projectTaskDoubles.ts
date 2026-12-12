@@ -45,6 +45,60 @@ export const ProjectActivityDouble = {
     activityLog.rows.push({ ...input });
     return { toObject: () => ({ ...input }) };
   },
+  // P6c: the sweeper's reads and its one delete path (the cap). Strict about the shapes it accepts.
+  aggregate: async (pipeline: Row[]) => {
+    taskStore.calls.push('ProjectActivity.aggregate');
+    if (JSON.stringify(pipeline.slice(0, 2)) !== '[{"$group":{"_id":"$projectId","n":{"$sum":1}}},{"$match":{"n":{"$gt":' + pipeline[1]?.$match?.n?.$gt + '}}}]') throw new Error('unexpected pipeline');
+    const counts = new Map<string, number>();
+    for (const row of activityLog.rows) counts.set(String(row.projectId), (counts.get(String(row.projectId)) ?? 0) + 1);
+    const over = [...counts].filter(([, n]) => n > pipeline[1].$match.n.$gt).map(([id, n]) => ({ _id: id, n }));
+    return over.slice(0, pipeline[2]?.$limit ?? over.length);
+  },
+  find: (filter: Row) => {
+    taskStore.calls.push('ProjectActivity.find');
+    if (Object.keys(filter).join() !== 'projectId') throw new Error('unexpected activity filter');
+    const state = { skip: 0, limit: null as number | null };
+    const self = {
+      sort(order: Row) {
+        if (JSON.stringify(order) !== '{"at":-1,"eventId":-1}') throw new Error('unexpected activity order');
+        return self;
+      },
+      skip(n: number) {
+        state.skip = n;
+        return self;
+      },
+      limit(n: number) {
+        state.limit = n;
+        return self;
+      },
+      select: () => self,
+      lean: async () => {
+        const rows = activityLog.rows
+          .filter((row) => String(row.projectId) === String(filter.projectId))
+          .sort((a, b) => (b.at as Date).getTime() - (a.at as Date).getTime() || String(b.eventId).localeCompare(String(a.eventId)));
+        return rows.slice(state.skip, state.limit === null ? undefined : state.skip + state.limit).map((row) => ({ ...row }));
+      },
+    };
+    return self;
+  },
+  collection: {
+    deleteMany: async (filter: Row) => {
+      taskStore.calls.push('ProjectActivity.deleteMany');
+      const keep = activityLog.rows.filter((row) => {
+        if (String(row.projectId) !== String(filter.projectId)) return true;
+        const before = (filter.$or as Row[]).some((clause) =>
+          clause.at instanceof Date
+            ? (row.at as Date).getTime() === clause.at.getTime() && String(row.eventId) <= String((clause as Row).eventId?.$lte)
+            : (row.at as Date).getTime() < ((clause.at as Row).$lt as Date).getTime(),
+        );
+        return !before;
+      });
+      const deletedCount = activityLog.rows.length - keep.length;
+      activityLog.rows.length = 0;
+      for (const row of keep) activityLog.rows.push(row); // not splice(...keep): a spread of 100k rows overflows the stack
+      return { deletedCount };
+    },
+  },
 };
 
 export function resetTaskStore() {
@@ -137,6 +191,7 @@ function chain(run: (state: { markers: boolean; outbox: boolean; order: Row | nu
     select(fields: string) {
       if (fields === '+appliedMutations') state.markers = true;
       else if (fields === '+outbox') state.outbox = true;
+      else if (fields === '_id') state.markers = false; // the sweeper's id-only read (P6c)
       else throw new Error(`unexpected projection ${fields}`);
       return self;
     },
@@ -323,9 +378,9 @@ export const TaskAssignmentDouble = {
     }),
 
   find: (filter: Row) =>
-    chain(({ order }) => {
+    chain(({ order, limit }) => {
       note('TaskAssignment.find');
-      return sortRows(assignmentStore.assignments.filter((a) => matches(a, filter, ASSIGNMENT_KEYS)), order).map((row) => present(row, false));
+      return sortRows(assignmentStore.assignments.filter((a) => matches(a, filter, ASSIGNMENT_KEYS)), order).slice(0, limit === null ? undefined : limit).map((row) => present(row, false));
     }),
 
   countDocuments: (filter: Row) =>
