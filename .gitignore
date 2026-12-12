@@ -7,4 +7,4 @@ build/
 coverage/
 .DS_Store
 assistance/
-halotasks-client/tsconfig.tsbuildinfo
+*.tsbuildinfo

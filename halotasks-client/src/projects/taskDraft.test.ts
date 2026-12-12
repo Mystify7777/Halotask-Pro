@@ -3,7 +3,7 @@ import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { newMutationId, useIntentId } from './mutationId';
 import { MUTATION_ID_PATTERN } from './taskWriteResponses';
-import { createBody, draftOf, draftProblem, EMPTY_DRAFT, parseTags, showValue, updateBody, type TaskDraft } from './taskForm';
+import { createBody, draftOf, draftProblem, EMPTY_DRAFT, parseTags, showValue, updateBody, type TaskDraft } from './taskDraft';
 import { resetAuth, signIn, signOut } from './testSupport';
 import { makeTask, UID_A } from './testTasks';
 

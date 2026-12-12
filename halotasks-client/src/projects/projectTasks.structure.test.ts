@@ -7,7 +7,7 @@ const raw = import.meta.glob('./*.{ts,tsx}', { query: '?raw', import: 'default',
 const read = (name: string) => raw[`./${name}`].replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 const readSide = ['projectTaskReads.ts', 'useProjectTasks.ts', 'useClosedTasks.ts'];
 // The page reads AND (P5d) writes, through the hooks and operations below only; see projectTaskWrites.structure.test.ts.
-const notPersonal = [...readSide, 'ProjectTasksPage.tsx', 'projectTaskOps.ts', 'TaskForm.tsx', 'taskForm.ts', 'taskWriteResponses.ts', 'mutationId.ts'];
+const notPersonal = [...readSide, 'ProjectTasksPage.tsx', 'projectTaskOps.ts', 'TaskForm.tsx', 'taskDraft.ts', 'taskWriteResponses.ts', 'mutationId.ts'];
 
 describe('the task read side', () => {
   it.each(readSide)('%s sends no write and uses no write service', (name) => {
