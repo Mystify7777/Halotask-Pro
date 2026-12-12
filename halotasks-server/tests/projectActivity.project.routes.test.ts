@@ -192,6 +192,28 @@ describe('invitation and membership events', () => {
     expect(pending(w)).toEqual([]);
   });
 
+  it.each(['leave', 'remove'])('an active member with a second pending invitation: %s records the membership event AND invite.revoked', async (how) => {
+    const w = world();
+    await join(w, w.ann);
+    expect((await invite(w, w.ann)).status).toBeLessThan(300); // invited again while already a member
+    const before = feed().length;
+    const res = how === 'leave' ? await request(app).post(`${w.base}/leave`).set(as(w.ann)) : await request(app).delete(`${w.base}/members/${w.ann._id}`).set(as(w.owner));
+    expect(res.status).toBe(204);
+    expect(feed().slice(before)).toEqual([how === 'leave' ? 'member.left' : 'member.removed', 'invite.revoked']);
+    const row = activityLog.rows[activityLog.rows.length - 1];
+    expect(row).toMatchObject({ targetName: 'Ann', actorName: how === 'leave' ? 'Ann' : 'Owner' });
+    expect(JSON.stringify(row)).not.toContain(w.ann.email);
+    expect(store.invites.every((i) => i.status !== 'pending')).toBe(true);
+  });
+
+  it('leaving or being removed with NO pending invitation records only the membership event', async () => {
+    const w = world();
+    await join(w, w.ann);
+    const before = feed().length;
+    expect((await request(app).post(`${w.base}/leave`).set(as(w.ann))).status).toBe(204);
+    expect(feed().slice(before)).toEqual(['member.left']);
+  });
+
   it('refusals leave no event and no trace', async () => {
     const w = world();
     await join(w, w.ann);

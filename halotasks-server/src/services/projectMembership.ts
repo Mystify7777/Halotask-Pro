@@ -169,17 +169,23 @@ async function revokePendingInvites(projectId: string, userId: string, session: 
  * Ends one member's membership. The filter says `role: 'member'`, so neither leaving nor removal can ever take away an
  * owner. Invitations still pending for that account's address are revoked with it.
  */
-async function endMembership(projectId: string, userId: string, status: 'left' | 'removed', session: ClientSession) {
+async function endMembership(projectId: string, userId: string, status: 'left' | 'removed', session: ClientSession): Promise<{ ended: boolean; revoked: number }> {
   const now = new Date();
   const ended = await ProjectMember.updateOne(
     { projectId, userId, role: 'member', status: 'active' },
     { $set: { status, endedAt: now } },
     { session, runValidators: true },
   );
-  if (ended.matchedCount !== 1) return false;
+  if (ended.matchedCount !== 1) return { ended: false, revoked: 0 };
 
-  await revokePendingInvites(projectId, userId, session);
-  return true;
+  return { ended: true, revoked: await revokePendingInvites(projectId, userId, session) };
+}
+
+/** One invite.revoked event per invitation actually revoked, in the caller's transaction. */
+async function recordRevocations(projectId: string, actorId: string, targetId: string, revoked: number, session: ClientSession) {
+  for (let i = 0; i < revoked; i += 1) {
+    await appendProjectEvent(projectId, { type: 'invite.revoked', actorId, targetUserId: targetId }, session);
+  }
 }
 
 /** Leaving is allowed on an archived project too (D12). An owner transfers ownership first. */
@@ -188,8 +194,10 @@ export const leaveProject = (projectId: string, userId: string) =>
     withProjectLock(projectId, async (project, session) => {
       const row = await authorize(project, userId, 'project.read', session);
       if (row.role !== 'member') refuse('OWNER_CANNOT_LEAVE');
-      if (!(await endMembership(projectId, userId, 'left', session))) refuse('PROJECT_NOT_FOUND');
+      const { ended, revoked } = await endMembership(projectId, userId, 'left', session);
+      if (!ended) refuse('PROJECT_NOT_FOUND');
       await appendProjectEvent(projectId, { type: 'member.left', actorId: userId, targetUserId: userId }, session);
+      await recordRevocations(projectId, userId, userId, revoked, session);
       return null;
     }),
   );
@@ -204,18 +212,17 @@ export async function removeMember(projectId: string, actorId: string, targetId:
   return outcome(() =>
     withProjectLock(projectId, async (project, session) => {
       await authorize(project, actorId, 'member.remove', session);
-      if (await endMembership(projectId, targetId, 'removed', session)) {
+      const { ended, revoked: alsoRevoked } = await endMembership(projectId, targetId, 'removed', session);
+      if (ended) {
         await appendProjectEvent(projectId, { type: 'member.removed', actorId, targetUserId: targetId }, session);
+        await recordRevocations(projectId, actorId, targetId, alsoRevoked, session);
       } else {
         const row = await memberRow(projectId, targetId, session);
         // Never a member here, or still active (an owner): not someone this can remove, and nothing is revoked.
         if (!row || row.status === 'active') refuse('MEMBER_NOT_FOUND');
         // Not a membership change, so no member.removed. Invitations that were still pending are revoked, and each revocation
         // is an invite.revoked event in this transaction; nothing pending, nothing recorded.
-        const revoked = await revokePendingInvites(projectId, targetId, session);
-        for (let i = 0; i < revoked; i += 1) {
-          await appendProjectEvent(projectId, { type: 'invite.revoked', actorId, targetUserId: targetId }, session);
-        }
+        await recordRevocations(projectId, actorId, targetId, await revokePendingInvites(projectId, targetId, session), session);
       }
       return null;
     }),

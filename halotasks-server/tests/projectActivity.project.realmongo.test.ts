@@ -140,7 +140,8 @@ describe('real MongoDB: the project as a host', () => {
     const res = await accept(ann, value);
     expect(res.status).toBe(200);
     expect(await ProjectMember.countDocuments({ projectId: id, userId: ann.id, status: 'active' })).toBe(1);
-    expect((await pending(id)).map((e) => e.type)).toEqual(['invite.sent', 'member.joined']);
+    // invite.sent was projected inline before the projection went down: only the accept is pending.
+    expect((await pending(id)).map((e) => e.type)).toEqual(['member.joined']);
     spy.mockRestore();
     await drainHost(host(id));
     expect(await types(id)).toEqual(['project.created', 'invite.sent', 'member.joined']);
@@ -220,5 +221,17 @@ describe('real MongoDB: the project as a host', () => {
     expect((await types(id)).slice(before)).toEqual(['invite.revoked']);
     expect((await request(app).delete(`/api/projects/${id}/members/${ann.id}`).set(owner.auth)).status).toBe(204);
     expect((await types(id)).length).toBe(before + 1);
+  });
+
+  it('an active member with a second pending invitation: leaving records member.left and invite.revoked', async () => {
+    const owner = await makeUser('owner');
+    const ann = await makeUser('ann');
+    const id = await createProject(owner);
+    await invite(owner, id, ann);
+    await accept(ann, token());
+    await invite(owner, id, ann);
+    const before = (await types(id)).length;
+    expect((await request(app).post(`/api/projects/${id}/leave`).set(ann.auth)).status).toBe(204);
+    expect((await types(id)).slice(before)).toEqual(['member.left', 'invite.revoked']);
   });
 });

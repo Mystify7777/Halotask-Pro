@@ -450,7 +450,7 @@ describe('activity outbox (P6, D10)', () => {
     const count = (text: string, needle: RegExp) => (text.match(needle) ?? []).length;
     const membership = code('services/projectMembership.ts');
     const invites = code('services/projectInvites.ts');
-    // 4 transactions; remove has two appends (member.removed, and invite.revoked for an already-inactive target).
+    // 4 transactions; appends: joined, left, removed, transferred, and the shared recordRevocations helper (invite.revoked).
     expect([count(membership, /withProjectLock\(/g), count(membership, /appendProjectEvent\(/g)]).toEqual([4, 5]);
     expect([count(invites, /withProjectLock\(/g), count(invites, /appendProjectEvent\(/g)]).toEqual([2, 2]);
     const projects = code('services/projects.ts');
