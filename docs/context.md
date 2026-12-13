@@ -2299,7 +2299,17 @@ Server only, behind PROJECTS_ENABLED. `GET /api/projects/:projectId/activity` (`
 - **Paging:** newest first by `(at, eventId)` descending. `?limit=` 1-50 (default 30), `?before=<cursor>`: entries strictly older than the cursor, so entries recorded while a client pages never shift or repeat a page. The cursor is opaque (base64url of `<at millis>.<eventId>`) and only the exact text the server writes is accepted. The query fetches `limit + 1` rows to know whether `nextCursor` is a string or `null`. Any other query key, a bad limit or a bad cursor is 400.
 - **Answer:** `{ activity: [{ id, type, at, actor:{id,name}, target?:{id,name}, taskId?, data }], nextCursor }`. Names are the snapshots taken when the entry was projected (`''` for an account that no longer existed). `data` is always an object (`{}` when none) and never holds a description, an address or a token.
 - The feed index `{projectId, at:-1, eventId:-1}` serves the query in its own order.
-- Known limits: nothing in the client reads it until P6e; no filtering by type, task or person.
+- Known limits: no filtering by type, task or person (the client reads it since P6e).
+
+## Project Activity, Client (Team/Projects P6e)
+
+Client behind the projects flag, plus a test-only server addition (the 503 body in the contract file). Nothing new is written by the client.
+- **Activity tab** (`/projects/:projectId/activity`, `ProjectActivityPage` -> `ActivityFeed`) and the Overview's **Recent activity** (newest 5, only while the project answer is fresh from the server, link to the tab). Archived projects show activity too.
+- **Reader** (`projectActivityReads.ts`): believes a page only in its exact pinned shape (exact page/entry/person/data keys per type, ISO instants, 24-hex ids, at most `limit` entries, newest first by `(at, id)`, no repeats, a cursor only after a non-empty page, `taskId` exactly on task/assignment entries). Anything else is "the server did not answer"; nothing of it is shown. Constants are proven equal to `halotasks-server/tests/contracts/projectActivity.json` (`projectActivity.contract.test.ts`), the 503 body and kinds also against the server source (`projectActivity.drift.test.ts`).
+- **Hook** (`useProjectActivity`): never saved, online only (offline shows "needs a connection"); state tagged by session generation, project and run, hidden in render unless current; keyset paging with the opaque cursor (never parsed or built); one older-page request at a time; a 45 s poll while the page is visible asks for the newest page again and merges it on top (`mergeNewer`; a gap of more than a page starts again from the new first page); a failed or unbelieved poll changes nothing.
+- **Text** (`activityText.ts`): one sentence per kind from the entry only (no e-mail, no values); `''` name is "A former member".
+- **ACTIVITY_BACKLOG:** exactly `503 {code:'ACTIVITY_BACKLOG', message:...}` is the refusal `activity-backlog` on every write route (universal in `classifyWriteError`, `createProjectOutcome`, the invitation-accept page): proves nothing changed, "Try again in a moment". Any other 503 stays an unknown outcome. The server route tests now assert the real app produces exactly the contract body.
+- Known limits: the feed is eventually consistent (your own change may show a moment late); no filtering by type/task/person; the poll refreshes only the top page.
 
 ## Documentation System
 

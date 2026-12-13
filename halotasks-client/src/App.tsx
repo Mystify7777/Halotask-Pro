@@ -6,6 +6,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import SmartEntryGate from './components/SmartEntryGate';
 import InvitationAcceptPage from './invitations/InvitationAcceptPage';
 import LaunchProvider from './launch/LaunchProvider';
+import ProjectActivityPage from './projects/ProjectActivityPage';
 import ProjectDetailPage from './projects/ProjectDetailPage';
 import ProjectLayout from './projects/ProjectLayout';
 import ProjectMembersPage from './projects/ProjectMembersPage';
@@ -107,6 +108,7 @@ export default function App() {
               <Route path=":projectId" element={<ProjectDetailPage />} />
               <Route path=":projectId/members" element={<ProjectMembersPage />} />
               <Route path=":projectId/tasks" element={<ProjectTasksPage />} />
+              <Route path=":projectId/activity" element={<ProjectActivityPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />
           </Routes>

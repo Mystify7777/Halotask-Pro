@@ -1,5 +1,5 @@
 import { apiClient, type BoundSession, type SessionRequestConfig } from '../services/api';
-import { LIST_URL, assigneeUrl, projectUrl, taskUrl, tasksClosedUrl, tasksCreateUrl, tasksKnownUrl, tasksOpenUrl } from './projectUrls';
+import { LIST_URL, activityUrl, assigneeUrl, projectUrl, taskUrl, tasksClosedUrl, tasksCreateUrl, tasksKnownUrl, tasksOpenUrl } from './projectUrls';
 import type { Project, ProjectMemberRow } from './types';
 
 // Reads (P4a) and, since P4c, writes. A read is "as the current session"; callers compare `sessionGeneration` before they use the
@@ -102,6 +102,11 @@ export const projectService = {
   },
   tasksKnown: async (projectId: string, known: string): Promise<{ status: number; data: unknown }> => {
     const response = await apiClient.get<unknown>(tasksKnownUrl(projectId, known));
+    return { status: response.status, data: response.data };
+  },
+  /** One page of the activity feed. A pure read; read by projectActivityReads, which does not trust the shape. */
+  activity: async (projectId: string, limit: number, before?: string): Promise<{ status: number; data: unknown }> => {
+    const response = await apiClient.get<unknown>(activityUrl(projectId, limit, before));
     return { status: response.status, data: response.data };
   },
   tasksClosed: async (projectId: string, page: number): Promise<{ status: number; data: unknown }> => {

@@ -65,3 +65,25 @@ export type ProjectTask = {
 /** The open list as the server answers it. `version` is opaque: compared for equality, never parsed. */
 export type OpenTaskList = { tasks: ProjectTask[]; version: string };
 export type ClosedTaskPage = { tasks: ProjectTask[]; page: number; limit: number; total: number; hasMore: boolean };
+
+// Project activity, read side (P6e). halotasks-server/tests/contracts/projectActivity.json is the canonical copy.
+export type ActivityType =
+  | 'task.created' | 'task.edited' | 'task.closed' | 'task.reopened' | 'task.deleted' | 'task.restored'
+  | 'task.assigned' | 'task.unassigned' | 'assignment.status'
+  | 'project.created' | 'project.updated' | 'project.archived' | 'project.unarchived'
+  | 'invite.sent' | 'invite.revoked'
+  | 'member.joined' | 'member.left' | 'member.removed' | 'owner.transferred';
+/** Who. `name` is what the person was called when the entry was recorded; '' means the account no longer existed (shown as a former member). */
+export type ActivityPerson = { id: string; name: string };
+export type ActivityEntry = {
+  id: string;
+  type: ActivityType;
+  /** ISO instant, UTC. */
+  at: string;
+  actor: ActivityPerson;
+  target?: ActivityPerson;
+  taskId?: string;
+  data: { title?: string; name?: string; fields?: string[]; status?: AssignmentStatus };
+};
+/** One page of the feed, newest first. `nextCursor` is opaque: held only to ask for the next page, never parsed or saved. */
+export type ActivityPage = { entries: ActivityEntry[]; nextCursor: string | null };

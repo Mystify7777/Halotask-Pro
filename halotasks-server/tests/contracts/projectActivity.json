@@ -57,5 +57,15 @@
     "401": "Not signed in.",
     "404": "Not a member of this project, or a former member, or no such project: the same answer for all three. { message }"
   },
-  "access": "Every active member and the Owner may read it, including while the project is archived."
+  "access": "Every active member and the Owner may read it, including while the project is archived.",
+  "writeRefusals": {
+    "_note": "Every project write (task, assignment, project settings, invitation, membership, accept) is refused with this exact answer when the change could not be recorded in the activity log (the outbox is full and could not be drained, D10 G5). It is raised before anything is written, so it proves nothing changed. Read by tests/projectActivity.routes.test.ts and tests/projectActivity.project.routes.test.ts (the real app must produce exactly this) and by the P6e client contract test.",
+    "activityBacklog": {
+      "status": 503,
+      "body": {
+        "code": "ACTIVITY_BACKLOG",
+        "message": "The change could not be recorded right now; nothing was changed. Try again in a moment."
+      }
+    }
+  }
 }

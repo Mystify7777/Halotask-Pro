@@ -158,6 +158,7 @@ describe('what each refusal does to the invitation', () => {
     ['project full', http(409, 'MEMBER_LIMIT_REACHED'), /member limit/, true],
     ['429', http(429), /Too many attempts/, true],
     ['503 transactions unavailable', http(503, 'TRANSACTIONS_UNAVAILABLE'), /not available on this server/, true],
+    ['503 activity backlog', http(503, 'ACTIVITY_BACKLOG'), /Nothing was changed/, true],
     ['a plain 503', http(503), /Couldn't reach the server/, true],
     ['projects not enabled (404)', http(404), /not enabled on this server/, false],
     ['network failure', new AxiosError('Network Error', 'ERR_NETWORK'), /Couldn't reach the server/, true],

@@ -17,6 +17,43 @@
   ],
   "entries": [
     {
+      "date": "2026-12-13",
+      "category": "Feature",
+      "title": "Project activity in the client (Team/Projects P6e)",
+      "description": "Client behind the projects flag (plus a test-only server addition). A new Activity tab (/projects/:projectId/activity) lists the project's activity newest first, paging older entries on request with the server's opaque cursor, and the project Overview shows the newest 5 with a link to all of it (only while the project answer is fresh from the server; archived projects included). The feed is read online only and never saved. Pages are believed only in their exact pinned shape (exact keys per page, entry, person and per-type data, ISO instants, 24-hex ids, at most the asked limit, newest first by (at, id), no repeats, a cursor only after a non-empty page, taskId exactly on task and assignment entries); anything else is treated as no answer and nothing of it is shown. Every piece of state is tagged by session, project and view, so another project or session never shows old entries and a late answer changes nothing; one older-page request at a time. A 45 s poll while the page is visible asks for the newest page again and merges it on top, starting again from the new first page when more than a page arrived; a failed or unbelieved poll changes nothing. Each entry is one sentence built from the entry only (no e-mail, no values; an empty name is 'A former member'). The 503 ACTIVITY_BACKLOG answer (exactly code and message, the change was not recorded so nothing changed) is now a pinned refusal in every write flow: task, assignment, settings, leave, remove, transfer, invite, revoke, project creation and invitation accept; any other 503 stays an unknown outcome. The server contract file tests/contracts/projectActivity.json now holds the backlog body and the server route tests assert the real app produces exactly it. The client pins the contract file (constants, fixtures, urls, requests) and the server source (backlog text, kinds) in drift tests. Known limits: the feed is eventually consistent (your own change may show a moment late); no filtering; the poll refreshes only the top page; no real-browser run. Verification: see the report of the patch (clean export of origin/main 71ed1e2, client and server suites, tsc, build, mutation checks).",
+      "files": [
+        "docs/context.md",
+        "halotasks-client/src/App.tsx",
+        "halotasks-client/src/invitations/InvitationAcceptPage.test.tsx",
+        "halotasks-client/src/invitations/InvitationAcceptPage.tsx",
+        "halotasks-client/src/projects/ActivityFeed.test.tsx",
+        "halotasks-client/src/projects/ActivityFeed.tsx",
+        "halotasks-client/src/projects/ProjectActivityPage.tsx",
+        "halotasks-client/src/projects/ProjectDetailPage.tsx",
+        "halotasks-client/src/projects/activityText.test.ts",
+        "halotasks-client/src/projects/activityText.ts",
+        "halotasks-client/src/projects/createProjectOutcome.ts",
+        "halotasks-client/src/projects/projectActivity.contract.test.ts",
+        "halotasks-client/src/projects/projectActivity.drift.test.ts",
+        "halotasks-client/src/projects/projectActivity.structure.test.ts",
+        "halotasks-client/src/projects/projectActivityReads.test.ts",
+        "halotasks-client/src/projects/projectActivityReads.ts",
+        "halotasks-client/src/projects/projectResponses.ts",
+        "halotasks-client/src/projects/projectService.ts",
+        "halotasks-client/src/projects/projectUrls.ts",
+        "halotasks-client/src/projects/testActivity.ts",
+        "halotasks-client/src/projects/types.ts",
+        "halotasks-client/src/projects/useProjectActivity.test.tsx",
+        "halotasks-client/src/projects/useProjectActivity.ts",
+        "halotasks-client/src/projects/writeText.ts",
+        "halotasks-server/tests/contracts/projectActivity.json",
+        "halotasks-server/tests/projectActivity.project.routes.test.ts",
+        "halotasks-server/tests/projectActivity.routes.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-12",
       "category": "Fix",
       "title": "Fix the feed query-plan check in the P6d real-MongoDB test (Team/Projects P6d, server)",
@@ -2745,5 +2782,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-13T05:28:49.409Z"
+  "lastUpdated": "2026-12-13T15:16:48.120Z"
 }

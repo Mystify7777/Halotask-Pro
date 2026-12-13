@@ -8,6 +8,7 @@ import {
 import { activityLog, ProjectActivityDouble, resetTaskStore } from './helpers/projectTaskDoubles';
 import type { EmailMessage } from '../src/services/emailService';
 import { TEST_JWT_SECRET as SECRET } from './testConfig';
+import contract from './contracts/projectActivity.json';
 
 // P6b: activity events of the Project document: project created/updated/archived/unarchived, invitation sent/revoked, member
 // joined/left/removed, ownership transferred. Strict in-memory models with a transaction double that rolls back. What it cannot
@@ -305,6 +306,7 @@ describe('G5 for project events', () => {
     const res = await accept(w.ann, value);
     expect([res.status, res.body.code]).toEqual([503, 'ACTIVITY_BACKLOG']);
     expect(Object.keys(res.body).sort()).toEqual(['code', 'message']);
+    expect([res.status, res.body]).toEqual([contract.writeRefusals.activityBacklog.status, contract.writeRefusals.activityBacklog.body]); // the client pins exactly this
     expect(snapshot()).toBe(before);
     expect(store.transactions.slice(-2).map((t) => t.outcome)).toEqual(['aborted', 'aborted']);
   });
@@ -328,7 +330,7 @@ describe('G5 for project events', () => {
     for (const res of [
       await request(app).patch(w.base).set(as(w.owner)).send({ name: 'Nope' }),
       await request(app).post(`${w.base}/archive`).set(as(w.owner)),
-    ]) expect([res.status, res.body.code]).toEqual([503, 'ACTIVITY_BACKLOG']);
+    ]) expect([res.status, res.body]).toEqual([contract.writeRefusals.activityBacklog.status, contract.writeRefusals.activityBacklog.body]);
     expect(snapshot()).toBe(before);
   });
 

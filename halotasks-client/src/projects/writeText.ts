@@ -23,6 +23,7 @@ export const REFUSAL_TEXT = {
   'assignee-not-member': 'Only a current member of this project can be assigned.',
   'assignee-limit': 'A task can have at most 20 assignees. Unassign someone first.',
   'assignee-not-found': "That person isn't assigned to this task any more.",
+  'activity-backlog': 'Nothing was changed: the change could not be recorded right now. Try again in a moment.',
 } as const;
 
 export function writePhaseText(

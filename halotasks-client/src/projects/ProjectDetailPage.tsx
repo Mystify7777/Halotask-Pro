@@ -1,10 +1,11 @@
 import { Link, useParams } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { projectKeys, saveProjectAnswer } from './projectCache';
+import ActivityFeed from './ActivityFeed';
 import LeaveProject from './LeaveProject';
 import ProjectSettings from './ProjectSettings';
 import { projectService } from './projectService';
-import { projectUrl } from './projectUrls';
+import { ACTIVITY_RECENT_SIZE, projectUrl } from './projectUrls';
 import { CachedNotice, ReadProblem } from './ReadNotice';
 import type { Project } from './types';
 import { useProjectRead } from './useProjectRead';
@@ -44,7 +45,14 @@ export default function ProjectDetailPage() {
           </h1>
           {project.description ? <p>{project.description}</p> : null}
           <p className={styles.meta}>Your role: {project.role}</p>
-          <p><Link to={`/projects/${project.id}/tasks`}>Tasks</Link> · <Link to={`/projects/${project.id}/members`}>Members</Link></p>
+          <p><Link to={`/projects/${project.id}/tasks`}>Tasks</Link> · <Link to={`/projects/${project.id}/members`}>Members</Link> · <Link to={`/projects/${project.id}/activity`}>Activity</Link></p>
+          {fresh !== null && state.kind === 'fresh' ? (
+            <section aria-label="Recent activity">
+              <h2>Recent activity</h2>
+              <ActivityFeed key={project.id} projectId={project.id} limit={ACTIVITY_RECENT_SIZE} recent />
+              <p><Link to={`/projects/${project.id}/activity`}>All activity</Link></p>
+            </section>
+          ) : null}
         </>
       ) : null}
       {owner && fresh ? <ProjectSettings key={fresh.data.id} project={fresh.data} canWrite={state.kind === 'fresh'} onChanged={changed} onReload={reload} /> : null}
