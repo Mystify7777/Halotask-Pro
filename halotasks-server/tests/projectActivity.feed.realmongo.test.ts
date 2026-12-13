@@ -113,9 +113,21 @@ describe('real MongoDB: the activity feed', () => {
       .sort({ at: -1, eventId: -1 })
       .limit(31)
       .explain('queryPlanner');
-    const text = JSON.stringify(plan);
-    expect(text).toContain('projectId_1_at_-1_eventId_-1');
-    expect(text).not.toContain('"stage":"SORT"');
+    // Only the WINNING plan counts: explain also lists rejected plans, and those do contain a blocking SORT. The winner may merge
+    // the two index scans of the $or (SORT_MERGE keeps the index order, it is not a blocking sort) but never sorts in memory.
+    const stages: Array<{ stage?: string; indexName?: string }> = [];
+    const walk = (node: unknown): void => {
+      if (!node || typeof node !== 'object') return;
+      const record = node as { stage?: string; indexName?: string; inputStage?: unknown; inputStages?: unknown[] };
+      stages.push({ stage: record.stage, indexName: record.indexName });
+      walk(record.inputStage);
+      record.inputStages?.forEach(walk);
+    };
+    walk((plan as unknown as { queryPlanner: { winningPlan: unknown } }).queryPlanner.winningPlan);
+    expect(stages.some((s) => s.stage === 'IXSCAN' && s.indexName === 'projectId_1_at_-1_eventId_-1')).toBe(true);
+    expect(stages.filter((s) => s.stage === 'IXSCAN').every((s) => s.indexName === 'projectId_1_at_-1_eventId_-1')).toBe(true);
+    expect(stages.map((s) => s.stage)).not.toContain('SORT');
+    expect(stages.map((s) => s.stage)).not.toContain('COLLSCAN');
   });
 
   it('is a pure read: nothing changes, and a pending outbox event is not drained', async () => {

@@ -1543,6 +1543,12 @@ Server only, behind PROJECTS_ENABLED; nothing reads the feed yet. A sweeper drai
 
 ### December 2026
 
+#### Fix the feed query-plan check in the P6d real-MongoDB test (Team/Projects P6d, server)
+
+**2026-12-12 · Fix · completed · Priority: high**
+
+Test-only fix; no source change. The CI-only test tests/projectActivity.feed.realmongo.test.ts that checks the activity feed query is served by the feed index failed on the first CI run because it searched the whole explain output for a SORT stage, and explain also lists the plans MongoDB rejected, which do contain a blocking sort. The plan MongoDB actually chose was LIMIT, FETCH, SORT_MERGE over two scans of the feed index {projectId, at, eventId}: the merge keeps index order and is not an in-memory sort. The test now walks only the winning plan and asserts that every index scan uses the feed index (and at least one does), that there is no SORT stage, and that there is no collection scan. Verification: on a clean export of origin/main 6ac416d with the P6d patch and this fix applied, tsc for the tests passes and the feed route and structure tests pass; the check was also run by hand against the winning plan taken from the CI output. The real-MongoDB file itself cannot run in this sandbox (the MongoDB binary download is blocked).
+
 #### Project activity feed endpoint (Team/Projects P6d, server)
 
 **2026-12-12 · Feature · completed · Priority: high**
