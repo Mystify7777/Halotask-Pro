@@ -16,6 +16,7 @@ import {
   revokeInvitation,
   transferOwnership,
 } from '../controllers/projectMembership.controller';
+import { getProjectActivity } from '../controllers/projectActivity.controller';
 import { assignProjectTaskUser, unassignProjectTaskUser, updateProjectAssignment } from '../controllers/projectAssignment.controller';
 import {
   closeProjectTask,
@@ -78,6 +79,10 @@ router.post('/:projectId/tasks/:taskId/restore', requireProjectAccess('task.dele
 router.put('/:projectId/tasks/:taskId/assignees/:userId', requireProjectAccess('task.assign'), projectTaskWriteLimiter, withProject(assignProjectTaskUser));
 router.delete('/:projectId/tasks/:taskId/assignees/:userId', requireProjectAccess('task.assign'), projectTaskWriteLimiter, withProject(unassignProjectTaskUser));
 router.patch('/:projectId/tasks/:taskId/assignees/:userId', requireProjectAccess('assignment.update-own'), projectTaskWriteLimiter, withProject(updateProjectAssignment));
+
+// Activity feed (P6d): a pure read of the project's history, newest first, keyset-paged. Members and the Owner may read it,
+// archived projects included (D12); the action is `activity.read`.
+router.get('/:projectId/activity', requireProjectAccess('activity.read'), withProject(getProjectActivity));
 
 // A :projectId that is not valid percent-encoding ("%ff") fails while the router decodes it, before any route runs. It is a
 // malformed id like any other, so it gets the same 404 (requireAuth has already run: anonymous callers get 401).

@@ -56,7 +56,14 @@ export const ProjectActivityDouble = {
   },
   find: (filter: Row) => {
     taskStore.calls.push('ProjectActivity.find');
-    if (Object.keys(filter).join() !== 'projectId') throw new Error('unexpected activity filter');
+    if (!['projectId', 'projectId,$or'].includes(Object.keys(filter).join())) throw new Error('unexpected activity filter');
+    const after = (row: Row) =>
+      filter.$or === undefined ||
+      (filter.$or as Row[]).some((clause) =>
+        clause.at instanceof Date
+          ? (row.at as Date).getTime() === clause.at.getTime() && String(row.eventId) < String((clause.eventId as Row).$lt)
+          : (row.at as Date).getTime() < ((clause.at as Row).$lt as Date).getTime(),
+      );
     const state = { skip: 0, limit: null as number | null };
     const self = {
       sort(order: Row) {
@@ -74,7 +81,7 @@ export const ProjectActivityDouble = {
       select: () => self,
       lean: async () => {
         const rows = activityLog.rows
-          .filter((row) => String(row.projectId) === String(filter.projectId))
+          .filter((row) => String(row.projectId) === String(filter.projectId) && after(row))
           .sort((a, b) => (b.at as Date).getTime() - (a.at as Date).getTime() || String(b.eventId).localeCompare(String(a.eventId)));
         return rows.slice(state.skip, state.limit === null ? undefined : state.skip + state.limit).map((row) => ({ ...row }));
       },

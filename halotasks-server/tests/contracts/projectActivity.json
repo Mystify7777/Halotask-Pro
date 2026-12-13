@@ -1,0 +1,61 @@
+{
+  "_about": "The project activity feed answer the P6d server gives (GET /api/projects/:projectId/activity), as the P6e client will rely on it. Test-only canonical contract: read by tests/projectActivity.feed.routes.test.ts (the real app must produce exactly this) and, from P6e, by a client contract test (the real client must read exactly this, and its production constants must equal this file). Change it only when the server contract changes. A response that matches none of these shapes is UNKNOWN to the client. The feed is a pure read: it never changes anything, and an entry appears once its change has been recorded (normally within the request that made the change, at worst after the next background sweep), so a poll may briefly not show a change the client itself just made.",
+  "urls": { "feed": "/api/projects/{projectId}/activity" },
+  "operations": { "feed": { "method": "GET", "queryKeys": ["limit", "before"], "bodyKeys": [] } },
+  "paging": {
+    "defaultLimit": 30,
+    "maxLimit": 50,
+    "order": "Newest first. Entries with the same time are ordered by id, larger id first.",
+    "limit": "A whole number from 1 to 50. Anything else (0, 51, negative, fractional, empty, repeated) is 400.",
+    "before": "Opaque. Send back exactly the `nextCursor` of the previous answer; the next page holds the entries strictly OLDER than the last entry of that page, so entries recorded in the meantime never shift or repeat a page. A value that is not a cursor this server issued is 400. A client never builds, parses or stores a cursor beyond the next request.",
+    "nextCursor": "A string when older entries exist after this page, otherwise null. A page that ends exactly at the oldest entry has nextCursor null."
+  },
+  "response": { "keys": ["activity", "nextCursor"] },
+  "entry": {
+    "keys": ["actor", "at", "data", "id", "type"],
+    "optionalKeys": ["target", "taskId"],
+    "personKeys": ["id", "name"],
+    "fieldNotes": {
+      "id": "The entry id (unique, never reused).",
+      "at": "When the change was committed, ISO-8601 UTC with milliseconds.",
+      "actor": "Who did it. `name` is the name the person had when the entry was recorded ('' when the account no longer existed): a later rename or a departed member never rewrites history. A client shows '' as a former member.",
+      "target": "Present only when the entry is about another person (assigned, unassigned, assignment status, invited-and-joined, removed, ownership transferred, an invitation revoked for someone). Same shape and rule as `actor`.",
+      "taskId": "Present for task and assignment entries. The task may since have been deleted: a client never assumes it can be opened.",
+      "data": "A small object of facts recorded with the entry; always an object ({} when there are none). Never a description, an e-mail address or a token."
+    }
+  },
+  "types": [
+    "task.created", "task.edited", "task.closed", "task.reopened", "task.deleted", "task.restored",
+    "task.assigned", "task.unassigned", "assignment.status",
+    "project.created", "project.updated", "project.archived", "project.unarchived",
+    "invite.sent", "invite.revoked", "member.joined", "member.left", "member.removed", "owner.transferred"
+  ],
+  "dataByType": {
+    "task.created": { "keys": ["title"] },
+    "task.edited": { "keys": ["fields", "title"], "note": "`fields` names the changed fields (never their values)." },
+    "task.closed": { "keys": ["title"] },
+    "task.reopened": { "keys": ["title"] },
+    "task.deleted": { "keys": ["title"] },
+    "task.restored": { "keys": ["title"] },
+    "task.assigned": { "keys": ["title"] },
+    "task.unassigned": { "keys": ["title"] },
+    "assignment.status": { "keys": ["status", "title"] },
+    "project.created": { "keys": ["name"] },
+    "project.updated": { "keys": ["fields"], "note": "`fields` names the fields that were sent (never their values)." },
+    "project.archived": { "keys": [] },
+    "project.unarchived": { "keys": [] },
+    "invite.sent": { "keys": [] },
+    "invite.revoked": { "keys": [] },
+    "member.joined": { "keys": [] },
+    "member.left": { "keys": [] },
+    "member.removed": { "keys": [] },
+    "owner.transferred": { "keys": [] }
+  },
+  "statuses": {
+    "200": "The feed (possibly empty).",
+    "400": "limit or before is not valid, or another query key was sent. { message }",
+    "401": "Not signed in.",
+    "404": "Not a member of this project, or a former member, or no such project: the same answer for all three. { message }"
+  },
+  "access": "Every active member and the Owner may read it, including while the project is archived."
+}

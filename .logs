@@ -19,6 +19,38 @@
     {
       "date": "2026-12-12",
       "category": "Fix",
+      "title": "Fix the feed query-plan check in the P6d real-MongoDB test (Team/Projects P6d, server)",
+      "description": "Test-only fix; no source change. The CI-only test tests/projectActivity.feed.realmongo.test.ts that checks the activity feed query is served by the feed index failed on the first CI run because it searched the whole explain output for a SORT stage, and explain also lists the plans MongoDB rejected, which do contain a blocking sort. The plan MongoDB actually chose was LIMIT, FETCH, SORT_MERGE over two scans of the feed index {projectId, at, eventId}: the merge keeps index order and is not an in-memory sort. The test now walks only the winning plan and asserts that every index scan uses the feed index (and at least one does), that there is no SORT stage, and that there is no collection scan. Verification: on a clean export of origin/main 6ac416d with the P6d patch and this fix applied, tsc for the tests passes and the feed route and structure tests pass; the check was also run by hand against the winning plan taken from the CI output. The real-MongoDB file itself cannot run in this sandbox (the MongoDB binary download is blocked).",
+      "files": [
+        "halotasks-server/tests/projectActivity.feed.realmongo.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-12",
+      "category": "Feature",
+      "title": "Project activity feed endpoint (Team/Projects P6d, server)",
+      "description": "Server only, behind PROJECTS_ENABLED; no client change. GET /api/projects/:projectId/activity returns the project's activity feed, newest first. Access is activity.read: every active member and the Owner, archived projects included; non-members, former members and unknown or malformed ids get the same 404, anonymous 401. It is a pure read: one ProjectActivity find, no drain, no write, no updatedAt change; an entry appears once its change was recorded (normally in the request that made it, at worst at the next sweep). Keyset paging on (at, eventId) descending: ?limit 1-50 (default 30) and ?before=<opaque cursor> give the entries strictly older than the cursor, so entries recorded while a client pages never shift or repeat a page; the query reads limit+1 rows to answer nextCursor exactly (null when the page ends at the oldest). The cursor is base64url of the time and event id and only the exact text the server writes is accepted; other query keys, bad limits and bad cursors are 400. Each entry is { id, type, at, actor:{id,name}, target?, taskId?, data } with the name snapshots taken at projection time and data always an object, never a description, address or token. The contract is pinned in tests/contracts/projectActivity.json (read by the route tests; the P6e client will pin it too). Known limits: nothing in the client reads it until P6e; no filtering by type, task or person. Verification: on a clean export of origin/main 6ac416d the server suite passed except the files that need a downloaded MongoDB binary (CI-gated, including the new tests/projectActivity.feed.realmongo.test.ts; this sandbox cannot download it); tsc for src and tests and the build passed; 18 mutation checks, 18 caught. Mocked: the models (strict in-memory doubles). Not run here: the keyset condition, the index plan (no in-memory sort) and the no-write guarantee on a real MongoDB.",
+      "files": [
+        "docs/context.md",
+        "halotasks-server/src/controllers/projectActivity.controller.ts",
+        "halotasks-server/src/routes/project.routes.ts",
+        "halotasks-server/src/services/projectActivityFeed.ts",
+        "halotasks-server/src/utils/projectActivityFeed.ts",
+        "halotasks-server/tests/contracts/projectActivity.json",
+        "halotasks-server/tests/helpers/projectTaskDoubles.ts",
+        "halotasks-server/tests/projectActivity.feed.realmongo.test.ts",
+        "halotasks-server/tests/projectActivity.feed.routes.test.ts",
+        "halotasks-server/tests/projects.routes.test.ts",
+        "halotasks-server/tests/projects.structure.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-12",
+      "category": "Fix",
       "title": "Review fixes for the project activity sweeper (Team/Projects P6c, server)",
       "description": "Three review findings on the P6c sweeper. (1) The sweep answered complete: true even when more over-cap projects waited than one run trims (25). It now reads one more than it trims and answers complete: false when a further project exists, so the scheduler and the startup log know work is left; exactly 25 is still complete. (2) The two scheduler secrets (EMAIL_REMINDER_CRON_SECRET and ACTIVITY_SWEEP_CRON_SECRET) were documented as separate so one leak cannot open the other trigger, but equal values were accepted. assertDistinctCronSecrets now makes startup refuse them (trimmed comparison, no value echoed). (3) The 25 s sweep budget is documented as SOFT: it is checked between operations, so a database call or a host drain already running is not interrupted. A test-double fix (a 100k-row splice overflowed the stack) came with the new regression test. Verification: on a clean export of origin/main 775ddc9 with the P6c patch and this fix applied, tsc for src and tests and the build pass; the server suite passes except the files that need a downloaded MongoDB binary (CI-gated; this sandbox cannot download it); 7 further mutation checks, all caught.",
       "files": [
@@ -2713,5 +2745,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-12T20:05:23.838Z"
+  "lastUpdated": "2026-12-13T05:28:49.409Z"
 }
