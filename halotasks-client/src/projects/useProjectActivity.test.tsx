@@ -78,6 +78,58 @@ describe('reading', () => {
   });
 
   it.each([
+    ['access ended or the project is gone (the exact project-not-found 404)', () => projectNotFoundError(), 'not-found'],
+    ['projects are off (the exact route-missing 404, echoing the cursor url)', () => routeMissingError(activityUrl(A, 3, 'c1')), 'unavailable'],
+  ])('an older page that proves %s restarts the read, which says so and drops what was shown', async (_name, make, kind) => {
+    svc.activity.mockResolvedValueOnce(feedAnswer(run(6, 4), 'c1'));
+    const { result } = renderHook(() => useProjectActivity(A, 3));
+    await settle();
+    // each request is refused for its own url, as the server does (the cursor url for the older page, the first page's url for the restart)
+    svc.activity.mockImplementation(async (id: string, limit: number, before?: string) => {
+      throw kind === 'unavailable' ? routeMissingError(activityUrl(id, limit, before)) : make();
+    });
+    act(() => result.current.more());
+    await settle();
+    expect(result.current.state.kind).toBe(kind);
+    expect(ids(result)).toEqual([]);
+  });
+
+  it.each([
+    ['a 500', () => httpError(500)],
+    ['an unrelated 404', () => httpError(404, 'Something else')],
+    ['no answer', () => networkError()],
+  ])('an older page that fails with %s keeps what is shown and offers another try', async (_name, make) => {
+    svc.activity.mockResolvedValueOnce(feedAnswer(run(6, 4), 'c1'));
+    const { result } = renderHook(() => useProjectActivity(A, 3));
+    await settle();
+    svc.activity.mockRejectedValueOnce(make());
+    act(() => result.current.more());
+    await settle();
+    expect(result.current.state).toMatchObject({ kind: 'ready', moreFailed: true });
+    expect(ids(result)).toEqual(idsOf(6, 4));
+  });
+
+  it('a late 404 for an older page of a previous project restarts nothing', async () => {
+    svc.activity.mockImplementation(async (id: string, _l: number, before?: string) => {
+      if (id === A && before) throw projectNotFoundError();
+      return feedAnswer(id === A ? run(6, 4) : run(13, 11), id === A ? 'c1' : null);
+    });
+    const slow = deferred();
+    const base = svc.activity.getMockImplementation()!;
+    const { result, rerender } = renderHook(({ id }) => useProjectActivity(id, 3), { initialProps: { id: A } });
+    await settle();
+    svc.activity.mockImplementation(async (id: string, l: number, before?: string) => (id === A && before ? slow.promise.then(() => { throw projectNotFoundError(); }) : base(id, l, before)));
+    act(() => result.current.more());
+    rerender({ id: B });
+    await settle();
+    const calls = svc.activity.mock.calls.length;
+    await act(async () => { slow.resolve(undefined); await Promise.resolve(); });
+    await settle();
+    expect(svc.activity.mock.calls.length).toBe(calls);
+    expect(ids(result)).toEqual(idsOf(13, 11));
+  });
+
+  it.each([
     ['the exact project-not-found 404', () => projectNotFoundError(), 'not-found'],
     ['the exact route-missing 404', () => routeMissingError(activityUrl(A, 3)), 'unavailable'],
     ['any other failure', () => httpError(500), 'error'],

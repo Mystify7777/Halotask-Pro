@@ -1557,6 +1557,12 @@ Server only, behind PROJECTS_ENABLED; no client change. GET /api/projects/:proje
 
 ### December 2026
 
+#### Activity feed: older-page 404 now ends the read (Team/Projects P6e fix)
+
+**2026-12-13 · Fix · completed · Priority: high**
+
+Review fix for P6e. Paging older activity (Show older activity) caught every failure and only offered another try, so when membership had been revoked or the project had gone, the 404 the server deliberately returns left the previously loaded entries on screen. The older-page request now classifies its failure like the first read and the poll: the exact project-not-found 404 or the exact route-missing 404 (matched against the cursor url the server echoes) restarts the read, so the page shows 'doesn't exist or you're not a member' or 'projects aren't available' and the old list is dropped; any other failure (no answer, a 500, an unrelated 404, a page that is not believed) keeps what is shown and offers another try. A late answer for a previous project or session restarts nothing. Tests: hook cases for both 404 kinds, for 500/unrelated 404/no answer, and for the late answer; one screen test. Both mutants (fix removed, current-view check removed) are caught.
+
 #### Project activity in the client (Team/Projects P6e)
 
 **2026-12-13 · Feature · completed · Priority: high**

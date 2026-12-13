@@ -85,6 +85,16 @@ describe('the Activity tab', () => {
     expect(await screen.findByText(/doesn't exist, or you're not a member/)).toBeTruthy();
   });
 
+  it('access ended while reading older entries: the page says so instead of keeping the old list', async () => {
+    svc.activity.mockResolvedValueOnce(feedAnswer(run(6, 4), 'c1'));
+    at(`/projects/${PID}/activity`);
+    const older = await screen.findByRole('button', { name: 'Show older activity' });
+    svc.activity.mockRejectedValue(projectNotFoundError());
+    fireEvent.click(older);
+    expect(await screen.findByText(/doesn't exist, or you're not a member/)).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Activity' })).toBeNull();
+  });
+
   it('a failure can be tried again', async () => {
     svc.activity.mockRejectedValueOnce(networkError());
     at(`/projects/${PID}/activity`);

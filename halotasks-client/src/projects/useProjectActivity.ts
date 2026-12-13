@@ -144,8 +144,12 @@ export function useProjectActivity(projectId: string, limit: number, enabled = t
           const have = new Set(r.entries.map((e) => e.id));
           return { kind: 'ready', entries: [...r.entries, ...page.entries.filter((e) => !have.has(e.id))], nextCursor: page.nextCursor, loadingMore: false, moreFailed: false };
         });
-      } catch {
-        apply((r) => ({ ...r, loadingMore: false, moreFailed: true }));
+      } catch (error) {
+        // The same two 404s as the first read and the poll: access ended or the project is gone. Restart the read, which says so;
+        // anything else (no answer, a failure) keeps what is shown and offers another try.
+        const live = runs.current === view.run && useAuthStore.getState().sessionGeneration === view.generation;
+        if (live && readRefusal(error, activityUrl(view.projectId, limit, cursor)) !== 'unknown') setAttempt((n) => n + 1);
+        else apply((r) => ({ ...r, loadingMore: false, moreFailed: true }));
       }
     })();
   }, [projectId, limit]);
