@@ -12,6 +12,8 @@ import type { Delivery, Invitation, Project, ProjectMemberRow, ProjectRole } fro
 export const PROJECT_NOT_FOUND = { message: 'Project not found' } as const;
 export const PROJECT_FORBIDDEN = { code: 'FORBIDDEN', message: 'You do not have permission to do that in this project' } as const;
 export const PROJECT_ARCHIVED = { code: 'PROJECT_ARCHIVED', message: 'This project is archived and read only' } as const;
+/** 503: the change could not be recorded in the activity log, so it was not made (D10 G5). Raised before anything is written; the same on every write route. */
+export const ACTIVITY_BACKLOG = { code: 'ACTIVITY_BACKLOG', message: 'The change could not be recorded right now; nothing was changed. Try again in a moment.' } as const;
 export const PROJECT_KEYS = ['archivedAt', 'createdAt', 'createdBy', 'description', 'id', 'name', 'role', 'status', 'updatedAt'] as const;
 export const UPDATE_VALIDATION_MESSAGES = [
   'Request body must be a JSON object.',
@@ -101,7 +103,9 @@ export type WriteRefusal =
   | 'conflict'
   | 'assignee-not-member'
   | 'assignee-limit'
-  | 'assignee-not-found';
+  | 'assignee-not-found'
+  // Project activity (P6e)
+  | 'activity-backlog';
 export type WriteFailure =
   | { kind: 'refused'; reason: WriteRefusal; message: string }
   | { kind: 'gone' }
@@ -239,6 +243,7 @@ export function classifyWriteError(error: unknown, url: string, validation: read
   if (answer.status === 400 && validation.some((message) => isExactly(answer.data, { message }))) {
     return { kind: 'refused', reason: 'invalid', message: (answer.data as { message: string }).message };
   }
+  if (answer.status === 503 && isExactly(answer.data, ACTIVITY_BACKLOG)) return { kind: 'refused', reason: 'activity-backlog', message: ACTIVITY_BACKLOG.message };
   const pin = pins.find((candidate) => candidate.status === answer.status && isExactly(answer.data, candidate.body));
   if (pin) return { kind: 'refused', reason: pin.reason, message: (pin.body as { message: string }).message };
   return { kind: 'unresolved' };

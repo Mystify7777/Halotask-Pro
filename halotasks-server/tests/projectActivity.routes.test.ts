@@ -7,6 +7,7 @@ import {
 } from './helpers/projectDoubles';
 import { activityLog, addAssignment, addTask, assignmentStore, ProjectActivityDouble, ProjectTaskDouble, resetTaskStore, TaskAssignmentDouble, taskStore } from './helpers/projectTaskDoubles';
 import { TEST_JWT_SECRET as SECRET } from './testConfig';
+import contract from './contracts/projectActivity.json';
 
 // P6a: the activity outbox for task and assignment changes, against the REAL app with strict in-memory models. What the doubles
 // show: which events a change appends, that they ride the same write, replay/no-op rules, the drain, the crash path, concurrent
@@ -331,6 +332,7 @@ describe('G5: a full outbox refuses the change', () => {
     const res = await call('post', `${w.base}/${task.id}/close`, w.owner, { mutationId: mid() });
     expect([res.status, res.body.code]).toEqual([503, 'ACTIVITY_BACKLOG']);
     expect(Object.keys(res.body).sort()).toEqual(['code', 'message']);
+    expect([res.status, res.body]).toEqual([contract.writeRefusals.activityBacklog.status, contract.writeRefusals.activityBacklog.body]); // the client pins exactly this
     expect(JSON.stringify(host)).toBe(snapshot);
     expect(spy).toHaveBeenCalled(); // it tried to make room first
 
@@ -339,6 +341,7 @@ describe('G5: a full outbox refuses the change', () => {
     const rowSnapshot = JSON.stringify(row);
     const again = await call('patch', `${w.base}/${task.id}/assignees/${w.a._id}`, w.a, { status: 'doing' });
     expect([again.status, again.body.code]).toEqual([503, 'ACTIVITY_BACKLOG']);
+    expect(again.body).toEqual(contract.writeRefusals.activityBacklog.body);
     expect(JSON.stringify(row)).toBe(rowSnapshot);
   });
 

@@ -30,7 +30,7 @@ import styles from './invitations.module.css';
  * account, and goes only after success, an explicit dismissal or an ordinary sign-out.
  */
 
-type Problem = 'invalid' | 'archived' | 'full' | 'rate-limited' | 'unavailable' | 'not-enabled' | 'unreachable' | 'failed';
+type Problem = 'invalid' | 'archived' | 'full' | 'rate-limited' | 'unavailable' | 'backlog' | 'not-enabled' | 'unreachable' | 'failed';
 type View =
   | { kind: 'ready' }
   | { kind: 'joining' }
@@ -47,6 +47,7 @@ export function problemFrom(error: unknown): Problem {
   if (status === 409 && code === 'MEMBER_LIMIT_REACHED') return 'full';
   if (status === 429) return 'rate-limited';
   if (status === 503 && code === 'TRANSACTIONS_UNAVAILABLE') return 'unavailable';
+  if (status === 503 && code === 'ACTIVITY_BACKLOG') return 'backlog';
   if (status === 404) return 'not-enabled';
   if (status >= 500) return 'unreachable';
   return 'failed';
@@ -58,12 +59,13 @@ const PROBLEM_TEXT: Record<Problem, string> = {
   full: 'This project has reached its member limit. Try again later, or ask the project owner.',
   'rate-limited': 'Too many attempts. Wait a few minutes and try again.',
   unavailable: 'Joining projects is not available on this server right now. Try again later.',
+  backlog: 'Nothing was changed: joining could not be recorded right now. Try again in a moment.',
   'not-enabled': 'Projects are not enabled on this server.',
   unreachable: "Couldn't reach the server. Check your connection and try again.",
   failed: 'Something went wrong. Try again.',
 };
 // Problems where trying the same invitation again can succeed. "invalid" is retried only with another account.
-const RETRYABLE: ReadonlySet<Problem> = new Set<Problem>(['archived', 'full', 'rate-limited', 'unavailable', 'unreachable', 'failed']);
+const RETRYABLE: ReadonlySet<Problem> = new Set<Problem>(['archived', 'full', 'rate-limited', 'unavailable', 'backlog', 'unreachable', 'failed']);
 
 export default function InvitationAcceptPage() {
   const { decision } = useLaunch();

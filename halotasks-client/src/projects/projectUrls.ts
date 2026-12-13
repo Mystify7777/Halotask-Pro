@@ -13,3 +13,9 @@ export const CLOSED_PAGE_SIZE = 200;
 export const taskUrl = (projectId: string, taskId: string, tail = ''): string => projectUrl(projectId, `/tasks/${encodeURIComponent(taskId)}${tail}`);
 export const assigneeUrl = (projectId: string, taskId: string, userId: string): string => taskUrl(projectId, taskId, `/assignees/${encodeURIComponent(userId)}`);
 export const tasksCreateUrl = (projectId: string): string => projectUrl(projectId, '/tasks');
+
+/** The activity feed URL exactly as the server echoes it in its route-missing answer (the query string is part of it). */
+export const ACTIVITY_PAGE_SIZE = 30;
+export const ACTIVITY_RECENT_SIZE = 5;
+export const activityUrl = (projectId: string, limit: number, before?: string): string =>
+  projectUrl(projectId, `/activity?limit=${limit}${before !== undefined ? `&before=${encodeURIComponent(before)}` : ''}`);

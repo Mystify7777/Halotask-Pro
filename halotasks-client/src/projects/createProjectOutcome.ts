@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { ACTIVITY_BACKLOG } from './projectResponses';
 import type { Project } from './types';
 
 /**
@@ -15,7 +16,7 @@ import type { Project } from './types';
  *                idempotent and the server's create is not atomic (the project and its owner membership are separate writes), so a
  *                500 can leave a project that GET /api/projects never lists. Absence from the list therefore proves nothing.
  */
-export type CreateRefusal = 'invalid' | 'limit' | 'rate-limited' | 'unavailable';
+export type CreateRefusal = 'invalid' | 'limit' | 'rate-limited' | 'unavailable' | 'activity-backlog';
 export type CreateOutcome =
   | { kind: 'created'; project: Project }
   | { kind: 'refused'; reason: CreateRefusal; message: string }
@@ -82,6 +83,7 @@ export function outcomeOfCreate(result: { data: unknown; status: number } | { er
   if (status === 409 && isExactly(data, CREATE_CONTRACT.limit)) return { kind: 'refused', reason: 'limit', message: CREATE_CONTRACT.limit.message };
   if (status === 429 && isExactly(data, CREATE_CONTRACT.rateLimited)) return { kind: 'refused', reason: 'rate-limited', message: CREATE_CONTRACT.rateLimited.message };
   if (status === 404 && isExactly(data, CREATE_CONTRACT.routeMissing)) return { kind: 'refused', reason: 'unavailable', message: CREATE_CONTRACT.routeMissing.message };
+  if (status === 503 && isExactly(data, ACTIVITY_BACKLOG)) return { kind: 'refused', reason: 'activity-backlog', message: ACTIVITY_BACKLOG.message };
   return { kind: 'unresolved' };
 }
 
