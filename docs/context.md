@@ -2291,6 +2291,16 @@ Server only, behind PROJECTS_ENABLED. Nothing reads the feed yet (P6d).
 - **Retention (D13):** age: a TTL index on `ProjectActivity.at` (`ACTIVITY_RETENTION_DAYS` = 180; changing it later needs `collMod` on the live collection). Count: after draining, the sweeper finds projects over `ACTIVITY_MAX_PER_PROJECT` (5,000; an index-only group) and deletes the entries beyond the newest 5,000 by the feed order `(at, eventId)`, at most 25 projects per run. The cap's `deleteMany` (`activityStore.trim`, a native collection call) is the only delete path in code; the model still refuses every Mongoose update/delete.
 - **Known limits:** until a scheduler is configured only startup and later changes sweep; the TTL monitor runs about once a minute, so an entry may outlive its age briefly; a project that grows past the cap is trimmed at the next sweep, not at once.
 
+## Project Activity Feed, Server (Team/Projects P6d)
+
+Server only, behind PROJECTS_ENABLED. `GET /api/projects/:projectId/activity` (`services/projectActivityFeed.ts`, `utils/projectActivityFeed.ts`, contract `tests/contracts/projectActivity.json`).
+- **Access:** `activity.read`: every active member and the Owner, archived projects included (D12). Non-members, former members and unknown or malformed ids get the same 404; anonymous 401.
+- **Pure read:** one `ProjectActivity.find` and nothing else. It never drains an outbox, writes, or touches `updatedAt`; an entry appears once its change has been recorded (normally in the request that made the change, at worst at the next sweep, P6c), so a poll may briefly miss a change.
+- **Paging:** newest first by `(at, eventId)` descending. `?limit=` 1-50 (default 30), `?before=<cursor>`: entries strictly older than the cursor, so entries recorded while a client pages never shift or repeat a page. The cursor is opaque (base64url of `<at millis>.<eventId>`) and only the exact text the server writes is accepted. The query fetches `limit + 1` rows to know whether `nextCursor` is a string or `null`. Any other query key, a bad limit or a bad cursor is 400.
+- **Answer:** `{ activity: [{ id, type, at, actor:{id,name}, target?:{id,name}, taskId?, data }], nextCursor }`. Names are the snapshots taken when the entry was projected (`''` for an account that no longer existed). `data` is always an object (`{}` when none) and never holds a description, an address or a token.
+- The feed index `{projectId, at:-1, eventId:-1}` serves the query in its own order.
+- Known limits: nothing in the client reads it until P6e; no filtering by type, task or person.
+
 ## Documentation System
 
 The main documentation index is:

@@ -19,6 +19,7 @@ const PROJECT_FILES = [
   'config/projectLimits.ts',
   'controllers/activitySweep.controller.ts',
   'controllers/project.controller.ts',
+  'controllers/projectActivity.controller.ts',
   'controllers/projectMembership.controller.ts',
   'controllers/projectAssignment.controller.ts',
   'controllers/projectTask.controller.ts',
@@ -38,6 +39,7 @@ const PROJECT_FILES = [
   'services/projects.ts',
   'services/projectAssignmentReads.ts',
   'services/projectAssignments.ts',
+  'services/projectActivityFeed.ts',
   'services/projectActivityOutbox.ts',
   'services/projectActivitySweeper.ts',
   'services/projectTasks.ts',
@@ -515,5 +517,25 @@ describe('activity sweeper and retention (P6c)', () => {
     const controller = code('controllers/activitySweep.controller.ts');
     expect(controller).toMatch(/getActivitySweepCronSecret/);
     expect(controller).not.toMatch(/EmailReminder|EMAIL_REMINDER/);
+  });
+});
+
+describe('activity feed (P6d)', () => {
+  it('the feed service only reads: no write, no drain, no outbox, no other model', () => {
+    const text = code('services/projectActivityFeed.ts');
+    expect(text).not.toMatch(/\.(create|insertMany|updateOne|updateMany|findOneAndUpdate|findOneAndDelete|deleteOne|deleteMany|bulkWrite|save)\(|drainHost|drainQuietly|pullOutbox|appendProjectEvent|projectTaskWrites|activityStore|\$push|\$pull|\$set/);
+    expect([...text.matchAll(/^import .* from '(.*)';$/gm)].map((m) => m[1]).sort()).toEqual(['../models/ProjectActivity.model', '../utils/projectActivityFeed']);
+    expect(text).toMatch(/\.find\(filter\)\.sort\(\{ at: -1, eventId: -1 \}\)\.limit\(limit \+ 1\)\.lean\(\)/);
+  });
+
+  it('the feed route asks for activity.read, and its controller reaches nothing but the feed service', () => {
+    const routes = fs.readFileSync(path.join(src, 'routes/project.routes.ts'), 'utf8');
+    expect(routes).toMatch(/router\.get\('\/:projectId\/activity', requireProjectAccess\('activity\.read'\), withProject\(getProjectActivity\)\);/);
+    const controller = code('controllers/projectActivity.controller.ts');
+    expect([...controller.matchAll(/^import .* from '(.*)';$/gm)].map((m) => m[1]).sort()).toEqual(['../middleware/projectAccess.middleware', '../services/projectActivityFeed', '../utils/projectActivityFeed', 'express']);
+  });
+
+  it('the pure feed helpers import nothing', () => {
+    expect(code('utils/projectActivityFeed.ts')).not.toMatch(/^import /m);
   });
 });

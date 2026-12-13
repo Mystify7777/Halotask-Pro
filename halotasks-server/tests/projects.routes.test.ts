@@ -123,6 +123,8 @@ const PROJECT_ROUTES: Array<{
   { method: 'post', path: '/:projectId/leave', conflict: 'OWNER_CANNOT_LEAVE', owner: { active: 409, archived: 409 }, member: { active: 204, archived: 204 } },
   { method: 'delete', path: '/:projectId/members/:userId', owner: { active: 204, archived: 409 }, member: { active: 403, archived: 403 } },
   { method: 'post', path: '/:projectId/transfer-ownership', body: (t) => ({ userId: t.otherId }), owner: { active: 204, archived: 409 }, member: { active: 403, archived: 403 } },
+  // Activity feed (P6d): `activity.read`, members and the Owner, archived included.
+  { method: 'get', path: '/:projectId/activity', owner: { active: 200, archived: 200 }, member: { active: 200, archived: 200 } },
   // Project tasks (P5a). A member may do every task action except that, once the task has an assignee who is not the member (the
   // fixture assigns someone else, P5b), close and reopen are for the creator, an assignee or an Owner (D5.2: 403 here); restore carries the extra Owner-only rule (C1a), which the service
   // answers with 403 once the project is active (an archived project is refused first, with 409).
