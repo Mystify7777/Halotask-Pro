@@ -17,6 +17,7 @@ export default function ProjectLayout() {
         <nav className={styles.nav} aria-label="Projects navigation">
           <Link to="/dashboard" className={styles.navLink}>← Tasks</Link>
           <NavLink to="/projects" end className={({ isActive }) => `${styles.navLink} ${isActive ? styles.navLinkActive : ''}`}>Projects</NavLink>
+          <NavLink to="/projects/work" className={({ isActive }) => `${styles.navLink} ${isActive ? styles.navLinkActive : ''}`}>My Work</NavLink>
         </nav>
         {user?.name ? <span className={styles.meta}>{user.name}</span> : null}
         <button
