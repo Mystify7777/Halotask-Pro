@@ -356,7 +356,9 @@ describe('the closed list', () => {
     expect(await screen.findByText('Done one')).toBeTruthy();
     expect(screen.getByText('closed')).toBeTruthy();
     expect(svc.tasksClosed).toHaveBeenCalledWith(PID, 1);
-    expect((await projectKeysNow()).filter((key) => key.endsWith(':tasks'))).toEqual([`project:a:${PID}:tasks`]);
+    // The OPEN list's save is asynchronous (it lands some ticks after the first render, later on a loaded machine): wait for it,
+    // then assert it is the only thing saved and holds no closed task.
+    await waitFor(async () => expect((await projectKeysNow()).filter((key) => key.endsWith(':tasks'))).toEqual([`project:a:${PID}:tasks`]));
     expect(JSON.stringify((await readProjectCache('a', projectKeys.tasks('a', PID)))?.data)).not.toContain('Done one');
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     expect(await screen.findByText('Open one')).toBeTruthy();

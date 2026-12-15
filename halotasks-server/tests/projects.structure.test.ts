@@ -549,8 +549,10 @@ describe('activity feed (P6d)', () => {
 // -- P7a: My Work -----------------------------------------------------------------------------------------------------------
 
 describe('My Work (P7a, D8): a projection, read only', () => {
-  it('TaskAssignment declares the userWork index My Work reads by: (userId, removedAt, projectId, _id, status)', () => {
-    expect(TaskAssignment.schema.indexes()).toContainEqual([{ userId: 1, removedAt: 1, projectId: 1, _id: 1, status: 1 }, expect.objectContaining({ name: 'userWork' })]);
+  it('TaskAssignment declares the userWork index My Work reads by: (userId, status, removedAt, projectId, _id): equalities first, then the sort key', () => {
+    const found = TaskAssignment.schema.indexes().find(([, options]) => (options as { name?: string }).name === 'userWork');
+    // key ORDER is the point of an index and toEqual ignores it: compare the ordered entries
+    expect(Object.entries(found?.[0] ?? {})).toEqual([['userId', 1], ['status', 1], ['removedAt', 1], ['projectId', 1], ['_id', 1]]);
   });
 
   it('the route is GET /work only, behind requireAuth, and the viewer is the token user', () => {
@@ -570,11 +572,16 @@ describe('My Work (P7a, D8): a projection, read only', () => {
 
   it('the readers it adds are reads: one find each, sorted and bounded, never a write', () => {
     const assignments = code('services/projectAssignmentReads.ts');
-    const mine = assignments.slice(assignments.indexOf('export const loadMyOpenAssignments'));
-    expect(mine).toMatch(/TaskAssignment\.find\(\{ userId, removedAt: null, projectId: \{ \$in: projectIds \}, status: \{ \$in: \['todo', 'doing'\] \} \}\)/);
-    expect(mine).toMatch(/\.sort\(\{ projectId: 1, _id: 1 \}\)\s*\.limit\(limit\)/);
+    const mine = assignments.slice(assignments.indexOf('export const MY_OPEN_STATUSES'));
+    // one find, an EQUALITY on status (never $in: that would put two equalities ahead of the sort key), sorted and limited
+    expect(mine).toMatch(/TaskAssignment\.find\(\{ userId, status, removedAt: null, projectId: \{ \$in: projectIds \} \}\)\s*\.sort\(\{ projectId: 1, _id: 1 \}\)\s*\.limit\(limit\)/);
+    expect(mine).toMatch(/MY_OPEN_STATUSES = \['todo', 'doing'\] as const/);
+    expect(mine).not.toMatch(/status: \{ \$in/);
+    expect((assignments.match(/TaskAssignment\.find\(\{ userId, status, removedAt: null/g) ?? []).length).toBe(1);
     const tasks = code('services/projectTasks.ts');
     expect(tasks.slice(tasks.indexOf('export const loadOpenTasksByIds'))).toMatch(/ProjectTask\.find\(\{ _id: \{ \$in: taskIds \}, status: 'open', deletedAt: null \}\)/);
+    // only the fields the response is built from are read (no description, tags or versions)
+    expect(tasks.slice(tasks.indexOf('export const loadOpenTasksByIds'))).toMatch(/\.select\('projectId title priority dueDate dueTime createdAt'\)/);
   });
 
   it('the service searches only the viewer\'s active, non-archived projects and holds no personal, Growth or notification code', () => {

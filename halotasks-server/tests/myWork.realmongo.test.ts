@@ -11,13 +11,15 @@ import ProjectMember from '../src/models/ProjectMember.model';
 import ProjectTask from '../src/models/ProjectTask.model';
 import TaskAssignment from '../src/models/TaskAssignment.model';
 import User from '../src/models/User.model';
+import { loadMyOpenAssignments, MY_OPEN_STATUSES, myOpenAssignmentsQuery } from '../src/services/projectAssignmentReads';
 import { MY_WORK_ASSIGNMENT_READ_CAP } from '../src/utils/myWork';
 import { TEST_JWT_SECRET } from './testConfig';
 
 // P7a: what only a REAL MongoDB can show about My Work:
-//   1. the declared `userWork` index is really built, and the assignment query is served by it in its own order (winning plan
-//      only: an IXSCAN of userWork, no in-memory SORT, no COLLSCAN), with enough other users' rows around that a different index
-//      or a scan would be the cheaper plan if the key were wrong;
+//   1. the declared `userWork` index is really built, and each assignment query is served by it in its own order (winning plan
+//      only: an IXSCAN of userWork, no in-memory SORT, no COLLSCAN) AND examines only what it returns: executionStats
+//      totalKeysExamined / totalDocsExamined stay within the limit (plus one seek per project) although the viewer has thousands
+//      of done rows and other users have thousands more;
 //   2. the join (active membership -> assignments -> open tasks) returns exactly the inclusion rule over real documents, with
 //      ObjectId casting of the ids in `$in`;
 //   3. the 1,000-row bound reports `truncated`.
@@ -82,7 +84,8 @@ describe('real MongoDB: My Work', () => {
   it('the userWork index is built with the declared key', async () => {
     const indexes = (await TaskAssignment.collection.indexes()) as Array<{ name: string; key: Record<string, number> }>;
     const found = indexes.find((index) => index.name === 'userWork');
-    expect(found?.key).toEqual({ userId: 1, removedAt: 1, projectId: 1, _id: 1, status: 1 });
+    // key ORDER matters for an index: compare the ordered entries
+    expect(Object.entries(found?.key ?? {})).toEqual([['userId', 1], ['status', 1], ['removedAt', 1], ['projectId', 1], ['_id', 1]]);
   });
 
   it('lists exactly the inclusion rule over real documents', async () => {
@@ -130,20 +133,8 @@ describe('real MongoDB: My Work', () => {
     expect((await work(owner)).body.work).toHaveLength(0);
   });
 
-  it('the assignment query is served by the userWork index in its own order, with no in-memory sort', async () => {
-    const viewer = new mongoose.Types.ObjectId();
-    const projects = Array.from({ length: 5 }, () => oid());
-    // The viewer's rows are few among many other users' rows: a scan or another index would be the cheaper plan if userWork were wrong.
-    const rows = [
-      ...Array.from({ length: 4000 }, () => ({ projectId: projects[Math.floor(Math.random() * 5)], taskId: oid(), userId: oid(), assignedBy: oid(), status: 'todo', rev: 0 })),
-      ...Array.from({ length: 40 }, (_v, i) => ({ projectId: projects[i % 5], taskId: oid(), userId: viewer, assignedBy: oid(), status: i % 3 === 0 ? 'done' : 'doing', rev: 0 })),
-    ];
-    await TaskAssignment.collection.insertMany(rows as never);
-    const plan = await TaskAssignment.find({ userId: viewer, removedAt: null, projectId: { $in: projects }, status: { $in: ['todo', 'doing'] } })
-      .sort({ projectId: 1, _id: 1 })
-      .limit(MY_WORK_ASSIGNMENT_READ_CAP + 1)
-      .explain('queryPlanner');
-    // Only the WINNING plan counts: explain also lists rejected plans, which may contain a blocking SORT or a COLLSCAN.
+  // Walks an explain result and returns every stage of the WINNING plan.
+  const winningStages = (plan: unknown): Array<{ stage?: string; indexName?: string }> => {
     const stages: Array<{ stage?: string; indexName?: string }> = [];
     const walk = (node: unknown): void => {
       if (!node || typeof node !== 'object') return;
@@ -152,12 +143,72 @@ describe('real MongoDB: My Work', () => {
       walk(record.inputStage);
       record.inputStages?.forEach(walk);
     };
-    walk((plan as unknown as { queryPlanner: { winningPlan: unknown } }).queryPlanner.winningPlan);
-    const scans = stages.filter((s) => s.stage === 'IXSCAN');
-    expect(scans.length).toBeGreaterThan(0);
-    expect(scans.every((s) => s.indexName === 'userWork')).toBe(true);
-    expect(stages.map((s) => s.stage)).not.toContain('SORT');
-    expect(stages.map((s) => s.stage)).not.toContain('COLLSCAN');
+    walk((plan as { queryPlanner: { winningPlan: unknown } }).queryPlanner.winningPlan);
+    return stages;
+  };
+
+  it('the assignment queries are served by userWork in order, with no sort, and examine only open rows however many done rows there are', async () => {
+    const viewer = new mongoose.Types.ObjectId();
+    const projects = Array.from({ length: 5 }, () => oid());
+    // Many other users' rows, and a long DONE history for the viewer in the same projects: a scan, another index or a filter on
+    // status after the sort key would each have to read them. 60 open rows are the only ones the viewer should cost.
+    const rows = [
+      ...Array.from({ length: 4000 }, () => ({ projectId: projects[Math.floor(Math.random() * 5)], taskId: oid(), userId: oid(), assignedBy: oid(), status: 'todo', rev: 0 })),
+      ...Array.from({ length: 3000 }, (_v, i) => ({ projectId: projects[i % 5], taskId: oid(), userId: viewer, assignedBy: oid(), status: 'done', rev: 0 })),
+      ...Array.from({ length: 60 }, (_v, i) => ({ projectId: projects[i % 5], taskId: oid(), userId: viewer, assignedBy: oid(), status: i % 2 === 0 ? 'todo' : 'doing', rev: 0 })),
+    ];
+    await TaskAssignment.collection.insertMany(rows as never);
+    for (const status of MY_OPEN_STATUSES) {
+      const plan = await myOpenAssignmentsQuery(String(viewer), projects.map(String), status, MY_WORK_ASSIGNMENT_READ_CAP + 1).explain('executionStats');
+      // Only the WINNING plan counts: explain also lists rejected plans, which may contain a blocking SORT or a COLLSCAN.
+      const stages = winningStages(plan);
+      const scans = stages.filter((s) => s.stage === 'IXSCAN');
+      expect(scans.length).toBeGreaterThan(0);
+      expect(scans.every((s) => s.indexName === 'userWork')).toBe(true);
+      expect(stages.map((s) => s.stage)).not.toContain('SORT');
+      expect(stages.map((s) => s.stage)).not.toContain('COLLSCAN');
+      // The scan bound: 30 open rows of this status exist. Keys examined may exceed them only by a seek per project interval; the
+      // 3,000 done rows and 4,000 other users' rows must not be touched.
+      const stats = (plan as unknown as { executionStats: { nReturned: number; totalKeysExamined: number; totalDocsExamined: number } }).executionStats;
+      expect(stats.nReturned).toBe(30);
+      expect(stats.totalKeysExamined).toBeLessThanOrEqual(stats.nReturned + projects.length + 1);
+      expect(stats.totalDocsExamined).toBe(stats.nReturned);
+    }
+  });
+
+  it('at the read cap the scan stops at the limit: examined keys are bounded by it, not by how many open rows exist', async () => {
+    const viewer = new mongoose.Types.ObjectId();
+    const projects = Array.from({ length: 3 }, () => oid());
+    await TaskAssignment.collection.insertMany(
+      Array.from({ length: MY_WORK_ASSIGNMENT_READ_CAP * 2 }, (_v, i) => ({ projectId: projects[i % 3], taskId: oid(), userId: viewer, assignedBy: oid(), status: 'todo', rev: 0 })) as never,
+    );
+    const limit = MY_WORK_ASSIGNMENT_READ_CAP + 1;
+    const plan = await myOpenAssignmentsQuery(String(viewer), projects.map(String), 'todo', limit).explain('executionStats');
+    const stats = (plan as unknown as { executionStats: { nReturned: number; totalKeysExamined: number; totalDocsExamined: number } }).executionStats;
+    expect(stats.nReturned).toBe(limit);
+    expect(stats.totalKeysExamined).toBeLessThanOrEqual(limit + projects.length + 1);
+    expect(stats.totalDocsExamined).toBeLessThanOrEqual(limit);
+  });
+
+  it('the merged read is exactly the first `limit` open rows in (projectId, _id) order, done and removed rows never included', async () => {
+    const viewer = new mongoose.Types.ObjectId();
+    const projects = Array.from({ length: 4 }, () => oid());
+    const docs = Array.from({ length: 90 }, (_v, i) => ({
+      _id: oid(),
+      projectId: projects[i % 4],
+      taskId: oid(),
+      userId: viewer,
+      assignedBy: oid(),
+      status: ['todo', 'doing', 'done'][i % 3],
+      removedAt: i % 10 === 0 ? new Date() : null,
+      rev: 0,
+    }));
+    await TaskAssignment.collection.insertMany(docs as never);
+    const open = docs.filter((d) => d.status !== 'done' && d.removedAt === null);
+    const expected = [...open].sort((a, b) => (String(a.projectId) === String(b.projectId) ? String(a._id).localeCompare(String(b._id)) : String(a.projectId).localeCompare(String(b.projectId))));
+    const got = await loadMyOpenAssignments(String(viewer), projects.map(String), 25);
+    expect(got.map((row) => String(row._id))).toEqual(expected.slice(0, 25).map((d) => String(d._id)));
+    expect((await loadMyOpenAssignments(String(viewer), projects.map(String), 1000)).map((row) => String(row._id))).toEqual(expected.map((d) => String(d._id)));
   });
 
   it('more assignment rows than the read cap: truncated is true', async () => {

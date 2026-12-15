@@ -258,6 +258,40 @@ describe('bounds (Q5)', () => {
     expect(extra.assignment._id > assignmentStore.assignments[0]._id).toBe(true);
   });
 
+  it('todo and doing rows count together toward the cap, and done rows not at all', async () => {
+    const w = world();
+    // 1,000 open rows (alternating todo/doing, tasks closed so nothing lists) with 700 done rows mixed in: complete
+    for (let i = 0; i < 1000; i += 1) {
+      w.assign({ status: 'closed' }, { status: i % 2 === 0 ? 'todo' : 'doing' });
+      if (i % 3 === 0) w.assign({ status: 'closed' }, { status: 'done' });
+    }
+    for (let i = 0; i < 366; i += 1) w.assign({ status: 'closed' }, { status: 'done' });
+    expect((await get(w.me)).body).toEqual({ work: [], truncated: false });
+    // the 1,001st open row, of either status, makes it truncated
+    w.assign({ status: 'closed' }, { status: 'doing' });
+    expect((await get(w.me)).body.truncated).toBe(true);
+  });
+
+  it('the read merges todo and doing in (projectId, _id) order: the last row by id is the one dropped, whatever its status', async () => {
+    const w = world();
+    // 1,001 open rows alternating todo/doing; the LAST by id (a todo) is the only eligible task. Read in status order it would
+    // be among the first 1,000 of "all todo, then all doing"; read by id it is the 1,001st and is not looked at.
+    for (let i = 0; i < 1000; i += 1) w.assign({ status: 'closed' }, { status: i % 2 === 0 ? 'todo' : 'doing' });
+    w.assign({ title: 'last by id' }, { status: 'todo' });
+    const res = await get(w.me);
+    expect([res.body.work, res.body.truncated]).toEqual([[], true]);
+  });
+
+  it('the reader returns at most `limit` rows, the first by (projectId, _id) across both statuses', async () => {
+    const w = world();
+    const made = Array.from({ length: 10 }, (_v, i) => w.assign({}, { status: i % 2 === 0 ? 'todo' : 'doing' }).assignment._id);
+    w.assign({}, { status: 'done' });
+    const reads = await import('../src/services/projectAssignmentReads.js');
+    const rows = await reads.loadMyOpenAssignments(w.me._id, [w.project._id], 5);
+    expect(rows.map((row: Row) => String(row._id))).toEqual(made.slice(0, 5));
+    expect((await reads.loadMyOpenAssignments(w.me._id, [w.project._id], 100)).map((row: Row) => String(row._id))).toEqual(made);
+  });
+
   it('the selection of the first 1,000 is by (projectId, _id), not by arrival order', async () => {
     const w = world();
     const later = addProject(w.owner, { name: 'Later' });
@@ -269,6 +303,22 @@ describe('bounds (Q5)', () => {
     const res = await get(w.me);
     expect(res.body.truncated).toBe(true);
     expect(res.body.work.map((i: Row) => i.title)).toEqual(['in the low project']);
+  });
+});
+
+describe('a row and its task must agree on the project', () => {
+  it('a row naming project A whose task is in project B (both the viewer\'s) lists nothing', async () => {
+    const w = world();
+    const b = addProject(w.owner, { name: 'Beta' });
+    addMember(b, w.me, 'member');
+    const task = addTask(b._id, w.owner._id, { title: 'in Beta' });
+    addAssignment(w.project._id, task._id, w.me._id, {});
+    expect((await get(w.me)).body.work).toEqual([]);
+    // and a row naming a project of the viewer whose task is in a project they are not in
+    const c = addProject(w.owner, { name: 'Gamma' });
+    const stray = addTask(c._id, w.owner._id, { title: 'in Gamma' });
+    addAssignment(w.project._id, stray._id, w.me._id, {});
+    expect((await get(w.me)).body.work).toEqual([]);
   });
 });
 
