@@ -90,6 +90,8 @@ const PATHS: Array<['get' | 'post' | 'patch' | 'put' | 'delete', string]> = [
   ['post', `/api/projects/${ID}/transfer-ownership`],
   ['post', '/api/invitations/accept'],
   ['get', '/api/invitations'],
+  ['get', '/api/me/work'], // P7a: My Work
+  ['get', '/api/me/work?x=1'],
   ['post', '/api/internal/activity/sweep'], // P6c: the sweep trigger exists only with the flag
 ];
 
@@ -120,7 +122,18 @@ describe('PROJECTS_ENABLED="true"', () => {
     const res = await request(app).get('/api/projects');
     expect(res.status).toBe(401);
     expect((await request(app).post('/api/invitations/accept').send({ token: 'x' })).status).toBe(401);
-    expect(loaded.sort()).toEqual(['Project', 'ProjectActivity', 'ProjectInvite', 'ProjectMember', 'ProjectTask', 'TaskAssignment', 'service']);
+    // a set: the project router and the /api/me router load concurrently, and the recorder runs once per concurrent import of the service
+    expect([...new Set(loaded)].sort()).toEqual(['Project', 'ProjectActivity', 'ProjectInvite', 'ProjectMember', 'ProjectTask', 'TaskAssignment', 'service']);
+  });
+
+  it('/api/me/work is mounted behind authentication too (P7a), and the canonical route-missing answer when off carries the query string', async () => {
+    const app = await appWithFlag('true');
+    expect((await request(app).get('/api/me/work')).status).toBe(401);
+    const off = await appWithFlag(undefined);
+    const contract = JSON.parse(readFileSync(path.join(__dirname, 'contracts', 'meWork.json'), 'utf8'));
+    const token = jwt.sign({ userId: ID, email: 'a@x.test', name: 'A', tv: 0 }, SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+    const res = await request(off).get(contract.urls.work).set('Authorization', `Bearer ${token}`);
+    expect([res.status, res.body]).toEqual([404, { message: `Route ${contract.urls.work} not found` }]);
   });
 
   it('an unknown path under /api/projects still ends in the standard 404 for a signed-in user', async () => {

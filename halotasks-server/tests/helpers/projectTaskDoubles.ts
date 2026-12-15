@@ -192,13 +192,14 @@ const present = (row: Row, withMarkers: boolean, withOutbox = false): Row => {
   return copy;
 };
 
-function chain(run: (state: { markers: boolean; outbox: boolean; order: Row | null; skip: number; limit: number | null }) => unknown) {
-  const state = { markers: false, outbox: false, order: null as Row | null, skip: 0, limit: null as number | null };
+function chain(run: (state: { markers: boolean; outbox: boolean; order: Row | null; skip: number; limit: number | null; pick: string[] | null }) => unknown) {
+  const state = { markers: false, outbox: false, order: null as Row | null, skip: 0, limit: null as number | null, pick: null as string[] | null };
   const self = {
     select(fields: string) {
       if (fields === '+appliedMutations') state.markers = true;
       else if (fields === '+outbox') state.outbox = true;
       else if (fields === '_id') state.markers = false; // the sweeper's id-only read (P6c)
+      else if (/^[A-Za-z]+( [A-Za-z]+)+$/.test(fields)) state.pick = fields.split(' '); // a plain inclusion list (My Work, P7a): only these fields and _id come back
       else throw new Error(`unexpected projection ${fields}`);
       return self;
     },
@@ -277,10 +278,13 @@ export const ProjectTaskDouble = {
     }),
 
   find: (filter: Row) =>
-    chain(({ order, skip, limit }) => {
+    chain(({ order, skip, limit, pick }) => {
       note('ProjectTask.find');
       const rows = sortRows(taskStore.tasks.filter((t) => matches(t, filter)), order).slice(skip, limit === null ? undefined : skip + limit);
-      return rows.map((row) => present(row, false));
+      return rows.map((row) => {
+        const full = present(row, false);
+        return pick ? Object.fromEntries(Object.entries(full).filter(([key]) => key === '_id' || pick.includes(key))) : full;
+      });
     }),
 
   countDocuments: (filter: Row) =>

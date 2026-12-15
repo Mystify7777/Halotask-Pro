@@ -2311,6 +2311,18 @@ Client behind the projects flag, plus a test-only server addition (the 503 body 
 - **ACTIVITY_BACKLOG:** exactly `503 {code:'ACTIVITY_BACKLOG', message:...}` is the refusal `activity-backlog` on every write route (universal in `classifyWriteError`, `createProjectOutcome`, the invitation-accept page): proves nothing changed, "Try again in a moment". Any other 503 stays an unknown outcome. The server route tests now assert the real app produces exactly the contract body.
 - Known limits: the feed is eventually consistent (your own change may show a moment late); no filtering by type/task/person; the poll refreshes only the top page.
 
+## My Work, Server (Team/Projects P7a)
+
+Server only, behind `PROJECTS_ENABLED` (D17). `GET /api/me/work` is the viewer's open assignments across their projects: a projection computed at read time (D8), never stored and never copied into the personal task list, the `tasks` cache key or any reminder path (D2). A pure read: no write, no outbox, no activity entry.
+- **Mounting:** `routes/me.routes.ts` (`/api/me`), lazy-loaded inside the same flag block as `/api/projects`. Flag off: the standard route-missing 404 and no project model is loaded (`projects.flag.test.ts`). `requireAuth`; the viewer is the token user and nothing in the request names anyone. Any query parameter is 400 `{ message: 'This route takes no query parameters' }`.
+- **Response** (`tests/contracts/meWork.json`): `{ work: [{ taskId, projectId, projectName, title, priority, dueDate, dueTime, myStatus }], truncated }`. `dueDate` is the task's stored calendar day (`YYYY-MM-DDT00:00:00.000Z`) or null, `dueTime` the floating `HH:mm` or null, both exactly as stored and never converted (R1); `myStatus` is `todo` or `doing`. No description, tags, other assignees, other people's names or versions.
+- **Inclusion (D8.2):** the viewer's assignment not removed and not `done`; the viewer an ACTIVE member now (`listProjects(userId, false)` also excludes archived projects); the task `open` and not deleted. Each read is point-in-time.
+- **Order (locked):** dated before undated; the due day ascending; on one day timed tasks (by the `dueTime` text) before date-only; then `createdAt`, then task id. No instant is built from a day and a time (R1): a structure test bans `Date`/zone code in the My Work files. Buckets (Today/Overdue/Upcoming/No date) are the client's job (P7b), by day only.
+- **Bounds:** at most 1,000 assignment rows are read, in `(projectId, _id)` order (one extra row is asked for, so `truncated` is exact), and at most 200 items returned. `truncated: true` means a bound dropped something and the list is a subset (the first assignments by project and id, not the most urgent overall); no total is ever given.
+- **Index:** `TaskAssignment { userId, removedAt, projectId, _id, status }` (`userWork`, additive; built by Mongoose with the model). `tests/myWork.realmongo.test.ts` (CI gate) asserts the winning plan is an IXSCAN of it with no SORT and no COLLSCAN.
+- **Readers:** `loadMyOpenAssignments` (projectAssignmentReads) and `loadOpenTasksByIds` (projectTasks) are the only new model reads; the structure tests still allow only those modules to import the two models.
+- Known limits: no filtering; no inline writes (P7b links to the project's task page); the plan assertion could not be run in the sandbox.
+
 ## Documentation System
 
 The main documentation index is:

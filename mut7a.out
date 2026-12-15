@@ -1,0 +1,26 @@
+CAUGHT no removed filter
+CAUGHT done included
+CAUGHT no project filter
+CAUGHT no sort
+NOT FOUND task closed included
+NOT FOUND task deleted included
+CAUGHT archived included
+CAUGHT no task/project cross check
+CAUGHT no read cap
+CAUGHT read cap not exact
+CAUGHT no candidate slice
+CAUGHT no result truncation flag
+CAUGHT no result slice
+CAUGHT no sort of result
+CAUGHT myStatus always todo
+CAUGHT dueDate not iso
+CAUGHT undated first
+CAUGHT date-only before timed
+CAUGHT no time ordering
+SURVIVED no createdAt ordering
+CAUGHT query allowed
+CAUGHT viewer from query
+CAUGHT no auth
+CAUGHT not mounted
+CAUGHT index key changed
+survivors ['task closed included', 'task deleted included', 'no createdAt ordering']

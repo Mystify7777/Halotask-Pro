@@ -41,6 +41,10 @@ const assignmentSchema = new Schema(
 assignmentSchema.index({ taskId: 1, userId: 1 }, { unique: true });
 // Reading the assignees of a page of tasks.
 assignmentSchema.index({ projectId: 1, taskId: 1, removedAt: 1 });
+// My Work (P7a, D8): the viewer's open assignments across their projects, read in (projectId, _id) order so the first
+// MY_WORK_ASSIGNMENT_READ_CAP rows are a stable, documented selection, with `status` in the key so a done assignment is rejected
+// without fetching its document.
+assignmentSchema.index({ userId: 1, removedAt: 1, projectId: 1, _id: 1, status: 1 }, { name: 'userWork' });
 // The version token (R2): a covered per-project aggregate of count and sum of `rev`.
 assignmentSchema.index({ projectId: 1, rev: 1 });
 // The sweeper (P6c) finds rows with an undrained outbox; a quiet system has none, so this index is empty.

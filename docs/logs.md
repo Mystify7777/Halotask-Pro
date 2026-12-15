@@ -1557,6 +1557,12 @@ Server only, behind PROJECTS_ENABLED; no client change. GET /api/projects/:proje
 
 ### December 2026
 
+#### My Work, server (Team/Projects P7a)
+
+**2026-12-15 · Feature · completed · Priority: high**
+
+Server only, behind PROJECTS_ENABLED. New GET /api/me/work lists the signed-in user's open assignments across their projects: a projection computed at read time, never stored and never copied into the personal task list, the tasks cache or any reminder path. A pure read (no write, no outbox, no activity entry). Included: the viewer's assignment not removed and not done, the viewer an active member now, the project not archived, the task open and not deleted. Each item is { taskId, projectId, projectName, title, priority, dueDate, dueTime, myStatus } and nothing about other people, descriptions, tags or versions; dueDate and dueTime are returned exactly as stored (a calendar day and a floating wall-clock time) and never converted. Order: dated before undated, the due day, timed before date-only on one day, createdAt, task id. Bounds: the first 1,000 assignment rows by (projectId, _id) are read (one extra row is requested so truncated is exact) and at most 200 items returned; truncated:true means a bound dropped something and no total is given. Any query parameter is 400. Mounted as a separate lazy /api/me router inside the same flag block, so with the flag off the route is the standard 404 and no project model loads. New additive index TaskAssignment {userId, removedAt, projectId, _id, status} (userWork). New canonical contract tests/contracts/meWork.json for the P7b client. Tests: route tests against the real app with strict doubles (inclusion matrix, order, bounds, query/auth/method, pure read, TZ independence), structure guards, flag-off test, and a real-MongoDB file (index built, join over real documents, winning plan uses userWork with no SORT or COLLSCAN, truncation) that is a CI gate and could not be run locally. Known limits: no filtering; when truncated the list is the first assignments by project and id, not the most urgent overall; the client (buckets, page, nav) is P7b.
+
 #### Activity feed: older-page 404 now ends the read (Team/Projects P6e fix)
 
 **2026-12-13 · Fix · completed · Priority: high**

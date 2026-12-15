@@ -59,3 +59,16 @@ export const aggregateAssignments = async (projectId: string): Promise<{ count: 
   ])) as Array<{ count: number; revSum: number }>;
   return { count: group?.count ?? 0, revSum: group?.revSum ?? 0 };
 };
+
+/**
+ * The viewer's own open assignments in the given projects (My Work, P7a): not removed and not done, in (projectId, _id) order,
+ * at most `limit` rows. The caller passes only projects the viewer is an ACTIVE member of now (D5.5) and not archived. Makes no
+ * query for an empty list.
+ */
+export const loadMyOpenAssignments = async (userId: string, projectIds: string[], limit: number): Promise<Row[]> => {
+  if (projectIds.length === 0) return [];
+  return (await TaskAssignment.find({ userId, removedAt: null, projectId: { $in: projectIds }, status: { $in: ['todo', 'doing'] } })
+    .sort({ projectId: 1, _id: 1 })
+    .limit(limit)
+    .lean()) as unknown as Row[];
+};

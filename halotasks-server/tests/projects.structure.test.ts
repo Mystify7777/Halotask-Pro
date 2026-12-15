@@ -23,6 +23,7 @@ const PROJECT_FILES = [
   'controllers/projectMembership.controller.ts',
   'controllers/projectAssignment.controller.ts',
   'controllers/projectTask.controller.ts',
+  'controllers/myWork.controller.ts',
   'middleware/projectAccess.middleware.ts',
   'models/ProjectActivity.model.ts',
   'models/outboxEvent.schema.ts',
@@ -32,8 +33,10 @@ const PROJECT_FILES = [
   'models/ProjectTask.model.ts',
   'models/TaskAssignment.model.ts',
   'routes/invitation.routes.ts',
+  'routes/me.routes.ts',
   'routes/project.routes.ts',
   'services/membershipTransaction.ts',
+  'services/myWork.ts',
   'services/projectInvites.ts',
   'services/projectMembership.ts',
   'services/projects.ts',
@@ -44,6 +47,7 @@ const PROJECT_FILES = [
   'services/projectActivitySweeper.ts',
   'services/projectTasks.ts',
   'services/projectTaskWrites.ts',
+  'utils/myWork.ts',
   'utils/projectActivityEvents.ts',
   'utils/projectActivityTypes.ts',
   'utils/projectPermissions.ts',
@@ -97,7 +101,7 @@ describe('personal / project boundary', () => {
   });
 
   it('outside the project files, only app.ts refers to project code, and only through the lazy router load', () => {
-    const projectModule = /Project(Member|Invite|Task)?\.model|TaskAssignment\.model|services\/(projects|projectInvites|projectMembership|membershipTransaction|projectTasks|projectTaskWrites|projectAssignments|projectAssignmentReads)|(project|invitation)\.routes|(project|projectMembership|projectTask|projectAssignment)\.controller|projectAccess|projectPermissions|projectValidators|projectAssignmentValidators|projectTask(Rules|Version|Validators)|projectLimits|inviteToken|invitationMessage/;
+    const projectModule = /Project(Member|Invite|Task)?\.model|TaskAssignment\.model|services\/(projects|projectInvites|projectMembership|membershipTransaction|projectTasks|projectTaskWrites|projectAssignments|projectAssignmentReads)|(project|invitation|me)\.routes|(project|projectMembership|projectTask|projectAssignment|myWork)\.controller|services\/myWork|utils\/myWork|projectAccess|projectPermissions|projectValidators|projectAssignmentValidators|projectTask(Rules|Version|Validators)|projectLimits|inviteToken|invitationMessage/;
     const offenders = listFiles(src)
       .map((file) => path.relative(src, file).split(path.sep).join('/'))
       .filter((file) => !PROJECT_FILES.includes(file))
@@ -106,10 +110,12 @@ describe('personal / project boundary', () => {
     expect([...new Set(offenders)].sort()).toEqual([
       'app.ts -> ./routes/invitation.routes',
       'app.ts -> ./routes/invitation.routes.js',
+      'app.ts -> ./routes/me.routes',
+      'app.ts -> ./routes/me.routes.js',
       'app.ts -> ./routes/project.routes',
       'app.ts -> ./routes/project.routes.js',
     ]);
-    expect(fs.readFileSync(path.join(src, 'app.ts'), 'utf8')).not.toMatch(/^import .*(project|invitation)\.routes/m);
+    expect(fs.readFileSync(path.join(src, 'app.ts'), 'utf8')).not.toMatch(/^import .*(project|invitation|me)\.routes/m);
   });
 });
 
@@ -537,5 +543,50 @@ describe('activity feed (P6d)', () => {
 
   it('the pure feed helpers import nothing', () => {
     expect(code('utils/projectActivityFeed.ts')).not.toMatch(/^import /m);
+  });
+});
+
+// -- P7a: My Work -----------------------------------------------------------------------------------------------------------
+
+describe('My Work (P7a, D8): a projection, read only', () => {
+  it('TaskAssignment declares the userWork index My Work reads by: (userId, removedAt, projectId, _id, status)', () => {
+    expect(TaskAssignment.schema.indexes()).toContainEqual([{ userId: 1, removedAt: 1, projectId: 1, _id: 1, status: 1 }, expect.objectContaining({ name: 'userWork' })]);
+  });
+
+  it('the route is GET /work only, behind requireAuth, and the viewer is the token user', () => {
+    const routes = code('routes/me.routes.ts');
+    expect(routes).toMatch(/meRouter\.use\(requireAuth\)/);
+    expect(routes.match(/meRouter\.(get|post|put|patch|delete)\(/g)).toEqual(['meRouter.get(']);
+    expect(routes).toMatch(/meRouter\.get\('\/work', authenticated\(getMyWork\)\)/);
+    const controller = code('controllers/myWork.controller.ts');
+    expect(controller).not.toMatch(/req\.(body|params)|req\.query\.\w/);
+    expect(controller).toMatch(/req\.user\.id/);
+  });
+
+  it('the My Work files write nothing: no create, update, delete, save, aggregation output or outbox', () => {
+    const write = /\.(create|insertMany|bulkWrite|updateOne|updateMany|replaceOne|findOneAndUpdate|findOneAndReplace|findOneAndDelete|deleteOne|deleteMany|save)\s*\(|\$out|\$merge|outbox|writeProjectTask|insertProjectTask|writeAssignment|withTransaction|startSession/;
+    for (const file of ['controllers/myWork.controller.ts', 'routes/me.routes.ts', 'services/myWork.ts', 'utils/myWork.ts']) expect([file, write.test(code(file))]).toEqual([file, false]);
+  });
+
+  it('the readers it adds are reads: one find each, sorted and bounded, never a write', () => {
+    const assignments = code('services/projectAssignmentReads.ts');
+    const mine = assignments.slice(assignments.indexOf('export const loadMyOpenAssignments'));
+    expect(mine).toMatch(/TaskAssignment\.find\(\{ userId, removedAt: null, projectId: \{ \$in: projectIds \}, status: \{ \$in: \['todo', 'doing'\] \} \}\)/);
+    expect(mine).toMatch(/\.sort\(\{ projectId: 1, _id: 1 \}\)\s*\.limit\(limit\)/);
+    const tasks = code('services/projectTasks.ts');
+    expect(tasks.slice(tasks.indexOf('export const loadOpenTasksByIds'))).toMatch(/ProjectTask\.find\(\{ _id: \{ \$in: taskIds \}, status: 'open', deletedAt: null \}\)/);
+  });
+
+  it('the service searches only the viewer\'s active, non-archived projects and holds no personal, Growth or notification code', () => {
+    const text = code('services/myWork.ts');
+    expect(text).toMatch(/listProjects\(userId, false\)/);
+    expect(text).toMatch(/MY_WORK_ASSIGNMENT_READ_CAP \+ 1/);
+    for (const file of ['controllers/myWork.controller.ts', 'routes/me.routes.ts', 'services/myWork.ts', 'utils/myWork.ts']) {
+      expect([file, /notif|award|growth|CompletionRecord|DayHistory/i.test(code(file))]).toEqual([file, false]);
+    }
+  });
+
+  it('the response carries no instant built from a day and a time: the My Work files never construct a Date from them', () => {
+    for (const file of ['services/myWork.ts', 'utils/myWork.ts']) expect([file, /new Date\(|Date\.parse|Date\.UTC|zonedTime|timeZone/.test(code(file))]).toEqual([file, false]);
   });
 });
