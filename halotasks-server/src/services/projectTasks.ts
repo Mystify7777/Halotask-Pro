@@ -425,3 +425,11 @@ export const restoreTask = (ctx: TaskContext, taskId: unknown, mutationId: strin
     }
     return reply(503, { message: BUSY_MESSAGE, code: TASK_BUSY });
   });
+
+/** The open, not deleted tasks among these ids, only the fields My Work shows (P7a). Makes no query for an empty list. */
+export const loadOpenTasksByIds = async (taskIds: string[]): Promise<Row[]> => {
+  if (taskIds.length === 0) return [];
+  return (await ProjectTask.find({ _id: { $in: taskIds }, status: 'open', deletedAt: null })
+    .select('projectId title priority dueDate dueTime createdAt')
+    .lean()) as unknown as Row[];
+};

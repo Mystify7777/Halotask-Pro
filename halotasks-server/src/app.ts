@@ -87,6 +87,20 @@ if (isProjectsEnabled()) {
     loadProjects.then((handler) => handler(req, res, next), next);
   });
 
+  // The viewer's cross-project views (P7a, My Work): /api/me, outside /api/projects because no single project is named.
+  const loadMe = import('./routes/me.routes.js')
+    .catch((error: NodeJS.ErrnoException): typeof import('./routes/me.routes.js') => {
+      if (error.code !== 'ERR_MODULE_NOT_FOUND' && error.code !== 'MODULE_NOT_FOUND') throw error;
+      return require('./routes/me.routes');
+    })
+    .then((module) => module.meHandler);
+  loadMe.catch((error: unknown) => {
+    console.error('[Projects] The /api/me routes could not be loaded:', error instanceof Error ? error.message : error);
+  });
+  app.use('/api/me', (req, res, next) => {
+    loadMe.then((handler) => handler(req, res, next), next);
+  });
+
   // Accepting an invitation (P3): outside /api/projects because the caller is not a member yet.
   const loadInvitations = import('./routes/invitation.routes.js')
     .catch((error: NodeJS.ErrnoException): typeof import('./routes/invitation.routes.js') => {

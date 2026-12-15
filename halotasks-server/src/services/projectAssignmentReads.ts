@@ -59,3 +59,32 @@ export const aggregateAssignments = async (projectId: string): Promise<{ count: 
   ])) as Array<{ count: number; revSum: number }>;
   return { count: group?.count ?? 0, revSum: group?.revSum ?? 0 };
 };
+
+/**
+ * The viewer's own open assignments in the given projects (My Work, P7a): not removed and not done, in (projectId, _id) order,
+ * at most `limit` rows. The caller passes only projects the viewer is an ACTIVE member of now (D5.5) and not archived. Makes no
+ * query for an empty list.
+ *
+ * One bounded query PER open status, merged here. The `userWork` index is (userId, status, removedAt, projectId, _id): every
+ * field before projectId is an equality, so each query walks only open rows, in (projectId, _id) order, and stops at `limit`.
+ * A `status: { $in }` filter would put two equalities ahead of the sort key and force a merge or a filter, so a user with many
+ * `done` rows could make the scan examine far more than `limit` rows. The merge of two ordered lists cut at `limit` is exactly
+ * the first `limit` open rows in (projectId, _id) order.
+ */
+export const MY_OPEN_STATUSES = ['todo', 'doing'] as const;
+
+export const myOpenAssignmentsQuery = (userId: string, projectIds: string[], status: (typeof MY_OPEN_STATUSES)[number], limit: number) =>
+  TaskAssignment.find({ userId, status, removedAt: null, projectId: { $in: projectIds } })
+    .sort({ projectId: 1, _id: 1 })
+    .limit(limit);
+
+export const loadMyOpenAssignments = async (userId: string, projectIds: string[], limit: number): Promise<Row[]> => {
+  if (projectIds.length === 0) return [];
+  const lists = await Promise.all(MY_OPEN_STATUSES.map((status) => myOpenAssignmentsQuery(userId, projectIds, status, limit).lean() as unknown as Promise<Row[]>));
+  // ObjectId hex strings of equal length: plain code-unit order is the byte order MongoDB sorts by
+  const before = (a: Row, b: Row): number => {
+    const [pa, pb, ia, ib] = [String(a.projectId), String(b.projectId), String(a._id), String(b._id)];
+    return pa !== pb ? (pa < pb ? -1 : 1) : ia < ib ? -1 : ia > ib ? 1 : 0;
+  };
+  return lists.flat().sort(before).slice(0, limit);
+};

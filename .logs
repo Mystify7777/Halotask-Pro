@@ -17,6 +17,52 @@
   ],
   "entries": [
     {
+      "date": "2026-12-15",
+      "category": "Feature",
+      "title": "My Work, server: bound the scan, repair the evidence (Team/Projects P7a fix)",
+      "description": "Review of PR #91. (1) The assignment cap bounded returned rows but not examined rows: the status filter sat after the unconstrained _id sort key in the userWork index, so a user with a long history of done assignments could make the scan read them all before the 1,001-row limit was met. The index is now {userId, status, removedAt, projectId, _id} and the read is one bounded query per open status (todo, doing), each an equality on userId, status and removedAt with $in on projectId, sorted by (projectId, _id) and limited, merged in memory and cut at the limit: exactly the first rows by (projectId, _id), with nothing but open rows examined. tests/myWork.realmongo.test.ts now asserts from executionStats that keys examined stay within the limit plus one seek per project and documents examined equal those returned, with 3,000 done rows and 4,000 other users' rows present, as well as the winning plan (IXSCAN of userWork only, no SORT, no COLLSCAN) and the merged result against an expected order (CI gate, not runnable locally). (2) Mutation evidence: the mut7a.py and mut7a.out files that had been added to the repository are removed; the mutation script now lives outside the repository, treats a pattern that is not found as an error instead of a catch, and restores every file in a finally block, on SIGTERM/SIGINT and on exit. Regenerated: 33 mutants applied, 33 caught, 0 survivors. The run exposed real gaps now closed by tests: the read merge order and cut, the row/task project cross-check, the task field projection, and the index key ORDER (toContainEqual ignores key order, so the structure test now compares ordered entries). One mutant (dropping the redundant active-project membership check in the service) is equivalent by construction because the reader already restricts rows with projectId $in, and is documented as not run. (3) CI failure in ProjectTasksPage.test.tsx 'the closed list is read on request, shown, and never saved': the assertion read the offline store before the open list's asynchronous cache save had landed; it now waits for it, as the test of the open list already did. Not related to P7a; the client is otherwise untouched. (4) Documented limit: listProjects reads every active membership of the viewer and there is no cap on projects per user, so the assignment cap does not bound everything the endpoint does.",
+      "files": [
+        "docs/context.md",
+        "halotasks-client/src/projects/ProjectTasksPage.test.tsx",
+        "halotasks-server/src/models/TaskAssignment.model.ts",
+        "halotasks-server/src/services/projectAssignmentReads.ts",
+        "halotasks-server/tests/myWork.realmongo.test.ts",
+        "halotasks-server/tests/myWork.routes.test.ts",
+        "halotasks-server/tests/projects.structure.test.ts",
+        "mut7a.out (removed)",
+        "mut7a.py (removed)"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-15",
+      "category": "Feature",
+      "title": "My Work, server (Team/Projects P7a)",
+      "description": "Server only, behind PROJECTS_ENABLED. New GET /api/me/work lists the signed-in user's open assignments across their projects: a projection computed at read time, never stored and never copied into the personal task list, the tasks cache or any reminder path. A pure read (no write, no outbox, no activity entry). Included: the viewer's assignment not removed and not done, the viewer an active member now, the project not archived, the task open and not deleted. Each item is { taskId, projectId, projectName, title, priority, dueDate, dueTime, myStatus } and nothing about other people, descriptions, tags or versions; dueDate and dueTime are returned exactly as stored (a calendar day and a floating wall-clock time) and never converted. Order: dated before undated, the due day, timed before date-only on one day, createdAt, task id. Bounds: the first 1,000 assignment rows by (projectId, _id) are read (one extra row is requested so truncated is exact) and at most 200 items returned; truncated:true means a bound dropped something and no total is given. Any query parameter is 400. Mounted as a separate lazy /api/me router inside the same flag block, so with the flag off the route is the standard 404 and no project model loads. New additive index TaskAssignment {userId, removedAt, projectId, _id, status} (userWork). New canonical contract tests/contracts/meWork.json for the P7b client. Tests: route tests against the real app with strict doubles (inclusion matrix, order, bounds, query/auth/method, pure read, TZ independence), structure guards, flag-off test, and a real-MongoDB file (index built, join over real documents, winning plan uses userWork with no SORT or COLLSCAN, truncation) that is a CI gate and could not be run locally. Known limits: no filtering; when truncated the list is the first assignments by project and id, not the most urgent overall; the client (buckets, page, nav) is P7b.",
+      "files": [
+        "docs/context.md",
+        "halotasks-server/src/app.ts",
+        "halotasks-server/src/controllers/myWork.controller.ts",
+        "halotasks-server/src/models/TaskAssignment.model.ts",
+        "halotasks-server/src/routes/me.routes.ts",
+        "halotasks-server/src/services/myWork.ts",
+        "halotasks-server/src/services/projectAssignmentReads.ts",
+        "halotasks-server/src/services/projectTasks.ts",
+        "halotasks-server/src/utils/myWork.ts",
+        "halotasks-server/tests/contracts/meWork.json",
+        "halotasks-server/tests/helpers/projectTaskDoubles.ts",
+        "halotasks-server/tests/myWork.realmongo.test.ts",
+        "halotasks-server/tests/myWork.routes.test.ts",
+        "halotasks-server/tests/projects.flag.test.ts",
+        "halotasks-server/tests/projects.structure.test.ts",
+        "mut7a.out",
+        "mut7a.py"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-13",
       "category": "Fix",
       "title": "Activity feed: older-page 404 now ends the read (Team/Projects P6e fix)",
@@ -2795,5 +2841,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-13T17:01:41.561Z"
+  "lastUpdated": "2026-12-15T12:07:01.860Z"
 }

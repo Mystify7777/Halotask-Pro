@@ -1,0 +1,32 @@
+{
+  "_about": "My Work as the P7a server gives it (GET /api/me/work), as the P7b client will rely on it. Test-only canonical contract: read by tests/myWork.routes.test.ts (the real app must produce exactly this) and, from P7b, by a client contract test. Change it only when the server contract changes. A response that matches none of these shapes is UNKNOWN to the client. My Work is a projection computed at read time from the viewer's own open assignments; it is a pure read and never copies anything into the personal task list.",
+  "urls": { "work": "/api/me/work" },
+  "operations": { "work": { "method": "GET", "queryKeys": [], "bodyKeys": [] } },
+  "response": { "keys": ["truncated", "work"] },
+  "item": {
+    "keys": ["dueDate", "dueTime", "myStatus", "priority", "projectId", "projectName", "taskId", "title"],
+    "fieldNotes": {
+      "dueDate": "null, or the calendar day exactly as a project task stores it: YYYY-MM-DDT00:00:00.000Z. A DAY, never an instant: it is never converted between time zones (R1).",
+      "dueTime": "null, or a floating wall-clock time HH:mm that belongs to no time zone (R1). Never present without a dueDate. A client never builds an instant from the day and the time.",
+      "myStatus": "The viewer's own status on the task: todo or doing (a done assignment is not listed).",
+      "priority": "low, medium or high.",
+      "projectName": "The project's current name."
+    },
+    "statuses": ["todo", "doing"],
+    "priorities": ["low", "medium", "high"]
+  },
+  "inclusion": "The viewer has an assignment on the task that is not removed and not done, is an ACTIVE member of the project now, the task is open and not deleted, and the project is not archived. Nothing else is listed: no other person's assignment, no personal task, no closed or deleted task.",
+  "order": "Dated tasks before undated; the due day ascending; on one day timed tasks (by the dueTime text) before date-only ones; then createdAt ascending; then the task id ascending.",
+  "bounds": {
+    "assignmentReadCap": 1000,
+    "resultCap": 200,
+    "truncated": "true when either bound dropped something. Then the list is a subset (the first assignments by project and id, not the most urgent overall) and no total is ever given. false means the list is complete."
+  },
+  "statuses": {
+    "200": "the response above",
+    "400": "any query parameter at all: { message: 'This route takes no query parameters' }",
+    "401": "no or an invalid token",
+    "404": "the standard route-missing answer when projects are not enabled on the server: { message: 'Route <url> not found' } (the url includes any query string)"
+  },
+  "queryMessage": "This route takes no query parameters"
+}
