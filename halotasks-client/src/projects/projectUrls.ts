@@ -19,3 +19,6 @@ export const ACTIVITY_PAGE_SIZE = 30;
 export const ACTIVITY_RECENT_SIZE = 5;
 export const activityUrl = (projectId: string, limit: number, before?: string): string =>
   projectUrl(projectId, `/activity?limit=${limit}${before !== undefined ? `&before=${encodeURIComponent(before)}` : ''}`);
+
+/** The My Work URL exactly as the server echoes it in its route-missing answer (no query string: the route takes none). */
+export const ME_WORK_URL = '/api/me/work';

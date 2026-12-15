@@ -19,6 +19,33 @@
     {
       "date": "2026-12-15",
       "category": "Feature",
+      "title": "My Work, client (Team/Projects P7b)",
+      "description": "Client only. New page /projects/work (a child of the protected /projects frame) and a My Work link in the projects navigation show the tasks assigned to you across your projects, read from GET /api/me/work (P7a). Read only: each task links to its project's tasks page; nothing here changes anything, and the personal dashboard and task list are untouched. Online only and never saved (the page says so offline): the answer is held in memory, tagged by session and view and hidden in render unless current, so a late answer after a sign-out or account change changes nothing. The answer is believed only in its exact pinned shape (tests/contracts/meWork.json): exactly {work, truncated}, at most 200 items, each with exactly the eight keys, myStatus todo or doing, a known priority, a dueDate that is null or exactly YYYY-MM-DDT00:00:00.000Z of a real day, a dueTime that is null or HH:mm and never without a day, no task twice and the promised order; anything else is an error and none of it is shown. Buckets are decided by the day only: the stored calendar day (dueDayKey) against today in the viewer's zone (dateKeyInZone of now): before today Overdue, today Today, later Upcoming, none No date, server order kept inside each. No instant is ever built from a day and a time (R1): a task due today whose time has passed stays in Today until the day ends, a time is shown as entered (Dec 24, 17:30) and never converted, and the page says so. The page re-checks the day every 30 s and when it becomes visible, so tasks move to Overdue when the viewer's day turns. A 45 s poll while visible and online replaces the list; a failed or unbelieved poll changes nothing; the exact route-missing 404 means projects are off. A partial-list notice appears only when the server says truncated, and no total is ever shown. Tests: parser (every rejection), buckets across zones including days where the UTC day and the local day differ, hook (identity, late answers, poll, offline, nothing written to the offline store or web storage), page, contract replay against meWork.json, a drift test against the server source and source guards (no write, no personal store, no saving, no due-state helpers, no instant from a day or time, nothing outside src/projects reaches My Work). Known limits: no filtering or search; point-in-time (45 s poll); overdue-by-time is deliberately not computed.",
+      "files": [
+        "docs/context.md",
+        "halotasks-client/src/App.tsx",
+        "halotasks-client/src/projects/MyWorkPage.test.tsx",
+        "halotasks-client/src/projects/MyWorkPage.tsx",
+        "halotasks-client/src/projects/ProjectLayout.tsx",
+        "halotasks-client/src/projects/myWork.contract.test.ts",
+        "halotasks-client/src/projects/myWork.drift.test.ts",
+        "halotasks-client/src/projects/myWork.structure.test.ts",
+        "halotasks-client/src/projects/myWorkBuckets.test.ts",
+        "halotasks-client/src/projects/myWorkBuckets.ts",
+        "halotasks-client/src/projects/myWorkReads.test.ts",
+        "halotasks-client/src/projects/myWorkReads.ts",
+        "halotasks-client/src/projects/projectService.ts",
+        "halotasks-client/src/projects/projectUrls.ts",
+        "halotasks-client/src/projects/testWork.ts",
+        "halotasks-client/src/projects/useMyWork.test.tsx",
+        "halotasks-client/src/projects/useMyWork.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-15",
+      "category": "Feature",
       "title": "My Work, server: bound the scan, repair the evidence (Team/Projects P7a fix)",
       "description": "Review of PR #91. (1) The assignment cap bounded returned rows but not examined rows: the status filter sat after the unconstrained _id sort key in the userWork index, so a user with a long history of done assignments could make the scan read them all before the 1,001-row limit was met. The index is now {userId, status, removedAt, projectId, _id} and the read is one bounded query per open status (todo, doing), each an equality on userId, status and removedAt with $in on projectId, sorted by (projectId, _id) and limited, merged in memory and cut at the limit: exactly the first rows by (projectId, _id), with nothing but open rows examined. tests/myWork.realmongo.test.ts now asserts from executionStats that keys examined stay within the limit plus one seek per project and documents examined equal those returned, with 3,000 done rows and 4,000 other users' rows present, as well as the winning plan (IXSCAN of userWork only, no SORT, no COLLSCAN) and the merged result against an expected order (CI gate, not runnable locally). (2) Mutation evidence: the mut7a.py and mut7a.out files that had been added to the repository are removed; the mutation script now lives outside the repository, treats a pattern that is not found as an error instead of a catch, and restores every file in a finally block, on SIGTERM/SIGINT and on exit. Regenerated: 33 mutants applied, 33 caught, 0 survivors. The run exposed real gaps now closed by tests: the read merge order and cut, the row/task project cross-check, the task field projection, and the index key ORDER (toContainEqual ignores key order, so the structure test now compares ordered entries). One mutant (dropping the redundant active-project membership check in the service) is equivalent by construction because the reader already restricts rows with projectId $in, and is documented as not run. (3) CI failure in ProjectTasksPage.test.tsx 'the closed list is read on request, shown, and never saved': the assertion read the offline store before the open list's asynchronous cache save had landed; it now waits for it, as the test of the open list already did. Not related to P7a; the client is otherwise untouched. (4) Documented limit: listProjects reads every active membership of the viewer and there is no cap on projects per user, so the assignment cap does not bound everything the endpoint does.",
       "files": [
@@ -2841,5 +2868,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-15T12:07:01.860Z"
+  "lastUpdated": "2026-12-15T13:56:53.806Z"
 }
