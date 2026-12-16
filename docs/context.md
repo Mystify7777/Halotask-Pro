@@ -1339,6 +1339,35 @@ malformed request is now 400 in that case too).
 HTTP status (`[Push] Delivery failed (host fcm.googleapis.com, status 500)`); endpoints, p256dh/auth, payload
 text and upstream error messages (which can echo them) are never logged.
 
+### Push endpoint ownership (P8a)
+
+An endpoint identifies a browser profile, not an account. After A signs out and B signs in on the same browser, both
+arrays can hold the same endpoint, and nothing in `User.pushSubscriptions` says whose it is. The `PushEndpointOwner`
+collection (`models/PushEndpointOwner.model.ts`, one document per endpoint, `{ endpointHash: sha-256 hex, userId,
+updatedAt }`, UNIQUE index on `endpointHash`, no TTL) decides who may be sent a push at an endpoint. Every path goes
+through `utils/pushOwnership.ts`:
+
+- **Created in one place only: `subscribe`.** After storing the subscription on the caller, `takeOwnership` makes the caller
+  the owner with one atomic upsert (last writer wins, exactly one record); a collision of two simultaneous first claims on the
+  unique index is repeated once. The relay and any future delivery never create or claim a record. The copy another account
+  may still hold in its own array is not edited (a `$pull` by one subscriber could delete the winner's entry in a simultaneous
+  subscribe); it is inert because delivery requires the record.
+- **Read by the relay.** `relay` sends only to stored subscriptions whose record names the caller. Unowned (legacy) and
+  other-owned subscriptions are skipped; the response shapes are unchanged (`{ sent: 0 }` when nothing is owned). A failed
+  ownership lookup is an error and nothing is sent (fail closed).
+- **Released by the owner only.** `unsubscribe` and the 404/410 prune delete the record only where it names the caller. The
+  prune releases ownership only after the subscription was really removed, so a failed prune is retried by the next relay.
+- **Legacy subscriptions** (stored before P8a, no record) are unavailable until their browser calls `subscribe` again, which the
+  dashboard does on its next visit with notification permission granted. Until then relayed reminders to that device stop;
+  the device's own local notifications are unaffected. A password change empties the array, so records left behind are inert.
+- **Client.** The ordinary sign-out releases this browser's subscription best effort (`releasePushOnSignOut`, bounded by 4 s,
+  never awaited): a plain `axios` call carrying the token the person signed out with, and the browser-level unsubscribe,
+  which runs whatever the server says. A session that ends by itself (expiry, rejected token) and "Use another account" on the
+  invitation page do not release; the next account's `subscribe` takes the endpoint over.
+- **Stated limits.** After an offline sign-out the old owner stays the owner until the next account subscribes from that
+  browser (the browser-level unsubscribe still makes the endpoint dead). A takeover and a relay in flight can cross within one
+  request.
+
 **SSRF boundary: where DNS names are checked (`utils/pushNetworkGuard.ts`).** Shape checks cannot see where a
 DNS name points, so an attacker-owned name (or a rebinding one) resolving to `127.0.0.1`, `10.x`, or
 `169.254.169.254` would otherwise get the server to POST inward. Delivery therefore passes `web-push` an

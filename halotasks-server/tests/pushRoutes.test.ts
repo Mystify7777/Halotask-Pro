@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import https from 'node:https';
 import express, { type Express } from 'express';
 import jwt from 'jsonwebtoken';
@@ -31,6 +32,12 @@ const users = new Map<string, UserRow>();
 const modelCalls = { updateOne: 0, pull: 0, findById: 0 };
 const authLookups = { count: 0 };
 const failPull = { on: false };
+
+// P8a: the ownership collection, emulated. Every account these tests seed is treated as already registered (its subscriptions
+// have owner records), which is the state after a browser re-subscribes; tests/pushOwnership.routes.test.ts covers legacy
+// subscriptions without a record. Only the three operations utils/pushOwnership.ts issues are emulated.
+const owners = new Map<string, string>();
+const sha = (endpoint: string) => createHash('sha256').update(endpoint, 'utf8').digest('hex');
 
 // Concurrency gate: the first `size` updateOne calls all wait here until every one of them has arrived,
 // then run back to back. That forces the "both requests checked, neither has written yet" interleaving
@@ -138,6 +145,31 @@ function installModels() {
     },
   }));
 
+  vi.doMock('../src/models/PushEndpointOwner.model', () => ({
+    default: {
+      updateOne: async (filter: { endpointHash: string }, update: { $set: { userId: string } }) => {
+        await Promise.resolve();
+        owners.set(filter.endpointHash, String(update.$set.userId));
+        return { matchedCount: 1, modifiedCount: 1 };
+      },
+      deleteMany: async (filter: { endpointHash: { $in: string[] }; userId: string }) => {
+        await Promise.resolve();
+        for (const h of filter.endpointHash.$in) if (owners.get(h) === String(filter.userId)) owners.delete(h);
+        return { deletedCount: 0 };
+      },
+      find: (filter: { endpointHash: { $in: string[] }; userId: string }) => ({
+        select: () => ({
+          lean: async () => {
+            await Promise.resolve();
+            return filter.endpointHash.$in
+              .filter((h) => owners.get(h) === String(filter.userId))
+              .map((endpointHash) => ({ endpointHash }));
+          },
+        }),
+      }),
+    },
+  }));
+
   vi.doMock('web-push', () => ({
     default: {
       setVapidDetails: () => undefined,
@@ -198,7 +230,10 @@ const relay = (app: Express, body: unknown, user = 'u1') =>
   request(app).post('/api/push/relay').set(bearer(user)).send(body as object);
 
 const stored = (user = 'u1') => users.get(user)?.pushSubscriptions ?? [];
-const seed = (user: string, subs: Sub[] = []) => users.set(user, { _id: user, pushSubscriptions: subs });
+const seed = (user: string, subs: Sub[] = []) => {
+  users.set(user, { _id: user, pushSubscriptions: subs });
+  for (const s of subs) owners.set(sha(s.endpoint), user);
+};
 
 let spies: Record<'info' | 'warn' | 'error' | 'log', ReturnType<typeof vi.spyOn>>;
 const logged = () =>
@@ -209,6 +244,7 @@ const logged = () =>
 
 beforeEach(() => {
   users.clear();
+  owners.clear();
   delivery.clear();
   sendCalls.length = 0;
   modelCalls.updateOne = modelCalls.pull = modelCalls.findById = 0;
@@ -232,6 +268,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.doUnmock('../src/models/User.model');
+  vi.doUnmock('../src/models/PushEndpointOwner.model');
   vi.doUnmock('web-push');
 });
 

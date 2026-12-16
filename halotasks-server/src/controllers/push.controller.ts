@@ -8,7 +8,9 @@ import {
   parsePushSubscription,
   parseRelay,
   parseUnsubscribe,
+  type ValidSubscription,
 } from '../utils/pushValidators';
+import { ownedEndpoints, releaseIfOwner, takeOwnership } from '../utils/pushOwnership';
 
 const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_CONTACT_EMAIL } = process.env;
 
@@ -48,16 +50,8 @@ const hostOf = (endpoint: string): string => {
   }
 };
 
-export const subscribe = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
-  const userId = req.user.id;
-
-  const parsed = parsePushSubscription(req.body);
-  if (!parsed.ok) {
-    res.status(400).json({ message: parsed.message });
-    return;
-  }
-  const subscription = parsed.value;
-
+/** Stores the subscription on the caller. False when the caller's account no longer exists. */
+const storeForCaller = async (userId: string, subscription: ValidSubscription): Promise<boolean> => {
   // Dedup and the per-user bound are enforced by single-document conditional updates (Mongo applies
   // each atomically), never by read-then-write or by a $pull followed by a $push:
   //   1. endpoint already stored  -> refresh its keys/expiry in place;
@@ -70,21 +64,36 @@ export const subscribe = async (req: AuthenticatedRequest, res: Response): Promi
       { $set: { 'pushSubscriptions.$': subscription } },
     );
 
-  if ((await refresh()).matchedCount > 0) {
-    res.json({ ok: true });
-    return;
-  }
+  if ((await refresh()).matchedCount > 0) return true;
 
   const appended = await User.updateOne(
     { _id: userId, 'pushSubscriptions.endpoint': { $ne: subscription.endpoint } },
     { $push: { pushSubscriptions: { $each: [subscription], $slice: -PUSH_SUBSCRIPTIONS_MAX_PER_USER } } },
   );
 
-  if (appended.matchedCount === 0 && (await refresh()).matchedCount === 0) {
-    // Neither branch found the user: the token belongs to an account that no longer exists.
+  // When neither branch found the user, the token belongs to an account that no longer exists.
+  return appended.matchedCount > 0 || (await refresh()).matchedCount > 0;
+};
+
+export const subscribe = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+  const userId = req.user.id;
+
+  const parsed = parsePushSubscription(req.body);
+  if (!parsed.ok) {
+    res.status(400).json({ message: parsed.message });
+    return;
+  }
+  const subscription = parsed.value;
+
+  if (!(await storeForCaller(userId, subscription))) {
     res.status(401).json({ message: 'Unauthorized' });
     return;
   }
+
+  // The browser presenting this subscription now belongs to the caller (P8a): the only place ownership is created. The copy
+  // another account may still hold in its own array is left alone (removing it races with a simultaneous subscribe by that
+  // account and could delete the winner's entry); it is inert, because delivery requires the ownership record.
+  await takeOwnership(userId, subscription.endpoint);
 
   res.json({ ok: true });
 };
@@ -102,6 +111,8 @@ export const unsubscribe = async (req: AuthenticatedRequest, res: Response): Pro
   await User.findByIdAndUpdate(userId, {
     $pull: { pushSubscriptions: { endpoint: parsed.value.endpoint } },
   });
+  // Only an owner releases ownership: a stale client of the previous account cannot remove the new owner's record.
+  await releaseIfOwner(userId, [parsed.value.endpoint]);
 
   res.json({ ok: true });
 };
@@ -130,7 +141,15 @@ export const relay = async (req: AuthenticatedRequest, res: Response): Promise<v
   }
 
   const user = await User.findById(userId).select('pushSubscriptions').lean();
-  const subscriptions = (user?.pushSubscriptions ?? []) as StoredSubscription[];
+  const stored = (user?.pushSubscriptions ?? []) as StoredSubscription[];
+
+  // Only endpoints whose ownership record names the caller are sent to (P8a). A subscription without a record (stored before
+  // ownership existed) or owned by another account is skipped, never claimed here. A failed lookup throws: nothing is sent.
+  const owned = await ownedEndpoints(
+    userId,
+    stored.map((subscription) => subscription.endpoint),
+  );
+  const subscriptions = stored.filter((subscription) => owned.has(subscription.endpoint));
 
   if (subscriptions.length === 0) {
     res.json({ sent: 0 });
@@ -175,6 +194,16 @@ export const relay = async (req: AuthenticatedRequest, res: Response): Promise<v
       pruned = staleEndpoints.length;
     } catch {
       console.warn('[Push] Could not prune stale subscriptions; they will be retried on the next relay.');
+    }
+    // Released only once the subscriptions are really gone: after a failed prune the endpoints must stay owned, or the next
+    // relay would skip them and never retry the prune.
+    if (pruned > 0) {
+      try {
+        await releaseIfOwner(userId, staleEndpoints);
+      } catch {
+        // The records are inert once the endpoints are out of the array; a later subscribe overwrites them.
+        console.warn('[Push] Could not release ownership of pruned subscriptions.');
+      }
     }
   }
 

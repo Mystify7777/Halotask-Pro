@@ -1,3 +1,4 @@
+import axios from 'axios';
 import { apiClient } from '../services/api';
 
 const VAPID_PUBLIC_KEY = import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined;
@@ -69,6 +70,61 @@ export async function unsubscribePush(): Promise<void> {
     ]);
   } catch (error) {
     console.warn('[Push] Unsubscribe failed:', error);
+  }
+}
+
+/** The longest a sign-out lets the push release run; it never holds the sign-out itself. */
+export const SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS = 4_000;
+
+/**
+ * Best-effort release of this browser's push subscription as the person signs out (P8a), so the next account on this browser
+ * is not sent the previous account's notifications. It never throws and is not awaited by sign-out.
+ *
+ * The session is already ending when the request is made, so it does NOT go through `apiClient` (whose interceptors would
+ * attach whatever credential is in use by then, possibly the NEXT account's): it carries the token the person signed out
+ * with, explicitly. The browser-level unsubscribe runs regardless of what the server says, so even an offline sign-out leaves a
+ * dead endpoint rather than a live one.
+ */
+export async function releasePushOnSignOut(token: string): Promise<void> {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    return;
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const release = async () => {
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+
+    if (!subscription) {
+      return;
+    }
+
+    await Promise.allSettled([
+      axios.post(
+        '/api/push/unsubscribe',
+        { endpoint: subscription.endpoint },
+        {
+          baseURL: apiClient.defaults.baseURL,
+          timeout: SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS,
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      ),
+      subscription.unsubscribe(),
+    ]);
+  };
+
+  try {
+    // `serviceWorker.ready` never settles when no worker is registered, so the wait is bounded.
+    await Promise.race([
+      release(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (error) {
+    console.warn('[Push] Release on sign-out failed:', error);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
