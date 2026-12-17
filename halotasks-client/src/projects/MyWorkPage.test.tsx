@@ -9,6 +9,7 @@ vi.mock('./projectService', () => ({ projectService: svc }));
 import MyWorkPage, { DAY_CHECK_MS } from './MyWorkPage';
 import { ME_WORK_URL } from './projectUrls';
 import { httpError, networkError, resetAuth, routeMissingError, setOnline, settle, signIn } from './testSupport';
+import { formatDayKey } from '../utils/deadline';
 import { setPreferredTimeZone } from '../utils/timeZone';
 import { day, makeWork, PROJECT_X, workAnswer } from './testWork';
 
@@ -73,7 +74,9 @@ describe('the page', () => {
     renderPage();
     await settle();
     const text = screen.getByText(/Ship/).closest('li')?.textContent ?? '';
-    expect(text).toContain('Dec 24, 17:30');
+    // The day text follows the device's locale ("Dec 24" or "24 Dec"), so it is compared with the shared formatter, not a literal.
+    expect(text).toContain(`${formatDayKey('2026-12-24')}, 17:30`);
+    expect(formatDayKey('2026-12-24')).toMatch(/24/);
     expect(text).not.toMatch(/PM|AM/);
   });
 
@@ -119,7 +122,7 @@ describe('the viewer\'s zone decides what today is, the stored day never moves',
     renderPage();
     await settle();
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([group]);
-    expect(within(screen.getByRole('list', { name: group })).getByText(/The 15th/).closest('li')?.textContent).toContain('Dec 15');
+    expect(within(screen.getByRole('list', { name: group })).getByText(/The 15th/).closest('li')?.textContent).toContain(formatDayKey('2026-12-15'));
   });
 });
 

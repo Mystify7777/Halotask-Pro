@@ -18,6 +18,19 @@
   "entries": [
     {
       "date": "2026-12-16",
+      "category": "Fix",
+      "title": "My Work page tests no longer assume an English (US) locale",
+      "description": "Four MyWorkPage tests compared the rendered due day with the literal 'Dec 24' / 'Dec 15'. formatDayKey formats with the device locale (toLocaleDateString(undefined, ...)), so on an en-IN machine the page correctly shows '24 Dec' and the tests failed. The page is unchanged and stays locale-aware; the tests now compare against formatDayKey itself (the time text '17:30' is still pinned literally, and the day is still proven unshifted by the day assertions). Verified with LC_ALL=en_US, en_IN and de_DE, and the whole src/projects folder under en_IN. Known limit: other client suites were not run under non-US locales; only these four failed in the report that prompted this.",
+      "files": [
+        "halotasks-client/src/projects/MyWorkPage.test.tsx",
+        "docs/logs.md",
+        ".logs"
+      ],
+      "priority": "low",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-16",
       "category": "Security",
       "title": "Push endpoint ownership (Team/Projects P8a)",
       "description": "Groundwork for server-initiated notifications; changes personal push (authorized for P8a). An endpoint identifies a browser profile, not an account, and two accounts' arrays can hold the same one (A signs out, B signs in). New collection PushEndpointOwner (one document per endpoint: sha-256 hex of the endpoint, userId, updatedAt; UNIQUE index on the hash; no TTL; the raw endpoint is not copied) and one shared module utils/pushOwnership.ts decide who may be sent a push. Ownership is created ONLY by the authenticated POST /api/push/subscribe: after storing the subscription on the caller it makes the caller the owner with one atomic upsert (last writer wins, exactly one record; a collision of two simultaneous first claims on the unique index is repeated once, any other error propagates). Nothing else creates or claims a record. POST /api/push/relay now sends only to stored subscriptions whose record names the caller; a subscription with no record (stored before this change) or owned by another account is skipped, never claimed, and the response shapes are unchanged ({ sent: 0 } when nothing is owned); a failed ownership lookup is an error and nothing is sent. POST /api/push/unsubscribe and the 404/410 prune delete a record only where it names the caller, and the prune releases it only after the subscription was really removed (a failed prune is still retried by the next relay). The stale copy another account holds in its own array is deliberately not edited: removing it races with a simultaneous subscribe by that account and could delete the winner's entry; it is inert because delivery requires the record. Client: the ordinary sign-out releases this browser's subscription best effort (releasePushOnSignOut: a plain axios call carrying the token the person signed out with, so the next account's credential can never be attached, bounded by 4 s, never awaited, never able to fail the sign-out) and always unsubscribes at the browser level even when the server call fails. Cost, stated: legacy subscriptions are unavailable until their browser calls subscribe again (the dashboard does on its next visit with notification permission granted), so relayed reminders to that device pause until then; the device's own local notifications are unaffected. Tests: in-memory route suite (ownership created only by subscribe, takeover, stale client cannot release, legacy skipped and never claimed, fail-closed lookup, collision retry, prune and release ordering, hash-only storage), a real-MongoDB suite for the unique index and repeated simultaneous subscriptions by two accounts (CI-gated), client sign-out and release tests and a source guard. The existing push suite is unchanged apart from an additive harness (an ownership double; seeded accounts count as registered). Known limits: after an offline sign-out the old owner stays the owner until the next account subscribes from that browser; session expiry and 'Use another account' do not release; a takeover and a relay in flight can cross within one request.",
@@ -2889,5 +2902,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-16T15:13:15.845Z"
+  "lastUpdated": "2026-12-17T02:22:29.752Z"
 }

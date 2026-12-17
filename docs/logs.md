@@ -1593,6 +1593,12 @@ Client only. New page /projects/work (a child of the protected /projects frame) 
 
 ### December 2026
 
+#### My Work page tests no longer assume an English (US) locale
+
+**2026-12-16 · Fix · completed · Priority: low**
+
+Four MyWorkPage tests compared the rendered due day with the literal 'Dec 24' / 'Dec 15'. formatDayKey formats with the device locale (toLocaleDateString(undefined, ...)), so on an en-IN machine the page correctly shows '24 Dec' and the tests failed. The page is unchanged and stays locale-aware; the tests now compare against formatDayKey itself (the time text '17:30' is still pinned literally, and the day is still proven unshifted by the day assertions). Verified with LC_ALL=en_US, en_IN and de_DE, and the whole src/projects folder under en_IN. Known limit: other client suites were not run under non-US locales; only these four failed in the report that prompted this.
+
 #### Push endpoint ownership (Team/Projects P8a)
 
 **2026-12-16 · Security · completed · Priority: high**
