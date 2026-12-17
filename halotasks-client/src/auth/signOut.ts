@@ -10,15 +10,18 @@ import { useAuthStore } from '../store/authStore';
  * A session that ends by itself has no valid token left to release anything with, so only this path releases the push subscription.
  */
 export function signOut(): void {
-  // P8a: this browser's push subscription is released best effort with the token the person is signing out with. Started before
-  // the session ends, never awaited, never able to fail or delay the sign-out.
+  // P8a: this browser's push subscription is released best effort with the token the person is signing out with. The token is
+  // read first, the session is ended synchronously, and only then is the release started: it records the session generation as it
+  // is right now and does nothing once any later sign-in or sign-out has changed it. Never awaited, never able to fail or delay
+  // the sign-out.
   const { token } = useAuthStore.getState();
+
+  clearPendingInvitation();
+  useAuthStore.getState().clearAuth();
+
   try {
     if (token) void Promise.resolve(releasePushOnSignOut(token)).catch(() => undefined);
   } catch {
     // Best effort: whatever goes wrong here must not stop the sign-out.
   }
-
-  clearPendingInvitation();
-  useAuthStore.getState().clearAuth();
 }

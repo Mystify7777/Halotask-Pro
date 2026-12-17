@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 
 describe('signOut', () => {
-  it('starts the release with the signed-in token BEFORE the session ends, then ends it synchronously', () => {
+  it('ends the session synchronously, then starts the release with the token the person signed out with', () => {
     useAuthStore.getState().setAuth({ token: 'tok-A', user });
     let tokenWhenReleased: string | null = 'unset';
     release.mockImplementation(() => {
@@ -34,7 +34,8 @@ describe('signOut', () => {
 
     expect(release).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledWith('tok-A');
-    expect(tokenWhenReleased).toBe('tok-A');
+    // The release records the session generation when it starts, so it must start AFTER the session ended.
+    expect(tokenWhenReleased).toBeNull();
     expect(useAuthStore.getState().token).toBeNull();
     expect(useAuthStore.getState().user).toBeNull();
     expect(clearPendingInvitation).toHaveBeenCalledTimes(1);

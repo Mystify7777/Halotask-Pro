@@ -1593,6 +1593,12 @@ Client only. New page /projects/work (a child of the protected /projects frame) 
 
 ### December 2026
 
+#### Push sign-out release survives neither later sessions nor a pending unsubscribe (P8a fix 2)
+
+**2026-12-17 · Security · completed · Priority: high**
+
+Second review of the P8a sign-out release found two gaps in the late-start guard. (1) It only checked that the store held no token, so 'A signs out, B signs in and out, then A's delayed serviceWorker.ready resolves' passed the check and A's cleanup could unsubscribe B's browser subscription. The release now records the auth sessionGeneration when it starts and acts only while it is unchanged (every sign-in and sign-out changes it), in addition to the bound and the no-active-session check; signOut therefore reads the token, ends the session, and only then starts the release. (2) Once subscription.unsubscribe() has started it cannot be cancelled, and a browser hands the same subscription to whoever asks, so B subscribing while A's unsubscribe was pending could be handed the subscription about to be removed. The started unsubscribe is now tracked (pendingUnsubscribe) and subscribePush waits for it, bounded by the same 4 s, and fails closed: it returns false without subscribing or telling the server, and the next dashboard visit retries. Tests use a fake browser that behaves like a real one (one shared subscription, an unsubscribe that stays pending until released): A out then B in and out then A's late ready; the same with a late getSubscription; A's unsubscribe pending while B signs in and subscribes (B waits, then gets a NEW subscription that survives, in the right order); the bound expiring while the unsubscribe is still pending (B is not handed the old subscription, and subscribes once it settles); no waiting when nothing is pending; a call while a session is active does nothing. 17 mutants applied, 17 caught. Known limits: a subscribePush of the SAME account that was already in flight when it signed out can still race its own cleanup; the guard blocks the release when the same person signs straight back in (the next subscribe re-creates it); no real browser was used.
+
 #### Activity real-MongoDB tests no longer use fixed dates that the TTL index deletes
 
 **2026-12-17 · Fix · completed · Priority: medium**
