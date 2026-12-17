@@ -1593,6 +1593,12 @@ Client only. New page /projects/work (a child of the protected /projects frame) 
 
 ### December 2026
 
+#### Activity real-MongoDB tests no longer use fixed dates that the TTL index deletes
+
+**2026-12-17 · Fix · completed · Priority: medium**
+
+tests/projectActivity.sweep.realmongo.test.ts failed at random in CI (a different test each run: 'keeps exactly the newest ... entries' got trimmed 0 instead of 3; 'counts a project at the cap as fine' got [] instead of the project). Cause: the tests inserted ProjectActivity rows dated 2026-01-01 / 2026-07-01, and ProjectActivity has a TTL index (ACTIVITY_RETENTION_DAYS = 180). Once the calendar passed those dates plus 180 days the rows counted as expired, and MongoDB's TTL monitor (one pass per minute) deleted them in the middle of a test, so a project was no longer over the cap. The tests are now relative to the current time (one day ago). The same hazard was latent in projectActivity.feed.realmongo.test.ts (T0 = 2026-06-01, already past 180 days): its T0 is now relative too (only differences from T0 matter there). No production code changed. Known limits: the real-MongoDB suites cannot run in the authoring sandbox, so this is verified by typecheck and by reading, and by CI; other fixtures with fixed dates were checked and only the TTL-indexed ProjectActivity ones are affected (due dates and task times are not TTL-indexed).
+
 #### Push sign-out release no longer outlives its moment (P8a fix)
 
 **2026-12-17 · Security · completed · Priority: high**

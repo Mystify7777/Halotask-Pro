@@ -39,7 +39,9 @@ const ID = (i: number) => i.toString(16).padStart(24, '0');
 const entry = (projectId: string, i: number, at: number) => ({
   eventId: ID(i), projectId: new mongoose.Types.ObjectId(projectId), type: 'task.edited', at: new Date(at), actorId: new mongoose.Types.ObjectId(), actorName: 'A', data: { title: `T${i}`, fields: ['title'] },
 });
-const T0 = Date.UTC(2026, 5, 1);
+// Relative to now, not a calendar date: ProjectActivity has a 180-day TTL index, and the TTL monitor deletes rows older than that
+// while a test runs (a fixed 2026-06-01 stopped being "recent" and made these tests time bombs). Only differences from T0 matter.
+const T0 = Date.now() - 24 * 60 * 60 * 1000;
 const page = async (owner: { auth: Record<string, string> }, projectId: string, query = '') => request(app).get(`/api/projects/${projectId}/activity${query}`).set(owner.auth);
 
 beforeAll(async () => {

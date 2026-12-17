@@ -18,6 +18,20 @@
   "entries": [
     {
       "date": "2026-12-17",
+      "category": "Fix",
+      "title": "Activity real-MongoDB tests no longer use fixed dates that the TTL index deletes",
+      "description": "tests/projectActivity.sweep.realmongo.test.ts failed at random in CI (a different test each run: 'keeps exactly the newest ... entries' got trimmed 0 instead of 3; 'counts a project at the cap as fine' got [] instead of the project). Cause: the tests inserted ProjectActivity rows dated 2026-01-01 / 2026-07-01, and ProjectActivity has a TTL index (ACTIVITY_RETENTION_DAYS = 180). Once the calendar passed those dates plus 180 days the rows counted as expired, and MongoDB's TTL monitor (one pass per minute) deleted them in the middle of a test, so a project was no longer over the cap. The tests are now relative to the current time (one day ago). The same hazard was latent in projectActivity.feed.realmongo.test.ts (T0 = 2026-06-01, already past 180 days): its T0 is now relative too (only differences from T0 matter there). No production code changed. Known limits: the real-MongoDB suites cannot run in the authoring sandbox, so this is verified by typecheck and by reading, and by CI; other fixtures with fixed dates were checked and only the TTL-indexed ProjectActivity ones are affected (due dates and task times are not TTL-indexed).",
+      "files": [
+        "halotasks-server/tests/projectActivity.feed.realmongo.test.ts",
+        "halotasks-server/tests/projectActivity.sweep.realmongo.test.ts",
+        "docs/logs.md",
+        ".logs"
+      ],
+      "priority": "medium",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-17",
       "category": "Security",
       "title": "Push sign-out release no longer outlives its moment (P8a fix)",
       "description": "Review finding on P8a: the 4 s bound on releasePushOnSignOut stopped the WAIT, not the work. If serviceWorker.ready (or getSubscription) settled after the bound, the old cleanup resumed and called subscription.unsubscribe() after another account had signed in and subscribed on the same browser, killing that account's subscription (the browser hands the same subscription to whoever asks). Every side effect is now guarded immediately before it, with no await in between: nothing runs once the bound has passed (an abandoned flag set by the timer) and nothing runs while any session is active (the auth store holds a token; sign-out ends the session synchronously right after starting the release, so a token here means someone else signed in since). The check runs after ready resolves and again after getSubscription resolves. Tests: ready resolving after the bound, getSubscription resolving after the bound, account A signing out through the real signOut() then B signing in before the late ready resolves (B's subscription untouched and getSubscription never called), a session starting while getSubscription is pending, and the ordinary sign-out inside the bound still releasing. 42 mutants applied, 42 caught. Known limits: a session that is active when the release's awaits settle blocks the release even if it is the same person signing straight back in (the next subscribe re-creates it); no real browser was used.",
@@ -2915,5 +2929,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-17T06:11:47.947Z"
+  "lastUpdated": "2026-12-17T06:21:37.189Z"
 }
