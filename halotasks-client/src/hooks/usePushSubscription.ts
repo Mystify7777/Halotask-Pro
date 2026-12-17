@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { apiClient } from '../services/api';
+import { useAuthStore } from '../store/authStore';
 
 const VAPID_PUBLIC_KEY = import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined;
 
@@ -84,6 +85,12 @@ export const SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS = 4_000;
  * attach whatever credential is in use by then, possibly the NEXT account's): it carries the token the person signed out
  * with, explicitly. The browser-level unsubscribe runs regardless of what the server says, so even an offline sign-out leaves a
  * dead endpoint rather than a live one.
+ *
+ * It must never outlive its moment. The bound below stops the WAIT, not the work: a `serviceWorker.ready` or `getSubscription()`
+ * that settles late would otherwise resume and unsubscribe the browser after the next account has signed in and subscribed (the
+ * browser hands the same subscription to whoever asks). So every side effect is guarded, immediately before it and with no
+ * await in between: nothing happens once the bound has passed, and nothing happens while any session is active (sign-out ends
+ * the session synchronously right after starting this, so a signed-in store here means someone else has signed in since).
  */
 export async function releasePushOnSignOut(token: string): Promise<void> {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
@@ -91,11 +98,15 @@ export async function releasePushOnSignOut(token: string): Promise<void> {
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let abandoned = false;
+  const mayAct = () => !abandoned && useAuthStore.getState().token === null;
+
   const release = async () => {
     const registration = await navigator.serviceWorker.ready;
-    const subscription = await registration.pushManager.getSubscription();
+    if (!mayAct()) return;
 
-    if (!subscription) {
+    const subscription = await registration.pushManager.getSubscription();
+    if (!subscription || !mayAct()) {
       return;
     }
 
@@ -118,7 +129,10 @@ export async function releasePushOnSignOut(token: string): Promise<void> {
     await Promise.race([
       release(),
       new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);
+        timer = setTimeout(() => {
+          abandoned = true;
+          resolve();
+        }, SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);
       }),
     ]);
   } catch (error) {

@@ -1593,6 +1593,12 @@ Client only. New page /projects/work (a child of the protected /projects frame) 
 
 ### December 2026
 
+#### Push sign-out release no longer outlives its moment (P8a fix)
+
+**2026-12-17 · Security · completed · Priority: high**
+
+Review finding on P8a: the 4 s bound on releasePushOnSignOut stopped the WAIT, not the work. If serviceWorker.ready (or getSubscription) settled after the bound, the old cleanup resumed and called subscription.unsubscribe() after another account had signed in and subscribed on the same browser, killing that account's subscription (the browser hands the same subscription to whoever asks). Every side effect is now guarded immediately before it, with no await in between: nothing runs once the bound has passed (an abandoned flag set by the timer) and nothing runs while any session is active (the auth store holds a token; sign-out ends the session synchronously right after starting the release, so a token here means someone else signed in since). The check runs after ready resolves and again after getSubscription resolves. Tests: ready resolving after the bound, getSubscription resolving after the bound, account A signing out through the real signOut() then B signing in before the late ready resolves (B's subscription untouched and getSubscription never called), a session starting while getSubscription is pending, and the ordinary sign-out inside the bound still releasing. 42 mutants applied, 42 caught. Known limits: a session that is active when the release's awaits settle blocks the release even if it is the same person signing straight back in (the next subscribe re-creates it); no real browser was used.
+
 #### My Work page tests no longer assume an English (US) locale
 
 **2026-12-16 · Fix · completed · Priority: low**

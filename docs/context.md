@@ -1362,7 +1362,9 @@ through `utils/pushOwnership.ts`:
   the device's own local notifications are unaffected. A password change empties the array, so records left behind are inert.
 - **Client.** The ordinary sign-out releases this browser's subscription best effort (`releasePushOnSignOut`, bounded by 4 s,
   never awaited): a plain `axios` call carrying the token the person signed out with, and the browser-level unsubscribe,
-  which runs whatever the server says. A session that ends by itself (expiry, rejected token) and "Use another account" on the
+  which runs whatever the server says. The bound stops the wait, not the work, so every side effect is guarded immediately
+  before it: nothing runs once the bound has passed or while any session is active (a `serviceWorker.ready` that settles late
+  must not unsubscribe the next account's subscription). A session that ends by itself (expiry, rejected token) and "Use another account" on the
   invitation page do not release; the next account's `subscribe` takes the endpoint over.
 - **Stated limits.** After an offline sign-out the old owner stays the owner until the next account subscribes from that
   browser (the browser-level unsubscribe still makes the endpoint dead). A takeover and a relay in flight can cross within one
