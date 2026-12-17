@@ -1367,8 +1367,13 @@ through `utils/pushOwnership.ts`:
   sign-out (the release records `sessionGeneration` when it starts, so "B signed in and out meanwhile" is caught; `signOut`
   therefore ends the session first and starts the release after). A browser unsubscribe that has already started cannot be
   cancelled, so it is tracked and `subscribePush` waits for it (bounded, failing closed: it returns false and the next dashboard
-  visit retries) instead of being handed the subscription that is about to be removed. Residual: a `subscribePush` of the SAME
-  account that was already in flight when it signed out can still race its own cleanup. A session that ends by itself (expiry, rejected token) and "Use another account" on the
+  visit retries) instead of being handed the subscription that is about to be removed. The mirror image is covered too: `subscribePush` records the session
+  generation and stops at every await boundary once it changed (it never sends a registration for a signed-out account), and a
+  subscribe request it had already SENT is waited for by the sign-out release (inside the same 4 s bound) before the release looks
+  at the subscription or sends its unsubscribe, so the server receives subscribe, then unsubscribe. Residual: a subscribe request
+  that outlasts the bound is still applied by the server after the release gave up, leaving the signed-out account as owner of
+  that endpoint until the next account subscribes from this browser (the server cannot order two requests it receives out of
+  order without a client-supplied sequence; not built). A session that ends by itself (expiry, rejected token) and "Use another account" on the
   invitation page do not release; the next account's `subscribe` takes the endpoint over.
 - **Stated limits.** After an offline sign-out the old owner stays the owner until the next account subscribes from that
   browser (the browser-level unsubscribe still makes the endpoint dead). A takeover and a relay in flight can cross within one

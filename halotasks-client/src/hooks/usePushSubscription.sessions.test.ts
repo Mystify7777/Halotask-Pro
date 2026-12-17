@@ -259,3 +259,182 @@ describe('an unsubscribe that has already started cannot be handed to the next a
     expect(browser.current?.id).toBe(2);
   });
 });
+
+// The mirror image: a subscribePush of the account that signs out while it is still registering.
+describe('a registration that is in flight when its account signs out', () => {
+  it('signing out while waiting for the service worker: nothing is subscribed or sent', async () => {
+    const { hook, store, signOut, apiPost } = await load();
+    const lateReady = deferred<unknown>();
+    browser.ready = lateReady.promise;
+
+    store.getState().setAuth({ token: 'tok-A', user: user('a') });
+    const registering = hook.subscribePush();
+    await settle();
+    signOut();
+    lateReady.resolve(browser.registration);
+
+    expect(await registering).toBe(false);
+    expect(browser.registration.pushManager.subscribe).not.toHaveBeenCalled();
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('signing out while the browser creates the subscription: no registration is sent for the dead session', async () => {
+    const { hook, store, signOut, apiPost } = await load();
+    vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    browser.ready = Promise.resolve(browser.registration);
+    const gate = deferred<void>();
+    browser.registration.pushManager.subscribe.mockImplementation(async () => {
+      await gate.promise;
+      browser.current = browser.makeSub();
+      return browser.current;
+    });
+
+    store.getState().setAuth({ token: 'tok-A', user: user('a') });
+    const registering = hook.subscribePush();
+    await settle(); // subscribe() is pending
+    signOut();
+    gate.resolve();
+
+    expect(await registering).toBe(false);
+    expect(apiPost).not.toHaveBeenCalled(); // the server never hears of A's endpoint
+  });
+
+  it('B signing in (not just A signing out) while A\'s registration is pending also stops it', async () => {
+    const { hook, store, signOut, apiPost } = await load();
+    vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const lateReady = deferred<unknown>();
+    browser.ready = lateReady.promise;
+
+    store.getState().setAuth({ token: 'tok-A', user: user('a') });
+    const registering = hook.subscribePush();
+    signOut();
+    store.getState().setAuth({ token: 'tok-B', user: user('b') });
+    lateReady.resolve(browser.registration);
+
+    expect(await registering).toBe(false);
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('a subscribe request already sent is applied BEFORE the sign-out\'s unsubscribe: the server sees subscribe, then unsubscribe', async () => {
+    const { hook, store, signOut, apiPost } = await load();
+    const order: string[] = [];
+    const subscribeAnswer = deferred<void>();
+    apiPost.mockImplementation((async () => {
+      order.push('subscribe-sent');
+      await subscribeAnswer.promise;
+      order.push('subscribe-answered');
+      return { data: { ok: true } };
+    }) as never);
+    vi.spyOn(axios, 'post').mockImplementation((async () => {
+      order.push('unsubscribe-sent');
+      return { data: {} };
+    }) as never);
+    browser.ready = Promise.resolve(browser.registration);
+
+    store.getState().setAuth({ token: 'tok-A', user: user('a') });
+    const registering = hook.subscribePush();
+    await settle();
+    expect(order).toEqual(['subscribe-sent']); // on the wire, not answered
+
+    signOut();
+    await settle();
+    await settle();
+    expect(order).toEqual(['subscribe-sent']); // the release is holding back
+    expect(browser.log).toEqual(['subscribe -> 1']); // and has not touched the subscription
+
+    subscribeAnswer.resolve();
+    await registering;
+    await settle();
+    await settle();
+
+    expect(order).toEqual(['subscribe-sent', 'subscribe-answered', 'unsubscribe-sent']);
+    expect(browser.current).toBeNull(); // the endpoint the server now holds for A was released and removed
+  });
+
+  it('the release waits for a subscribe request only inside its bound: after it, nothing is sent even when the request finally settles', async () => {
+    const { hook, store, signOut, apiPost } = await load();
+    const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const subscribeAnswer = deferred<void>();
+    apiPost.mockImplementation((async () => {
+      await subscribeAnswer.promise;
+      return { data: { ok: true } };
+    }) as never);
+    browser.ready = Promise.resolve(browser.registration);
+
+    store.getState().setAuth({ token: 'tok-A', user: user('a') });
+    const registering = hook.subscribePush();
+    await settle();
+    signOut();
+    await vi.advanceTimersByTimeAsync(hook.SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);
+
+    subscribeAnswer.resolve();
+    await registering;
+    await settle();
+    await settle();
+
+    expect(unsubscribePost).not.toHaveBeenCalled();
+    expect(browser.registration.pushManager.getSubscription).not.toHaveBeenCalled();
+    expect(browser.current?.id).toBe(1); // left for the next account's subscribePush, which takes the endpoint over server-side
+  });
+
+  it('signing out while waiting for a pending unsubscribe: it stops at once, without waiting out the bound and without subscribing', async () => {
+    const { hook, store, signOut } = await load();
+    vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    browser.current = browser.makeSub();
+    browser.ready = Promise.resolve(browser.registration);
+    const gate = deferred<void>();
+    browser.unsubscribeGate = gate;
+
+    store.getState().setAuth({ token: 'tok-A', user: user('a') });
+    signOut(); // A's browser unsubscribe is now pending
+    await settle();
+
+    const lateReady = deferred<unknown>();
+    browser.ready = lateReady.promise;
+    store.getState().setAuth({ token: 'tok-B', user: user('b') });
+    const registering = hook.subscribePush(); // B starts registering, waits for the service worker
+    await settle();
+    signOut(); // B signs out while still waiting for ready
+    lateReady.resolve(browser.registration);
+
+    let settled = false;
+    void registering.then(() => {
+      settled = true;
+    });
+    await settle();
+    expect(settled).toBe(true); // stopped without any timer firing: it did not wait out the bound for the pending unsubscribe
+    expect(await registering).toBe(false);
+    gate.resolve();
+  });
+
+  it('signing out while waiting for a pending unsubscribe to settle: nothing is subscribed once it does', async () => {
+    const { hook, store, signOut, apiPost } = await load();
+    vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    browser.current = browser.makeSub();
+    browser.ready = Promise.resolve(browser.registration);
+    const gate = deferred<void>();
+    browser.unsubscribeGate = gate;
+
+    store.getState().setAuth({ token: 'tok-A', user: user('a') });
+    signOut();
+    await settle(); // A's unsubscribe is pending
+
+    store.getState().setAuth({ token: 'tok-B', user: user('b') });
+    const registering = hook.subscribePush(); // waits for A's unsubscribe
+    await settle();
+    signOut(); // B signs out during that wait
+    gate.resolve();
+
+    expect(await registering).toBe(false);
+    expect(browser.registration.pushManager.subscribe).not.toHaveBeenCalled();
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('a registration whose session does not change still completes', async () => {
+    const { hook, store, apiPost } = await load();
+    browser.ready = Promise.resolve(browser.registration);
+    store.getState().setAuth({ token: 'tok-A', user: user('a') });
+    expect(await hook.subscribePush()).toBe(true);
+    expect(apiPost).toHaveBeenCalledWith('/api/push/subscribe', { endpoint: 'https://push.example/1' });
+  });
+});

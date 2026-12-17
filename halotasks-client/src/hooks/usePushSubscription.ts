@@ -33,6 +33,14 @@ export async function registerSW(): Promise<ServiceWorkerRegistration | null> {
  */
 let pendingUnsubscribe: Promise<void> | null = null;
 
+/**
+ * The `/api/push/subscribe` request that `subscribePush` has SENT and that has not settled yet. A request already on the wire
+ * cannot be recalled, and the server applies requests in the order it receives them, so a sign-out's unsubscribe sent while it is
+ * pending could arrive FIRST and be undone by it, leaving the signed-out account the owner of the endpoint. The sign-out release
+ * therefore waits for it (inside its own bound) before it looks at the subscription or sends anything.
+ */
+let pendingSubscribePost: Promise<void> | null = null;
+
 /** True when no sign-out unsubscribe is pending, or it settled within the bound; false = it is still running (do not subscribe now). */
 async function releaseSettled(): Promise<boolean> {
   const pending = pendingUnsubscribe;
@@ -62,8 +70,15 @@ export async function subscribePush(): Promise<boolean> {
     return false;
   }
 
+  // The session this registration belongs to. Every auth transition changes it, so after each wait below "still the same session"
+  // is a comparison, not a guess. A registration that outlived its session must not complete: nothing is sent to the server for
+  // an account that has signed out (or been replaced), and the next account's own subscribePush registers the browser.
+  const generation = useAuthStore.getState().sessionGeneration;
+  const sessionEnded = () => useAuthStore.getState().sessionGeneration !== generation;
+
   try {
     const registration = await navigator.serviceWorker.ready;
+    if (sessionEnded()) return false;
 
     // Fail closed: if the previous account's unsubscribe is still running, subscribing now would hand back the subscription that
     // is about to be removed. The next dashboard visit tries again.
@@ -71,13 +86,26 @@ export async function subscribePush(): Promise<boolean> {
       console.warn('[Push] A sign-out cleanup is still running; not subscribing now.');
       return false;
     }
+    if (sessionEnded()) return false;
 
     const subscription = await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as unknown as BufferSource,
     });
+    if (sessionEnded()) return false;
 
-    await apiClient.post('/api/push/subscribe', subscription.toJSON());
+    // The request is created in the same tick as the check above. From here it is tracked until it settles (see above).
+    const posting = apiClient.post('/api/push/subscribe', subscription.toJSON());
+    const settled = posting.then(
+      () => undefined,
+      () => undefined,
+    );
+    pendingSubscribePost = settled;
+    void settled.then(() => {
+      if (pendingSubscribePost === settled) pendingSubscribePost = null;
+    });
+
+    await posting;
     return true;
   } catch (error) {
     console.warn('[Push] Subscription failed:', error);
@@ -131,6 +159,10 @@ export const SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS = 4_000;
  * (2) Already started. Once `subscription.unsubscribe()` has been called it cannot be cancelled. It is tracked in
  * `pendingUnsubscribe`, and `subscribePush` waits for it to settle (failing closed if it does not), so the next account's
  * subscribe can never be handed a subscription that the old cleanup is still removing.
+ *
+ * (3) The mirror image: a `subscribePush` of the account that is signing out. It stops at every await boundary once the session
+ * generation changed (it never sends a registration for a dead session), and a subscribe request it had already sent is waited
+ * for here before anything is looked at or sent, so the server sees subscribe, then unsubscribe, never the reverse.
  */
 export async function releasePushOnSignOut(token: string): Promise<void> {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
@@ -148,6 +180,12 @@ export async function releasePushOnSignOut(token: string): Promise<void> {
   const release = async () => {
     const registration = await navigator.serviceWorker.ready;
     if (!mayAct()) return;
+
+    // A subscribe request already sent for the session that is ending must reach the server BEFORE the unsubscribe does.
+    if (pendingSubscribePost) {
+      await pendingSubscribePost;
+      if (!mayAct()) return;
+    }
 
     const subscription = await registration.pushManager.getSubscription();
     if (!subscription || !mayAct()) {
