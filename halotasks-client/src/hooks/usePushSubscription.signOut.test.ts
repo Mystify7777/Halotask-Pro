@@ -6,8 +6,8 @@ import { useAuthStore } from '../store/authStore';
 import { SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS, releasePushOnSignOut } from './usePushSubscription';
 
 // P8a: releasing this browser's push subscription as the person signs out. It must use the token the person signed out with
-// (never whatever credential is in use later), unsubscribe at the browser whatever the server says, never throw and never run
-// past its bound.
+// (never whatever credential is in use later), release on the SERVER only (the browser subscription is shared by every tab and is
+// never removed by a sign-out), never throw and never run past its bound.
 
 const ENDPOINT = 'https://fcm.googleapis.com/fcm/send/abc';
 
@@ -57,7 +57,7 @@ describe('releasePushOnSignOut', () => {
     expect(SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS).toBeLessThanOrEqual(5_000);
   });
 
-  it('posts the endpoint with the token it was given and unsubscribes at the browser', async () => {
+  it('posts the endpoint with the token it was given and leaves the browser subscription alone', async () => {
     await releasePushOnSignOut('tok-A');
     expect(post).toHaveBeenCalledTimes(1);
     const [url, body, config] = post.mock.calls[0] as [string, unknown, Record<string, unknown>];
@@ -66,7 +66,7 @@ describe('releasePushOnSignOut', () => {
     expect(config.headers).toEqual({ Authorization: 'Bearer tok-A' });
     expect(config.baseURL).toBe(apiClient.defaults.baseURL);
     expect(config.timeout).toBe(SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);
-    expect(subscription!.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(subscription!.unsubscribe).not.toHaveBeenCalled();
   });
 
   it('does not go through the API client, whose interceptors would attach the credential in use by then', async () => {
@@ -74,16 +74,11 @@ describe('releasePushOnSignOut', () => {
     expect(apiPost).not.toHaveBeenCalled();
   });
 
-  it('still unsubscribes at the browser when the server call fails (offline sign-out), and does not throw', async () => {
+  it('does not throw when the server call fails (offline sign-out), and still leaves the browser subscription alone', async () => {
     post.mockRejectedValue(new Error('Network Error'));
     await expect(releasePushOnSignOut('tok-A')).resolves.toBeUndefined();
-    expect(subscription!.unsubscribe).toHaveBeenCalledTimes(1);
-  });
-
-  it('still calls the server when the browser unsubscribe fails, and does not throw', async () => {
-    subscription!.unsubscribe.mockRejectedValue(new Error('denied'));
-    await expect(releasePushOnSignOut('tok-A')).resolves.toBeUndefined();
     expect(post).toHaveBeenCalledTimes(1);
+    expect(subscription!.unsubscribe).not.toHaveBeenCalled();
   });
 
   it('does nothing when this browser has no subscription', async () => {
@@ -211,6 +206,6 @@ describe('releasePushOnSignOut never acts late or on another account\'s session'
     late.resolve(registrationOf(async () => subscription));
     await run;
     expect(post).toHaveBeenCalledTimes(1);
-    expect(subscription!.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(subscription!.unsubscribe).not.toHaveBeenCalled();
   });
 });

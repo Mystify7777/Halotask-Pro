@@ -27,37 +27,13 @@ export async function registerSW(): Promise<ServiceWorkerRegistration | null> {
 }
 
 /**
- * The browser-level unsubscribe a sign-out has STARTED and that has not settled yet. It cannot be cancelled, and the browser hands
- * the same subscription to whoever asks, so a `subscribe()` made while it is pending would return the very subscription that is
- * about to be removed. `subscribePush` therefore waits for it (see `releaseSettled`).
+ * Every `/api/push/subscribe` request that `subscribePush` has SENT and that has not settled yet (several calls can overlap: a
+ * remount, a second hook instance). A request already on the wire cannot be recalled, and the server applies requests in the
+ * order it receives them, so a sign-out's unsubscribe sent while any of them is pending could arrive FIRST and be undone by it,
+ * leaving the signed-out account the owner of the endpoint. The sign-out release therefore waits for ALL of them (inside its own
+ * bound) before it looks at the subscription or sends anything. Each entry removes itself when it settles, whatever the outcome.
  */
-let pendingUnsubscribe: Promise<void> | null = null;
-
-/**
- * The `/api/push/subscribe` request that `subscribePush` has SENT and that has not settled yet. A request already on the wire
- * cannot be recalled, and the server applies requests in the order it receives them, so a sign-out's unsubscribe sent while it is
- * pending could arrive FIRST and be undone by it, leaving the signed-out account the owner of the endpoint. The sign-out release
- * therefore waits for it (inside its own bound) before it looks at the subscription or sends anything.
- */
-let pendingSubscribePost: Promise<void> | null = null;
-
-/** True when no sign-out unsubscribe is pending, or it settled within the bound; false = it is still running (do not subscribe now). */
-async function releaseSettled(): Promise<boolean> {
-  const pending = pendingUnsubscribe;
-  if (!pending) return true;
-
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      pending.then(() => true),
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const pendingSubscribePosts = new Set<Promise<void>>();
 
 export async function subscribePush(): Promise<boolean> {
   if (!VAPID_PUBLIC_KEY) {
@@ -80,14 +56,6 @@ export async function subscribePush(): Promise<boolean> {
     const registration = await navigator.serviceWorker.ready;
     if (sessionEnded()) return false;
 
-    // Fail closed: if the previous account's unsubscribe is still running, subscribing now would hand back the subscription that
-    // is about to be removed. The next dashboard visit tries again.
-    if (!(await releaseSettled())) {
-      console.warn('[Push] A sign-out cleanup is still running; not subscribing now.');
-      return false;
-    }
-    if (sessionEnded()) return false;
-
     const subscription = await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as unknown as BufferSource,
@@ -96,14 +64,12 @@ export async function subscribePush(): Promise<boolean> {
 
     // The request is created in the same tick as the check above. From here it is tracked until it settles (see above).
     const posting = apiClient.post('/api/push/subscribe', subscription.toJSON());
-    const settled = posting.then(
+    const settled: Promise<void> = posting.then(
       () => undefined,
       () => undefined,
     );
-    pendingSubscribePost = settled;
-    void settled.then(() => {
-      if (pendingSubscribePost === settled) pendingSubscribePost = null;
-    });
+    pendingSubscribePosts.add(settled);
+    void settled.then(() => pendingSubscribePosts.delete(settled));
 
     await posting;
     return true;
@@ -139,30 +105,28 @@ export async function unsubscribePush(): Promise<void> {
 export const SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS = 4_000;
 
 /**
- * Best-effort release of this browser's push subscription as the person signs out (P8a), so the next account on this browser
- * is not sent the previous account's notifications. It never throws and is not awaited by sign-out.
+ * Best-effort release of this browser's push endpoint on the SERVER as the person signs out (P8a), so the next account on this
+ * browser is not sent the previous account's notifications. It never throws and is not awaited by sign-out.
  *
- * The session is already ending when the request is made, so it does NOT go through `apiClient` (whose interceptors would
- * attach whatever credential is in use by then, possibly the NEXT account's): it carries the token the person signed out
- * with, explicitly. The browser-level unsubscribe runs regardless of what the server says, so even an offline sign-out leaves a
- * dead endpoint rather than a live one.
+ * Cross-tab policy: the browser's push subscription belongs to the whole browser profile and is shared by every tab, while the
+ * auth session, this module's state and the session generation are per tab (there is no cross-tab auth sync). So sign-out NEVER
+ * removes the browser-level subscription: a tab that signs account A out must not break the subscription that another tab,
+ * signed in as B, is using, and no per-tab check could prevent that. Only the server record is released, and that call is
+ * ownership-checked on the server (`releaseIfOwner`): it removes the endpoint only if the token's account owns it, so it is safe
+ * when it runs late, twice, or while another tab's account has since taken the endpoint over (it is then a no-op). The costs are
+ * accepted and documented: an offline sign-out leaves the endpoint owned by the previous account until the next account's
+ * `subscribePush` takes it over; and a second tab of the SAME account loses its relay until it subscribes again (next mount).
  *
- * It must never outlive its moment, in two ways.
+ * The request does NOT go through `apiClient` (whose interceptors would attach whatever credential is in use by then, possibly
+ * the NEXT account's): it carries the token the person signed out with, explicitly.
  *
- * (1) Late start. The bound below stops the WAIT, not the work: a `serviceWorker.ready` or `getSubscription()` that settles late
- * would otherwise resume after another account has signed in, subscribed and even signed out again (the browser hands the same
- * subscription to whoever asks). So every side effect is guarded immediately before it, with no await in between: nothing
- * happens once the bound has passed, and nothing happens unless the auth session generation is still the one that existed when
- * this was called. The generation changes on EVERY auth transition (sign-in, sign-out), so "B signed in and out meanwhile" is
- * detected, which "nobody is signed in" would not. It must therefore be called AFTER the session has ended (signOut does).
- *
- * (2) Already started. Once `subscription.unsubscribe()` has been called it cannot be cancelled. It is tracked in
- * `pendingUnsubscribe`, and `subscribePush` waits for it to settle (failing closed if it does not), so the next account's
- * subscribe can never be handed a subscription that the old cleanup is still removing.
- *
- * (3) The mirror image: a `subscribePush` of the account that is signing out. It stops at every await boundary once the session
- * generation changed (it never sends a registration for a dead session), and a subscribe request it had already sent is waited
- * for here before anything is looked at or sent, so the server sees subscribe, then unsubscribe, never the reverse.
+ * It must never outlive its moment. (1) Late start: the bound stops the WAIT, not the work, so every step is guarded
+ * immediately before it, with no await in between: nothing happens once the bound has passed, and nothing happens unless the
+ * auth session generation is still the one that existed when this was called (it changes on EVERY auth transition, so "B signed
+ * in and out meanwhile" is detected, which "nobody is signed in" would not). It must be called AFTER the session has ended
+ * (signOut does). (2) A `subscribePush` of the account that is signing out stops at every await boundary once the generation
+ * changed (it never sends a registration for a dead session), and every subscribe request it had already sent is waited for
+ * here before anything is looked at or sent, so the server sees subscribe, then unsubscribe, never the reverse.
  */
 export async function releasePushOnSignOut(token: string): Promise<void> {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
@@ -181,9 +145,10 @@ export async function releasePushOnSignOut(token: string): Promise<void> {
     const registration = await navigator.serviceWorker.ready;
     if (!mayAct()) return;
 
-    // A subscribe request already sent for the session that is ending must reach the server BEFORE the unsubscribe does.
-    if (pendingSubscribePost) {
-      await pendingSubscribePost;
+    // Subscribe requests already sent for the session that is ending must reach the server BEFORE the unsubscribe does. New ones
+    // cannot start (the session generation changed), but the set is re-read until it is empty in case one was added meanwhile.
+    while (pendingSubscribePosts.size > 0) {
+      await Promise.all([...pendingSubscribePosts]);
       if (!mayAct()) return;
     }
 
@@ -192,25 +157,16 @@ export async function releasePushOnSignOut(token: string): Promise<void> {
       return;
     }
 
-    // Both calls start right here, in the same tick as the check above. The browser-level one is tracked until it settles.
-    const started = Promise.allSettled([
-      axios.post(
-        '/api/push/unsubscribe',
-        { endpoint: subscription.endpoint },
-        {
-          baseURL: apiClient.defaults.baseURL,
-          timeout: SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS,
-          headers: { Authorization: `Bearer ${token}` },
-        },
-      ),
-      subscription.unsubscribe(),
-    ]);
-    const tracked = started.then(() => undefined);
-    pendingUnsubscribe = tracked;
-    void tracked.then(() => {
-      if (pendingUnsubscribe === tracked) pendingUnsubscribe = null;
-    });
-    await started;
+    // Server release only (see the cross-tab policy above); the browser subscription is deliberately left alone.
+    await axios.post(
+      '/api/push/unsubscribe',
+      { endpoint: subscription.endpoint },
+      {
+        baseURL: apiClient.defaults.baseURL,
+        timeout: SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS,
+        headers: { Authorization: `Bearer ${token}` },
+      },
+    );
   };
 
   try {

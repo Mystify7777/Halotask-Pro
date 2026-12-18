@@ -1,9 +1,10 @@
 import axios from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// P8a: the sign-out cleanup against a browser that behaves like a real one: it hands the SAME subscription to whoever asks, and an
-// unsubscribe that has started cannot be cancelled. Every scenario here would remove the next account's subscription if the
-// cleanup acted on a stale session or if the next account's subscribe raced a pending unsubscribe.
+// P8a: the sign-out cleanup against a browser that behaves like a real one: it hands the SAME subscription to whoever asks, in
+// every tab. Every scenario here would damage the next account's (or another tab's) registration if the cleanup acted on a
+// stale session, raced a registration still on the wire, or removed the browser-level subscription. Sign-out releases the
+// endpoint on the SERVER only; the browser subscription is never removed by it.
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void };
 const deferred = <T,>(): Deferred<T> => {
@@ -20,8 +21,6 @@ class FakeBrowser {
   current: Sub | null = null;
   created = 0;
   log: string[] = [];
-  /** When set, the next unsubscribe() waits for it (the browser call is "pending"). */
-  unsubscribeGate: Deferred<void> | null = null;
   ready: Promise<unknown> = Promise.resolve(undefined);
   registration = {
     pushManager: {
@@ -43,10 +42,7 @@ class FakeBrowser {
       endpoint,
       toJSON: () => ({ endpoint }),
       unsubscribe: vi.fn(async () => {
-        const gate = this.unsubscribeGate;
-        this.unsubscribeGate = null;
         this.log.push(`unsubscribe-start ${id}`);
-        if (gate) await gate.promise;
         if (this.current === sub) this.current = null;
         this.log.push(`unsubscribe-done ${id}`);
         return true;
@@ -169,94 +165,88 @@ describe('a later sign-in/sign-out cycle cannot be mistaken for "nobody is signe
     await settle();
 
     expect(post).toHaveBeenCalledTimes(1);
-    expect(browser.current).toBeNull();
+    expect(browser.current?.id).toBe(1); // released on the server; the browser subscription is not ours to remove
   });
 });
 
-describe('an unsubscribe that has already started cannot be handed to the next account', () => {
-  it('A\'s browser unsubscribe is pending while B signs in and subscribes: B waits, then gets a NEW subscription that survives', async () => {
+describe('sign-out never removes the browser-level subscription (it is shared by every tab)', () => {
+  it('A signs out, then B subscribes at once: B gets the shared subscription, registers it, and nothing removes it afterwards', async () => {
     const { hook, store, signOut, apiPost } = await load();
-    vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
-    browser.current = browser.makeSub(); // subscription 1, A's browser
-    browser.ready = Promise.resolve(browser.registration);
-    const gate = deferred<void>();
-    browser.unsubscribeGate = gate;
-
-    store.getState().setAuth({ token: 'tok-A', user: user('a') });
-    signOut();
-    await settle();
-    expect(browser.log).toEqual(['unsubscribe-start 1']); // started, not settled
-
-    store.getState().setAuth({ token: 'tok-B', user: user('b') });
-    const subscribing = hook.subscribePush();
-    await settle();
-    expect(browser.registration.pushManager.subscribe).not.toHaveBeenCalled(); // B waits instead of being handed subscription 1
-
-    gate.resolve();
-    expect(await subscribing).toBe(true);
-
-    expect(browser.log).toEqual(['unsubscribe-start 1', 'unsubscribe-done 1', 'subscribe -> 2']);
-    expect(browser.current?.id).toBe(2);
-    expect(apiPost).toHaveBeenCalledWith('/api/push/subscribe', { endpoint: 'https://push.example/2' });
-    await settle();
-    expect(browser.current?.id).toBe(2); // nothing removes it afterwards
-  });
-
-  it('the bound expires while the browser unsubscribe is still pending: B is not handed that subscription, and subscribes once it settles', async () => {
-    const { hook, store, signOut, apiPost } = await load();
-    vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     browser.current = browser.makeSub();
     browser.ready = Promise.resolve(browser.registration);
-    const gate = deferred<void>();
-    browser.unsubscribeGate = gate;
 
     store.getState().setAuth({ token: 'tok-A', user: user('a') });
     signOut();
-    await settle();
     store.getState().setAuth({ token: 'tok-B', user: user('b') });
-
-    const first = hook.subscribePush();
-    await vi.advanceTimersByTimeAsync(hook.SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);
-    expect(await first).toBe(false); // gave up: the unsubscribe is still running
-    expect(browser.registration.pushManager.subscribe).not.toHaveBeenCalled();
-    expect(apiPost).not.toHaveBeenCalled();
-    expect(browser.current?.id).toBe(1); // untouched, and never reported to the server for B
-
-    gate.resolve();
+    expect(await hook.subscribePush()).toBe(true); // never held back by A's cleanup
     await settle();
-    expect(browser.current).toBeNull();
+    await settle();
 
-    expect(await hook.subscribePush()).toBe(true); // the next attempt (next dashboard visit) works
-    expect(browser.current?.id).toBe(2);
-    expect(apiPost).toHaveBeenCalledWith('/api/push/subscribe', { endpoint: 'https://push.example/2' });
+    expect(browser.current?.id).toBe(1);
+    expect(browser.current?.unsubscribe).not.toHaveBeenCalled();
+    expect(apiPost).toHaveBeenCalledWith('/api/push/subscribe', { endpoint: 'https://push.example/1' });
+    expect(unsubscribePost).not.toHaveBeenCalled(); // A's late release saw a newer session and did nothing
   });
 
-  it('with nothing pending, subscribePush does not wait', async () => {
-    const { hook, store, apiPost } = await load();
+  it('TWO TABS, one shared subscription: tab 1 signs out A while tab 2 is signed in as B: tab 2\'s subscription and session are intact', async () => {
+    browser.current = browser.makeSub();
     browser.ready = Promise.resolve(browser.registration);
-    store.getState().setAuth({ token: 'tok-B', user: user('b') });
-    expect(await hook.subscribePush()).toBe(true);
+    const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+
+    const tab1 = await load();
+    const tab2 = await load(); // a second module graph = a second tab: its own store, its own state
+    tab1.store.getState().setAuth({ token: 'tok-A', user: user('a') });
+    tab2.store.getState().setAuth({ token: 'tok-B', user: user('b') });
+    expect(await tab2.hook.subscribePush()).toBe(true);
+
+    tab1.signOut();
+    await settle();
+    await settle();
+
+    // Only A's server release was sent, with A's token; B's tab keeps its session and the one browser subscription.
+    expect(unsubscribePost).toHaveBeenCalledTimes(1);
+    expect(unsubscribePost.mock.calls[0][2]).toMatchObject({ headers: { Authorization: 'Bearer tok-A' } });
+    expect(browser.current?.id).toBe(1);
+    expect(browser.current?.unsubscribe).not.toHaveBeenCalled();
     expect(browser.log).toEqual(['subscribe -> 1']);
-    expect(apiPost).toHaveBeenCalledTimes(1);
+    expect(tab2.store.getState().token).toBe('tok-B');
+    expect(tab2.apiPost).toHaveBeenCalledTimes(1);
   });
 
-  it('once the old unsubscribe has settled, a later subscribePush is not held back', async () => {
-    const { hook, store, signOut } = await load();
-    vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+  it('TWO TABS: the other tab signing out after the first one changes nothing about the shared subscription either', async () => {
     browser.current = browser.makeSub();
     browser.ready = Promise.resolve(browser.registration);
+    const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    const tab1 = await load();
+    const tab2 = await load();
+    tab1.store.getState().setAuth({ token: 'tok-A', user: user('a') });
+    tab2.store.getState().setAuth({ token: 'tok-A', user: user('a') }); // the same account open in both tabs
+
+    tab1.signOut();
+    tab2.signOut();
+    await settle();
+    await settle();
+
+    expect(unsubscribePost).toHaveBeenCalledTimes(2); // idempotent on the server
+    expect(browser.current?.id).toBe(1);
+    expect(browser.current?.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('the bound expires while getSubscription() is pending: nothing is sent later', async () => {
+    const { hook, store, signOut } = await load();
+    const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    browser.ready = Promise.resolve(browser.registration);
+    const late = deferred<Sub | null>();
+    browser.registration.pushManager.getSubscription.mockImplementation(() => late.promise);
 
     store.getState().setAuth({ token: 'tok-A', user: user('a') });
     signOut();
+    await vi.advanceTimersByTimeAsync(hook.SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);
+    late.resolve(browser.makeSub());
     await settle();
-    await settle();
-    expect(browser.log).toEqual(['unsubscribe-start 1', 'unsubscribe-done 1']);
 
-    store.getState().setAuth({ token: 'tok-B', user: user('b') });
-    const started = Date.now();
-    expect(await hook.subscribePush()).toBe(true);
-    expect(Date.now() - started).toBeLessThan(hook.SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);
-    expect(browser.current?.id).toBe(2);
+    expect(unsubscribePost).not.toHaveBeenCalled();
   });
 });
 
@@ -340,7 +330,6 @@ describe('a registration that is in flight when its account signs out', () => {
     await settle();
     await settle();
     expect(order).toEqual(['subscribe-sent']); // the release is holding back
-    expect(browser.log).toEqual(['subscribe -> 1']); // and has not touched the subscription
 
     subscribeAnswer.resolve();
     await registering;
@@ -348,7 +337,7 @@ describe('a registration that is in flight when its account signs out', () => {
     await settle();
 
     expect(order).toEqual(['subscribe-sent', 'subscribe-answered', 'unsubscribe-sent']);
-    expect(browser.current).toBeNull(); // the endpoint the server now holds for A was released and removed
+    expect(browser.current?.id).toBe(1); // the browser subscription stays; the server record A held was released
   });
 
   it('the release waits for a subscribe request only inside its bound: after it, nothing is sent even when the request finally settles', async () => {
@@ -377,57 +366,111 @@ describe('a registration that is in flight when its account signs out', () => {
     expect(browser.current?.id).toBe(1); // left for the next account's subscribePush, which takes the endpoint over server-side
   });
 
-  it('signing out while waiting for a pending unsubscribe: it stops at once, without waiting out the bound and without subscribing', async () => {
-    const { hook, store, signOut } = await load();
-    vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
-    browser.current = browser.makeSub();
+  it('TWO overlapping registrations: the release waits for BOTH, even when the second one is answered first', async () => {
+    const { hook, store, signOut, apiPost } = await load();
+    const order: string[] = [];
+    const answers = [deferred<void>(), deferred<void>()];
+    let n = 0;
+    apiPost.mockImplementation((async () => {
+      const i = n++;
+      order.push(`subscribe-${i + 1}-sent`);
+      await answers[i].promise;
+      order.push(`subscribe-${i + 1}-answered`);
+      return { data: { ok: true } };
+    }) as never);
+    vi.spyOn(axios, 'post').mockImplementation((async () => {
+      order.push('unsubscribe-sent');
+      return { data: {} };
+    }) as never);
     browser.ready = Promise.resolve(browser.registration);
-    const gate = deferred<void>();
-    browser.unsubscribeGate = gate;
 
     store.getState().setAuth({ token: 'tok-A', user: user('a') });
-    signOut(); // A's browser unsubscribe is now pending
+    const first = hook.subscribePush();
+    const second = hook.subscribePush();
+    await settle();
+    expect(order).toEqual(['subscribe-1-sent', 'subscribe-2-sent']);
+
+    signOut();
+    answers[1].resolve(); // the SECOND request is answered first
+    await settle();
+    await settle();
+    expect(order).not.toContain('unsubscribe-sent'); // the first is still on the wire: still holding back
+
+    answers[0].resolve();
+    await Promise.all([first, second]);
+    await settle();
     await settle();
 
-    const lateReady = deferred<unknown>();
-    browser.ready = lateReady.promise;
-    store.getState().setAuth({ token: 'tok-B', user: user('b') });
-    const registering = hook.subscribePush(); // B starts registering, waits for the service worker
-    await settle();
-    signOut(); // B signs out while still waiting for ready
-    lateReady.resolve(browser.registration);
-
-    let settled = false;
-    void registering.then(() => {
-      settled = true;
-    });
-    await settle();
-    expect(settled).toBe(true); // stopped without any timer firing: it did not wait out the bound for the pending unsubscribe
-    expect(await registering).toBe(false);
-    gate.resolve();
+    expect(order).toEqual([
+      'subscribe-1-sent',
+      'subscribe-2-sent',
+      'subscribe-2-answered',
+      'subscribe-1-answered',
+      'unsubscribe-sent',
+    ]);
   });
 
-  it('signing out while waiting for a pending unsubscribe to settle: nothing is subscribed once it does', async () => {
+  it('TWO overlapping registrations answered in sending order: the release still waits for the SECOND', async () => {
     const { hook, store, signOut, apiPost } = await load();
-    vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
-    browser.current = browser.makeSub();
+    const order: string[] = [];
+    const answers = [deferred<void>(), deferred<void>()];
+    let n = 0;
+    apiPost.mockImplementation((async () => {
+      const i = n++;
+      await answers[i].promise;
+      order.push(`subscribe-${i + 1}-answered`);
+      return { data: { ok: true } };
+    }) as never);
+    vi.spyOn(axios, 'post').mockImplementation((async () => {
+      order.push('unsubscribe-sent');
+      return { data: {} };
+    }) as never);
     browser.ready = Promise.resolve(browser.registration);
-    const gate = deferred<void>();
-    browser.unsubscribeGate = gate;
 
     store.getState().setAuth({ token: 'tok-A', user: user('a') });
-    signOut();
-    await settle(); // A's unsubscribe is pending
-
-    store.getState().setAuth({ token: 'tok-B', user: user('b') });
-    const registering = hook.subscribePush(); // waits for A's unsubscribe
+    const first = hook.subscribePush();
+    const second = hook.subscribePush();
     await settle();
-    signOut(); // B signs out during that wait
-    gate.resolve();
+    signOut();
+    answers[0].resolve(); // the first is answered; the second is still on the wire
+    await settle();
+    await settle();
+    expect(order).toEqual(['subscribe-1-answered']);
 
-    expect(await registering).toBe(false);
-    expect(browser.registration.pushManager.subscribe).not.toHaveBeenCalled();
-    expect(apiPost).not.toHaveBeenCalled();
+    answers[1].resolve();
+    await Promise.all([first, second]);
+    await settle();
+    await settle();
+    expect(order).toEqual(['subscribe-1-answered', 'subscribe-2-answered', 'unsubscribe-sent']);
+  });
+
+  it('a registration that FAILS is still removed from the tracked set: the release is not held back by it', async () => {
+    const { hook, store, signOut, apiPost } = await load();
+    const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    apiPost.mockRejectedValue(new Error('500'));
+    browser.ready = Promise.resolve(browser.registration);
+
+    store.getState().setAuth({ token: 'tok-A', user: user('a') });
+    expect(await hook.subscribePush()).toBe(false);
+    signOut();
+    await settle();
+    await settle();
+
+    expect(unsubscribePost).toHaveBeenCalledTimes(1);
+  });
+
+  it('a request that settles long before sign-out is not waited for', async () => {
+    const { hook, store, signOut } = await load();
+    const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+    browser.ready = Promise.resolve(browser.registration);
+    store.getState().setAuth({ token: 'tok-A', user: user('a') });
+    expect(await hook.subscribePush()).toBe(true);
+    await settle();
+
+    signOut();
+    await settle();
+    await settle();
+    expect(unsubscribePost).toHaveBeenCalledTimes(1);
   });
 
   it('a registration whose session does not change still completes', async () => {
