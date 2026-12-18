@@ -71,6 +71,12 @@ const stranded = async () => {
   spy.mockRestore();
   return { projectId };
 };
+// Every timestamp here is relative to NOW, never a fixed calendar date: the activity collection has a TTL index (180 days), and
+// MongoDB's TTL monitor really deletes expired rows during the test. Fixed dates in early 2026 became "older than 180 days" as the
+// calendar moved on, and the rows vanished mid-test at random (one run per minute of the monitor).
+const DAY = 24 * 60 * 60 * 1000;
+const RECENT = () => Date.now() - DAY;
+
 const entry = (projectId: string, i: number, at: Date, eventId = `${'0'.repeat(24 - String(i).length)}${i}`) => ({
   eventId, projectId: new mongoose.Types.ObjectId(projectId), type: 'task.edited', at, actorId: new mongoose.Types.ObjectId(), actorName: '',
 });
@@ -163,7 +169,7 @@ describe('real MongoDB: the per-project cap', () => {
   it('keeps exactly the newest ACTIVITY_MAX_PER_PROJECT entries and deletes only the excess, in that project only', async () => {
     const a = new mongoose.Types.ObjectId().toHexString();
     const b = new mongoose.Types.ObjectId().toHexString();
-    const start = Date.UTC(2026, 0, 1);
+    const start = RECENT();
     const rows = Array.from({ length: ACTIVITY_MAX_PER_PROJECT + 3 }, (_v, i) => entry(a, i, new Date(start + i * 1000), `a${String(i).padStart(23, '0')}`));
     const others = Array.from({ length: 10 }, (_v, i) => entry(b, i, new Date(start - 1_000_000 + i * 1000), `b${String(i).padStart(23, '0')}`));
     await ProjectActivity.collection.insertMany([...rows, ...others]);
@@ -178,7 +184,7 @@ describe('real MongoDB: the per-project cap', () => {
 
   it('entries with the same time: the cut is by eventId and never exceeds the excess', async () => {
     const a = new mongoose.Types.ObjectId().toHexString();
-    const at = new Date(Date.UTC(2026, 0, 1));
+    const at = new Date(RECENT());
     await ProjectActivity.collection.insertMany(Array.from({ length: ACTIVITY_MAX_PER_PROJECT + 2 }, (_v, i) => entry(a, i, at, `t${String(i).padStart(23, '0')}`)));
     expect((await sweepActivity()).trimmed).toBe(2);
     const ids = (await ProjectActivity.find({ projectId: a }).lean()).map((row) => row.eventId).sort();
@@ -188,9 +194,10 @@ describe('real MongoDB: the per-project cap', () => {
 
   it('the group that finds over-cap projects counts a project at the cap as fine', async () => {
     const a = new mongoose.Types.ObjectId().toHexString();
-    await ProjectActivity.collection.insertMany(Array.from({ length: ACTIVITY_MAX_PER_PROJECT }, (_v, i) => entry(a, i, new Date(Date.UTC(2026, 0, 1) + i), `c${String(i).padStart(23, '0')}`)));
+    const base = RECENT();
+    await ProjectActivity.collection.insertMany(Array.from({ length: ACTIVITY_MAX_PER_PROJECT }, (_v, i) => entry(a, i, new Date(base + i), `c${String(i).padStart(23, '0')}`)));
     expect(await activityStore.overLimit(ACTIVITY_MAX_PER_PROJECT, 25)).toEqual([]);
-    await ProjectActivity.collection.insertOne(entry(a, ACTIVITY_MAX_PER_PROJECT, new Date(Date.UTC(2026, 6, 1)), `c${String(ACTIVITY_MAX_PER_PROJECT).padStart(23, '0')}`));
+    await ProjectActivity.collection.insertOne(entry(a, ACTIVITY_MAX_PER_PROJECT, new Date(base + 60 * 60 * 1000), `c${String(ACTIVITY_MAX_PER_PROJECT).padStart(23, '0')}`));
     expect(await activityStore.overLimit(ACTIVITY_MAX_PER_PROJECT, 25)).toEqual([a]);
   }, 60_000);
 });
