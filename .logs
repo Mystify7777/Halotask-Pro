@@ -17,6 +17,20 @@
   ],
   "entries": [
     {
+      "date": "2026-12-18",
+      "category": "Feature",
+      "title": "Project assignment push notifications, server slice (P8b)",
+      "description": "Server side of assignment notifications (client settings and click-through are P8c; email is P8d, not built). A ProjectNotification ledger holds one row per (recipient, task.assigned event, channel push), unique; states pending, claimed (2 min lease), sent, failed, unknown, skipped are all terminal and nothing is retried, so a notification can be lost but never delivered twice. Rows are materialized from durable task.assigned ProjectActivity rows of the last 6 h (new typeAt index on type, at, _id), by a detached trigger after the assignment write, both sweeps and startup. After the claim a recheck requires: assignment active, not done and assignedEventId matching (new field), task open, project active, recipient a current member and not the actor, and the new User.projectNotifications.push preference (default off, GET/PUT /api/me/notifications). Delivery uses only endpoints the recipient owns (P8a), a 30/hour fixed-bucket cap (NotificationCounter), per-endpoint outcome classification (201/202 accepted, 404/410 gone and pruned, 401/403 rejected, all else ambiguous) and a size-checked payload. No-op without VAPID keys. Tests: pushOutcome, projectNotifications, pushDelivery, preference routes, incarnation, models, plus a real-MongoDB suite (CI-gated). Known limits: not run against real push services or devices; real-MongoDB tests could not run locally; fixed hourly bucket; legacy endpoints must re-subscribe; detached trigger not durable (sweep covers it). P6 files unchanged.",
+      "files": [
+        "docs/context.md",
+        "halotasks-server/src/services/projectNotifications.ts",
+        "halotasks-server/src/services/pushDelivery.ts",
+        "halotasks-server/src/models/ProjectNotification.model.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-17",
       "category": "Security",
       "title": "Push sign-out: all outstanding registrations, and cross-tab policy (P8a fix 4)",
@@ -2971,5 +2985,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-18T03:10:06.555Z"
+  "lastUpdated": "2026-12-18T12:06:54.079Z"
 }

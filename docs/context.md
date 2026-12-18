@@ -2468,3 +2468,22 @@ HaloTaskPro is not just a task list. It is designed around:
 - secure authentication and recovery
 
 The project should continue to optimize for execution, not just task storage.
+
+## Project Notifications, P8b (server slice)
+
+Assignment push notifications for Team/Projects. Server only; the client settings screen and the service-worker click-through are P8c. Email is NOT built (P8d: no verified email ownership).
+
+Flow:
+- Source of truth is the durable `task.assigned` `ProjectActivity` row (written with the assignment, carries `eventId`). The assignment row stores `assignedEventId`; a later reassignment changes it, which cancels older pending notifications.
+- `materialize` pages `task.assigned` rows from the last 6 h (newest first, 200/page, 2000/run, deadline) and upserts one `ProjectNotification` per (recipient, eventId, channel `push`). Unique index; duplicate-key is tolerated. Self-assignment produces no row.
+- `deliver` claims a pending row (conditional `pending -> claimed`, 2 min lease), rechecks, reserves from the hourly counter, sends, settles only while still `claimed`.
+- Recheck: assignment active and not done with matching `assignedEventId`; task open; project active; recipient a current member and not the actor; `User.projectNotifications.push === true` (absent = off). Subscriptions come from P8a ownership (`ownedSubscriptions`); none means `skipped/no_endpoint`.
+- Cap: 30 pushes per user per fixed hourly bucket (`NotificationCounter`, conditional `$inc`, no upsert race).
+- Triggers: detached call after the assignment insert/revive (setImmediate, never awaited, errors swallowed), the activity sweep (`runNotificationPass` after `sweepActivity`; response body unchanged), and startup. The pass is a no-op without VAPID keys.
+- Preference: `GET/PUT /api/me/notifications` `{push:boolean}`, default off, `no-store`.
+
+States: pending, claimed, sent, failed, unknown, skipped. All settled states are terminal; nothing is retried. Expired lease -> `unknown/lease_expired`; pending older than 6 h -> `skipped/expired`; lookup error -> `skipped/lookup_failed`; send machinery throw -> `unknown/send_error`. Push outcomes: 201/202 accepted; 404/410 gone (subscription pruned, `failed/all_gone`); 401/403 `failed/rejected`; everything else ambiguous -> `unknown`. Any accepted endpoint makes the row `sent`.
+
+Guarantee: a notification may be lost (crash after claim, ambiguous response) but is never delivered twice to the same user for the same event.
+
+Limits: 6 h window; fixed (not sliding) hourly bucket; endpoints registered before P8a must re-subscribe; the detached trigger is not durable (the sweep covers it); the `typeAt` index is `(type, at, _id)` so page boundaries are exact; payload sets `renotify:true` for P8c's service worker.

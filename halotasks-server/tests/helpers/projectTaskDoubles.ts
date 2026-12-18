@@ -364,8 +364,8 @@ export function addTask(projectId: string, createdBy: string, extra: Row = {}): 
 // -- TaskAssignment (P5b) ---------------------------------------------------------------------------------------------
 
 const ASSIGNMENT_KEYS = ['_id', 'projectId', 'taskId', 'userId', 'status', 'removedAt'];
-const ASSIGNMENT_CREATE_KEYS = ['_id', 'projectId', 'taskId', 'userId', 'assignedBy', 'status', 'rev', 'outbox'];
-const ASSIGNMENT_SET_KEYS = ['status', 'doneAt', 'removedAt', 'assignedBy'];
+const ASSIGNMENT_CREATE_KEYS = ['_id', 'projectId', 'taskId', 'userId', 'assignedBy', 'status', 'rev', 'outbox', 'assignedEventId'];
+const ASSIGNMENT_SET_KEYS = ['status', 'doneAt', 'removedAt', 'assignedBy', 'assignedEventId'];
 
 export const TaskAssignmentDouble = {
   create: async (input: Row) => {

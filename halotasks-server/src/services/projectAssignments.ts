@@ -7,6 +7,7 @@ import { activeAssigneeIds, activeMemberIds, findAssignment } from './projectAss
 import { OBJECT_ID, TASK_BUSY, taskEvent, TASK_NOT_FOUND, guarded, isTaskId, readTask, reply, viewOf, type Row, type ServiceResult, type TaskContext } from './projectTasks';
 import { insertAssignment, writeAssignment } from './projectTaskWrites';
 import type { ActivityInput } from '../utils/projectActivityEvents';
+import { scheduleAssignmentNotification } from './projectNotifications';
 
 // Assignments of a project task (P5b, D5, Q8). Target-state operations: PUT states "this user is assigned", DELETE "this user is
 // not assigned", PATCH "this assignment has this status". Repeating one changes nothing, so none needs a mutation id, and a
@@ -64,6 +65,8 @@ export const assignUser = (ctx: TaskContext, taskId: unknown, userId: unknown): 
       if (!existing) {
         try {
           await insertAssignment({ _id: new mongoose.Types.ObjectId(), projectId: ctx.projectId, taskId, userId: target, assignedBy: ctx.userId }, assignmentEvent(ctx, 'task.assigned', taskId, target, task.title));
+          // After the commit and the inline drain; detached, never awaited, never throws (P8b).
+          scheduleAssignmentNotification({ projectId: ctx.projectId, taskId, targetUserId: target });
           return answer(ctx, taskId);
         } catch (error) {
           // another request added the same assignee first: read again, it is assigned now
@@ -80,7 +83,10 @@ export const assignUser = (ctx: TaskContext, taskId: unknown, userId: unknown): 
         unset: { removedAt: 1, doneAt: 1 },
         activity: assignmentEvent(ctx, 'task.assigned', taskId, target, task.title),
       });
-      if (revived) return answer(ctx, taskId);
+      if (revived) {
+        scheduleAssignmentNotification({ projectId: ctx.projectId, taskId, targetUserId: target });
+        return answer(ctx, taskId);
+      }
       // a miss: another request revived it first, so it is assigned now (the read at the top says so)
     }
     return reply(503, { message: BUSY_MESSAGE, code: TASK_BUSY });

@@ -55,6 +55,9 @@ export const projectInviteLimiter = createRateLimiter([
   { ...RATE_LIMITS.projectInviteRecipient, key: userAndEmailKey },
 ]);
 
+// Mounted AFTER requireAuth so the user id is available (P8b).
+export const notificationPrefsLimiter = createRateLimiter([{ ...RATE_LIMITS.notificationPrefsUser, key: userKey }]);
+
 // Mounted AFTER requireAuth (P3).
 export const invitationAcceptLimiter = createRateLimiter([
   { ...RATE_LIMITS.invitationAcceptUser, key: userKey },

@@ -32,6 +32,10 @@ activitySchema.index({ eventId: 1 }, { unique: true });
 // The feed of one project, newest first (read by GET /activity, P6d).
 activitySchema.index({ projectId: 1, at: -1, eventId: -1 });
 
+// Assignment notifications (P8b) find recent `task.assigned` entries by type and time, newest first (the `_id` tie-break makes a page
+// boundary exact). Without it the materializer would scan the whole feed.
+activitySchema.index({ type: 1, at: -1, _id: -1 }, { name: 'typeAt' });
+
 // Retention (P6c, D13): MongoDB's TTL monitor removes entries older than ACTIVITY_RETENTION_DAYS. The per-project count cap is the
 // sweeper's own delete (activityStore.trim in services/projectActivityOutbox.ts, a native deleteMany: the one delete path in code).
 activitySchema.index({ at: 1 }, { expireAfterSeconds: ACTIVITY_RETENTION_DAYS * 24 * 60 * 60 });

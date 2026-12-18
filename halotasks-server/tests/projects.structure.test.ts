@@ -17,10 +17,12 @@ const OTHER = '665f1c2e9b1e8a00000000b2';
 
 const PROJECT_FILES = [
   'config/projectLimits.ts',
+  'config/projectNotifications.ts',
   'controllers/activitySweep.controller.ts',
   'controllers/project.controller.ts',
   'controllers/projectActivity.controller.ts',
   'controllers/projectMembership.controller.ts',
+  'controllers/projectNotificationPrefs.controller.ts',
   'controllers/projectAssignment.controller.ts',
   'controllers/projectTask.controller.ts',
   'controllers/myWork.controller.ts',
@@ -29,6 +31,8 @@ const PROJECT_FILES = [
   'models/outboxEvent.schema.ts',
   'models/ProjectInvite.model.ts',
   'models/Project.model.ts',
+  'models/ProjectNotification.model.ts',
+  'models/NotificationCounter.model.ts',
   'models/ProjectMember.model.ts',
   'models/ProjectTask.model.ts',
   'models/TaskAssignment.model.ts',
@@ -39,6 +43,7 @@ const PROJECT_FILES = [
   'services/myWork.ts',
   'services/projectInvites.ts',
   'services/projectMembership.ts',
+  'services/projectNotifications.ts',
   'services/projects.ts',
   'services/projectAssignmentReads.ts',
   'services/projectAssignments.ts',
@@ -50,6 +55,7 @@ const PROJECT_FILES = [
   'utils/myWork.ts',
   'utils/projectActivityEvents.ts',
   'utils/projectActivityTypes.ts',
+  'utils/projectNotificationValidators.ts',
   'utils/projectPermissions.ts',
   'utils/projectValidators.ts',
   'utils/projectAssignmentValidators.ts',
@@ -74,8 +80,10 @@ const baseName = (target: string) => target.replace(/\.js$/, '').split('/').pop(
 
 describe('personal / project boundary', () => {
   it.each(PROJECT_FILES)('%s imports no personal task, history, Growth, reminder or push code', (file) => {
-    // One exception (D11): invitations are delivered by the shared e-mail service, from the invitation service only.
-    const allowed = file === 'services/projectInvites.ts' ? ['./emailService'] : [];
+    // Two exceptions, each named by file and import: invitations are delivered by the shared e-mail service, from the invitation
+    // service only (D11); assignment notifications are sent through the push delivery service and its outcome table, from the
+    // notification service only (P8b, Q7).
+    const allowed = file === 'services/projectInvites.ts' ? ['./emailService'] : file === 'services/projectNotifications.ts' ? ['./pushDelivery', '../utils/pushOutcome'] : [];
     const imports = importsOf(path.join(src, file)).filter((target) => !isProjectTaskModule(target));
     expect(imports.filter((target) => PERSONAL_BANNED.test(target) && !allowed.includes(target))).toEqual([]);
   });
@@ -281,9 +289,9 @@ const callText = (text: string, from: number) => {
 describe('TaskAssignment schema (D5, Q8, R2)', () => {
   const declared = TaskAssignment.schema.indexes();
 
-  it('has exactly these fields; the row names the assignee in `userId` and carries no activity, notification or task data', () => {
+  it('has exactly these fields; the row names the assignee in `userId`, records which event made it assigned, and carries no activity text or task data', () => {
     expect(Object.keys(TaskAssignment.schema.paths).sort()).toEqual([
-      '__v', '_id', 'assignedBy', 'createdAt', 'doneAt', 'outbox', 'projectId', 'removedAt', 'rev', 'status', 'taskId', 'updatedAt', 'userId',
+      '__v', '_id', 'assignedBy', 'assignedEventId', 'createdAt', 'doneAt', 'outbox', 'projectId', 'removedAt', 'rev', 'status', 'taskId', 'updatedAt', 'userId',
     ]);
   });
 
@@ -339,10 +347,19 @@ describe('one write module covers assignments too (Q13, R2)', () => {
     expect(text).toMatch(/writeAssignment/);
   });
 
-  it('the assignment files hold no notification, Growth or completion code (P8 adds notifications)', () => {
-    for (const file of PROJECT_FILES.filter((f) => /Assignment/.test(f))) {
+  it('the assignment files hold no notification, Growth or completion code, except the one named, detached trigger in the assignment service (P8b)', () => {
+    for (const file of PROJECT_FILES.filter((f) => /Assignment/.test(f) && f !== 'services/projectAssignments.ts')) {
       expect([file, /notif|award|growth|CompletionRecord|DayHistory/i.test(code(file))]).toEqual([file, false]);
     }
+    const service = code('services/projectAssignments.ts');
+    expect(/award|growth|CompletionRecord|DayHistory/i.test(service)).toBe(false);
+    // exactly: the import, and one call after each of the two successful writes (insert, revive); nothing else mentions notifications
+    expect(service.split('\n').filter((line) => /notif/i.test(line)).map((line) => line.trim())).toEqual([
+      "import { scheduleAssignmentNotification } from './projectNotifications';",
+      'scheduleAssignmentNotification({ projectId: ctx.projectId, taskId, targetUserId: target });',
+      'scheduleAssignmentNotification({ projectId: ctx.projectId, taskId, targetUserId: target });',
+    ]);
+    expect(service).not.toMatch(/await\s+scheduleAssignmentNotification/);
   });
 
   it('the assignment routes ask for the right actions: task.assign to add or remove, assignment.update-own to change a status', () => {
@@ -438,7 +455,7 @@ describe('activity outbox (P6, D10)', () => {
     const text = code('services/projectTaskWrites.ts');
     for (const name of ['insertProjectTask', 'insertAssignment']) {
       const body = text.slice(text.indexOf(`export const ${name}`)).split('\nexport ')[0];
-      expect([name, /outbox:\s*\[buildEvent\(activity\)\]/.test(body), /drainQuietly/.test(body)]).toEqual([name, true, true]);
+      expect([name, /outbox:\s*\[(buildEvent\(activity\)|event)\]/.test(body), /drainQuietly/.test(body)]).toEqual([name, true, true]);
     }
     for (const name of ['writeProjectTask', 'writeAssignment']) {
       const body = text.slice(text.indexOf(`export const ${name}`)).split('\nexport ')[0];
@@ -510,6 +527,10 @@ describe('activity sweeper and retention (P6c)', () => {
     expect(controller).toMatch(/await import\('\.\.\/services\/projectActivitySweeper\.js'\)/);
     const server = fs.readFileSync(path.join(src, 'server.ts'), 'utf8');
     expect(server).toMatch(/if \(isProjectsEnabled\(\)\) \{\s*void import\('\.\/services\/projectActivitySweeper\.js'\)\.then\(\(\{ runStartupSweep \}\) => runStartupSweep\(\)\)/);
+    // P8b: the notification pass follows the startup drain in the same chain, and is loaded lazily like the sweeper
+    expect(server).toMatch(/runStartupSweep\(\)\)[\s\S]*?import\('\.\/services\/projectNotifications\.js'\)[\s\S]*?runStartupNotificationPass\(\)/);
+    expect(controller).not.toMatch(/^import .*projectNotifications/m);
+    expect(controller).toMatch(/await import\('\.\.\/services\/projectNotifications\.js'\)/);
   });
 
   it('startup refuses equal scheduler secrets, and the sweeper reads one more project than it trims to know whether it finished', () => {
@@ -558,8 +579,11 @@ describe('My Work (P7a, D8): a projection, read only', () => {
   it('the route is GET /work only, behind requireAuth, and the viewer is the token user', () => {
     const routes = code('routes/me.routes.ts');
     expect(routes).toMatch(/meRouter\.use\(requireAuth\)/);
-    expect(routes.match(/meRouter\.(get|post|put|patch|delete)\(/g)).toEqual(['meRouter.get(']);
+    // /work is the only My Work route; the project notification preference (P8b) is the only other route and has its own tests
+    expect(routes.match(/meRouter\.(get|post|put|patch|delete)\(/g)).toEqual(['meRouter.get(', 'meRouter.get(', 'meRouter.put(']);
     expect(routes).toMatch(/meRouter\.get\('\/work', authenticated\(getMyWork\)\)/);
+    expect(routes).toMatch(/meRouter\.get\('\/notifications', notificationPrefsLimiter, authenticated\(getNotificationPrefs\)\)/);
+    expect(routes).toMatch(/meRouter\.put\('\/notifications', notificationPrefsLimiter, authenticated\(putNotificationPrefs\)\)/);
     const controller = code('controllers/myWork.controller.ts');
     expect(controller).not.toMatch(/req\.(body|params)|req\.query\.\w/);
     expect(controller).toMatch(/req\.user\.id/);
@@ -588,9 +612,13 @@ describe('My Work (P7a, D8): a projection, read only', () => {
     const text = code('services/myWork.ts');
     expect(text).toMatch(/listProjects\(userId, false\)/);
     expect(text).toMatch(/MY_WORK_ASSIGNMENT_READ_CAP \+ 1/);
-    for (const file of ['controllers/myWork.controller.ts', 'routes/me.routes.ts', 'services/myWork.ts', 'utils/myWork.ts']) {
+    for (const file of ['controllers/myWork.controller.ts', 'services/myWork.ts', 'utils/myWork.ts']) {
       expect([file, /notif|award|growth|CompletionRecord|DayHistory/i.test(code(file))]).toEqual([file, false]);
     }
+    // the router mounts the P8b preference routes beside /work: only its imports and those two routes may mention notifications
+    const router = code('routes/me.routes.ts');
+    expect(/award|growth|CompletionRecord|DayHistory/i.test(router)).toBe(false);
+    expect(router.split('\n').filter((line) => /notif/i.test(line) && !line.trim().startsWith('//')).map((line) => line.trim().split(' ')[0])).toEqual(['import', 'import', 'meRouter.get(\'/notifications\',', 'meRouter.put(\'/notifications\',']);
   });
 
   it('the response carries no instant built from a day and a time: the My Work files never construct a Date from them', () => {
