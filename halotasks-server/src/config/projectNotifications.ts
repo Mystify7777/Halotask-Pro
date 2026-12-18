@@ -11,6 +11,8 @@ export const PUSH_CAP_PER_HOUR = 30;
 export const PUSH_MESSAGE_TTL_SECONDS = 6 * 60 * 60;
 
 /** How long a worker may hold a claim. A claim older than this belonged to a worker that died mid-send: the message MAY have gone out, so it becomes `unknown`, never retried. */
+/** A row whose PRE-SEND checks threw (nothing had left the process) goes back to `pending` up to this many times in total, then is settled `skipped`/`lookup_failed`. */
+export const MAX_LOOKUP_ATTEMPTS = 3;
 export const NOTIFICATION_LEASE_MS = 2 * 60 * 1000;
 
 /** Ledger rows expire by themselves (TTL), long after the notification window can reopen. */

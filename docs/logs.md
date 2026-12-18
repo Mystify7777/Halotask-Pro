@@ -1637,6 +1637,12 @@ Groundwork for server-initiated notifications; changes personal push (authorized
 
 ### December 2026
 
+#### Project notifications: retry failures that happen before any send (P8b fix 1)
+
+**2026-12-18 · Bugfix · completed · Priority: high**
+
+Review finding on PR 94: deliver() settled a notification skipped/lookup_failed, terminally, when a pre-send check threw (assignment, task, project, membership, preference, ownership or cap lookup), so a transient MongoDB fault permanently lost a legitimate notification although nothing had been sent. Now such a failure releases the claim back to pending (conditional on the row still being claimed, claimedAt and leaseUntil cleared) with a new attempts counter, at most 3 attempts in total, after which it settles skipped/lookup_failed so a persistent fault cannot loop. A row is tried once per pass (the retry comes with the next trigger) and the 6 h window still bounds it; a retry runs the full recheck again, so a notification whose assignment changed meanwhile is skipped. Failures after the send may have started (send_error, ambiguous outcomes, a crash after the claim) stay terminal unknown, and a row whose lease ran out and was settled unknown is never reverted. The hourly counter may be incremented before a failing lookup, so a retry can count a slot twice (errs towards sending less). Tests: lookup failures go back to pending and are delivered once after the fault clears, once per pass, bounded, send errors not retried, retry rechecks, release never reverts a settled row, a failing release write does not throw; real-MongoDB cases added (CI-gated). Mutants run outside the repo.
+
 #### Project assignment push notifications, server slice (P8b)
 
 **2026-12-18 · Feature · completed · Priority: high**

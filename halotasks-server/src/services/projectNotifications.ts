@@ -1,4 +1,4 @@
-import { ASSIGNED_PUSH_TITLE, DELIVER_MAX_PER_RUN, DELIVER_PAGE, MATERIALIZE_MAX_PER_RUN, MATERIALIZE_PAGE, NAME_PART_MAX, NOTIFICATION_LEASE_MS, NOTIFICATION_PAYLOAD_MAX_BYTES, NOTIFICATION_PASS_BUDGET_MS, NOTIFY_WINDOW_MS, PUSH_CAP_PER_HOUR } from '../config/projectNotifications';
+import { ASSIGNED_PUSH_TITLE, DELIVER_MAX_PER_RUN, DELIVER_PAGE, MATERIALIZE_MAX_PER_RUN, MATERIALIZE_PAGE, NAME_PART_MAX, MAX_LOOKUP_ATTEMPTS, NOTIFICATION_LEASE_MS, NOTIFICATION_PAYLOAD_MAX_BYTES, NOTIFICATION_PASS_BUDGET_MS, NOTIFY_WINDOW_MS, PUSH_CAP_PER_HOUR } from '../config/projectNotifications';
 import Project from '../models/Project.model';
 import ProjectActivity from '../models/ProjectActivity.model';
 import ProjectNotification, { notificationExpiry } from '../models/ProjectNotification.model';
@@ -60,6 +60,28 @@ const emptySummary = (enabled: boolean): NotificationPassSummary => ({ enabled, 
 /** Settles a row, only while it is still `claimed` (a row whose lease already ran out stays `unknown`). */
 const settle = (row: Row, state: 'sent' | 'failed' | 'unknown' | 'skipped', code: string | undefined, now: Date) =>
   ProjectNotification.updateOne({ _id: row._id, state: 'claimed' }, { $set: { state, settledAt: now, ...(code ? { code } : {}) } });
+
+type Settled = 'sent' | 'failed' | 'unknown' | 'skipped';
+
+/**
+ * A failure BEFORE the send (a lookup threw): nothing has left this process, so a retry cannot duplicate a message. Back to
+ * `pending` (conditional on still being ours, i.e. `claimed`) with the attempt counted; after MAX_LOOKUP_ATTEMPTS the row is
+ * settled `skipped`/`lookup_failed` so a persistent fault cannot loop for the whole window. The hourly counter may have been
+ * incremented before the failure; a retry can then count one slot twice, which only errs towards sending less. The 6 h window
+ * still bounds everything: a row older than it is expired by housekeeping or by the check at the top of `deliver`.
+ */
+const releaseAfterLookupFailure = async (row: Row, now: Date): Promise<Settled | null> => {
+  const attempts = (typeof row.attempts === 'number' ? row.attempts : 0) + 1;
+  if (attempts >= MAX_LOOKUP_ATTEMPTS) {
+    await settle(row, 'skipped', 'lookup_failed', now).catch(() => undefined);
+    return 'skipped';
+  }
+  await ProjectNotification.updateOne(
+    { _id: row._id, state: 'claimed' },
+    { $set: { state: 'pending', attempts }, $unset: { claimedAt: 1, leaseUntil: 1 } },
+  ).catch(() => undefined); // if even this write fails the lease runs out and housekeeping settles the row `unknown`
+  return null; // not settled: the next sweep or trigger picks it up again
+};
 
 /** `pending` -> `claimed`: one conditional write, so exactly one worker owns a row. null = somebody else has it, or it is no longer pending. */
 const claim = (row: Row, now: Date): Promise<Row | null> =>
@@ -217,8 +239,6 @@ const recheck = async (row: Row): Promise<Checked> => {
 
 // -- Delivery ---------------------------------------------------------------------------------------------------------------
 
-type Settled = 'sent' | 'failed' | 'unknown' | 'skipped';
-
 /** Claims one pending row and takes it to a terminal state. null = the row was not ours to deliver. */
 export const deliver = async (pending: Row, now: Date): Promise<Settled | null> => {
   const row = await claim(pending, now);
@@ -229,7 +249,7 @@ export const deliver = async (pending: Row, now: Date): Promise<Settled | null> 
     return 'skipped';
   }
 
-  // Before the first send nothing has left this process, so a failure here is "not sent": settled `skipped`, terminal (no retry).
+  // Before the first send nothing has left this process, so a throw here is safe to retry (bounded): see releaseAfterLookupFailure.
   let subscriptions: Awaited<ReturnType<typeof ownedSubscriptions>>;
   let payload: string;
   try {
@@ -250,8 +270,7 @@ export const deliver = async (pending: Row, now: Date): Promise<Settled | null> 
     }
   } catch (error) {
     console.error('[ProjectNotifications] A notification was not sent (lookup failed):', error instanceof Error ? error.message : error);
-    await settle(row, 'skipped', 'lookup_failed', now).catch(() => undefined);
-    return 'skipped';
+    return releaseAfterLookupFailure(row, now);
   }
 
   // From here the message may leave. If the send machinery itself throws, whether anything was accepted is unknown.

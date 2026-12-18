@@ -14,12 +14,15 @@ type Row = Record<string, any>;
 const h = vi.hoisted(() => {
   process.env.VAPID_PUBLIC_KEY = 'pub';
   process.env.VAPID_PRIVATE_KEY = 'priv';
-  return { sends: [] as string[], assignedEventId: undefined as string | undefined };
+  return { sends: [] as string[], assignedEventId: undefined as string | undefined, findAssignmentFails: false };
 });
 
 vi.mock('../src/services/projectAssignmentReads', () => ({
-  findAssignment: async () => ({ userId: 'x', removedAt: null, status: 'todo', assignedEventId: h.assignedEventId }),
-  activeMemberIds: async () => new Set(['*']),
+  findAssignment: async () => {
+    if (h.findAssignmentFails) throw new Error('db');
+    return { userId: 'x', removedAt: null, status: 'todo', assignedEventId: h.assignedEventId };
+  },
+  activeMemberIds: async () => ({ has: () => true }),
 }));
 vi.mock('../src/services/projectTasks', () => ({ readTask: async () => ({ title: 'Task', status: 'open', deletedAt: null }) }));
 vi.mock('../src/services/pushDelivery', () => ({
@@ -63,6 +66,7 @@ beforeEach(async () => {
   await Promise.all([ProjectNotification.deleteMany({}), NotificationCounter.deleteMany({}), ProjectActivity.deleteMany({}), Project.deleteMany({}), User.deleteMany({})]);
   h.sends.length = 0;
   h.assignedEventId = undefined;
+  h.findAssignmentFails = false;
   project = oid();
   task = oid();
   actor = oid();
@@ -153,6 +157,32 @@ describe('claims', () => {
     expect(await settleExpired(new Date())).toBe(1);
     expect((await ProjectNotification.findOne({}).lean())?.state).toBe('unknown');
     const result = await ProjectNotification.updateOne({ _id: row._id, state: 'claimed' }, { $set: { state: 'sent' } });
+    expect(result.matchedCount).toBe(0);
+    expect((await ProjectNotification.findOne({}).lean())?.state).toBe('unknown');
+  });
+
+  it('a pre-send failure releases the claim back to pending with the attempt counted, and a later pass delivers exactly once', async () => {
+    const eventId = await entry();
+    h.assignedEventId = eventId;
+    h.findAssignmentFails = true;
+    await runNotificationPass();
+    const released = (await ProjectNotification.findOne({}).lean()) as Row;
+    expect(released).toMatchObject({ state: 'pending', attempts: 1 });
+    expect(released.claimedAt).toBeUndefined();
+    expect(released.leaseUntil).toBeUndefined();
+    expect(h.sends).toHaveLength(0);
+    h.findAssignmentFails = false;
+    await Promise.all([runNotificationPass(), runNotificationPass(), runNotificationPass()]);
+    expect(h.sends).toHaveLength(1);
+    expect((await ProjectNotification.findOne({}).lean())?.state).toBe('sent');
+  });
+
+  it('a release never touches a row that is no longer claimed (its lease ran out and it was settled unknown)', async () => {
+    const eventId = await entry();
+    h.assignedEventId = eventId;
+    await materialize({}, new Date(), Date.now() + 30_000);
+    await ProjectNotification.updateOne({}, { $set: { state: 'unknown', code: 'lease_expired' } });
+    const result = await ProjectNotification.updateOne({ state: 'claimed' }, { $set: { state: 'pending', attempts: 1 }, $unset: { claimedAt: 1, leaseUntil: 1 } });
     expect(result.matchedCount).toBe(0);
     expect((await ProjectNotification.findOne({}).lean())?.state).toBe('unknown');
   });

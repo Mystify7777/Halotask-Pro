@@ -27,7 +27,7 @@ describe('ProjectNotification', () => {
   });
 
   it('has exactly these fields: ids, state and times, never a title, a name, an endpoint or provider text', () => {
-    expect(Object.keys(ProjectNotification.schema.paths).sort()).toEqual(['__v', '_id', 'actorId', 'channel', 'claimedAt', 'code', 'createdAt', 'eventAt', 'eventId', 'expireAt', 'leaseUntil', 'projectId', 'settledAt', 'state', 'taskId', 'updatedAt', 'userId']);
+    expect(Object.keys(ProjectNotification.schema.paths).sort()).toEqual(['__v', '_id', 'actorId', 'attempts', 'channel', 'claimedAt', 'code', 'createdAt', 'eventAt', 'eventId', 'expireAt', 'leaseUntil', 'projectId', 'settledAt', 'state', 'taskId', 'updatedAt', 'userId']);
   });
 
   it('the states are exactly these, push is the only channel, and a new row is pending', () => {

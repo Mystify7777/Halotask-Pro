@@ -14,7 +14,9 @@ import { NOTIFICATION_RETENTION_DAYS } from '../config/projectNotifications';
  *   failed   no endpoint accepted and every attempted one ended definitely (gone or rejected); `code` all_gone | rejected
  *   unknown  acceptance may have happened (an ambiguous outcome) or the claiming worker died: a lease that ran out
  *   skipped  intentionally not sent (a recheck failed, the cap, no owned endpoint, expired)
- * Every settled state is TERMINAL. Nothing is ever retried and no row ever returns to `pending`.
+ * Every settled state is TERMINAL. The ONE exception to "never returns to pending": a failure BEFORE anything could be sent (a lookup
+ * threw) releases the claim back to `pending`, at most MAX_LOOKUP_ATTEMPTS times in total, because nothing was attempted and a
+ * retry cannot duplicate a message. Once the send may have started, nothing is ever retried.
  * Rows expire by themselves (TTL on `expireAt`).
  */
 export const NOTIFICATION_CHANNELS = ['push'] as const;
@@ -33,6 +35,8 @@ const notificationSchema = new Schema(
     /** The time of the assignment event (not of materialization): the notification window is measured from it. */
     eventAt: { type: Date, required: true, immutable: true },
     state: { type: String, enum: NOTIFICATION_STATES, required: true, default: 'pending' },
+    /** How many times the pre-send checks threw and the row went back to `pending` (bounded by MAX_LOOKUP_ATTEMPTS). */
+    attempts: { type: Number, min: 0, max: 10 },
     claimedAt: { type: Date },
     leaseUntil: { type: Date },
     settledAt: { type: Date },

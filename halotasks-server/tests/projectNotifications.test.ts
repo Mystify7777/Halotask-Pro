@@ -102,7 +102,8 @@ vi.mock('../src/models/ProjectNotification.model', () => ({
         return { upsertedCount: 1, matchedCount: 0, modifiedCount: 0 };
       }
       // settle: only while still claimed
-      if (Object.keys(update).join() !== '$set') throw new Error('unexpected update');
+      const keys = Object.keys(update).join();
+      if (keys !== '$set' && keys !== '$set,$unset') throw new Error('unexpected update');
       if (faults.settleThrowsOnce) {
         faults.settleThrowsOnce = false;
         throw new Error('database down while settling');
@@ -110,6 +111,7 @@ vi.mock('../src/models/ProjectNotification.model', () => ({
       const row = db.notifications.find((r) => matches(r, filter));
       if (!row) return { matchedCount: 0, modifiedCount: 0 };
       Object.assign(row, update.$set);
+      for (const key of Object.keys(update.$unset ?? {})) delete row[key];
       return { matchedCount: 1, modifiedCount: 1 };
     },
     updateMany: async (filter: Row, update: Row) => {
@@ -200,7 +202,7 @@ vi.mock('../src/services/pushDelivery', () => ({
   sendToSubscriptions: (userId: string, subscriptions: Row[], payload: string) => (sim.sendToSubscriptions as NonNullable<typeof sim.sendToSubscriptions>)(userId, subscriptions, payload),
 }));
 
-import { NOTIFY_WINDOW_MS, PUSH_CAP_PER_HOUR, NOTIFICATION_LEASE_MS, MATERIALIZE_PAGE } from '../src/config/projectNotifications';
+import { NOTIFY_WINDOW_MS, PUSH_CAP_PER_HOUR, NOTIFICATION_LEASE_MS, MATERIALIZE_PAGE, MAX_LOOKUP_ATTEMPTS } from '../src/config/projectNotifications';
 import * as service from '../src/services/projectNotifications';
 
 // -- fixtures ---------------------------------------------------------------------------------------------------------------
@@ -523,29 +525,117 @@ describe('settlement: every settled state is terminal and nothing is ever retrie
     expect(only()).toMatchObject({ state: 'unknown', code: 'send_error' });
   });
 
-  it('a lookup that fails BEFORE the send settles `skipped` (nothing left this process) and is not retried', async () => {
-    for (const [name, fail] of [
-      ['assignment lookup', () => (sim.findAssignment = async () => { throw new Error('db'); })],
-      ['task lookup', () => (sim.readTask = async () => { throw new Error('db'); })],
-      ['membership lookup', () => (sim.activeMemberIds = async () => { throw new Error('db'); })],
-      ['ownership lookup (fail closed)', () => (sim.ownedSubscriptions = async () => { throw new Error('db'); })],
-    ] as const) {
+  const lookupFailures = [
+    ['assignment lookup', () => (sim.findAssignment = async () => { throw new Error('db'); })],
+    ['task lookup', () => (sim.readTask = async () => { throw new Error('db'); })],
+    ['membership lookup', () => (sim.activeMemberIds = async () => { throw new Error('db'); })],
+    ['ownership lookup (fail closed)', () => (sim.ownedSubscriptions = async () => { throw new Error('db'); })],
+  ] as const;
+  const heal = () => {
+    sim.findAssignment = async () => (assignment ? { ...assignment } : null);
+    sim.readTask = async () => (task ? { ...task } : null);
+    sim.activeMemberIds = async () => new Set(members);
+    sim.ownedSubscriptions = async () => [{ endpoint: 'https://push.example/1', keys: { p256dh: 'k', auth: 'a' } }];
+  };
+
+  it('a lookup that fails BEFORE the send goes back to pending (nothing was sent) and is delivered by a later pass once the fault clears', async () => {
+    for (const [name, fail] of lookupFailures) {
       db.notifications.length = 0;
       db.activity.length = 0;
       sends.length = 0;
-      const entry = addEntry();
-      assignedBy(entry);
+      assignedBy(addEntry());
       fail();
       await run();
-      expect([name, only().state, only().code]).toEqual([name, 'skipped', 'lookup_failed']);
-      expect(sends).toEqual([]);
-      sim.findAssignment = async () => (assignment ? { ...assignment } : null);
-      sim.readTask = async () => (task ? { ...task } : null);
-      sim.activeMemberIds = async () => new Set(members);
-      sim.ownedSubscriptions = async () => [{ endpoint: 'https://push.example/1', keys: { p256dh: 'k', auth: 'a' } }];
+      expect([name, only().state, only().attempts, only().claimedAt, only().leaseUntil, sends.length]).toEqual([name, 'pending', 1, undefined, undefined, 0]);
+      await run(); // fault still there: attempt 2
+      expect([name, only().state, only().attempts]).toEqual([name, 'pending', 2]);
+      heal();
       await run();
-      expect(sends).toEqual([]); // never retried
+      expect([name, only().state, sends.length]).toEqual([name, 'sent', 1]);
+      await run();
+      expect(sends).toHaveLength(1); // and never twice
     }
+  });
+
+  it('within ONE pass a failing row is tried once (no hot loop), and the retry waits for the next trigger', async () => {
+    assignedBy(addEntry());
+    let calls = 0;
+    sim.findAssignment = async () => {
+      calls += 1;
+      throw new Error('db');
+    };
+    await run();
+    expect(calls).toBe(1);
+    expect(only().attempts).toBe(1);
+  });
+
+  it('a PERSISTENT pre-send failure is bounded: after MAX_LOOKUP_ATTEMPTS it settles skipped/lookup_failed and stays there', async () => {
+    assignedBy(addEntry());
+    sim.ownedSubscriptions = async () => {
+      throw new Error('db');
+    };
+    for (let i = 0; i < MAX_LOOKUP_ATTEMPTS - 1; i += 1) {
+      await run();
+      expect(only().state).toBe('pending');
+    }
+    await run();
+    expect(only()).toMatchObject({ state: 'skipped', code: 'lookup_failed' });
+    heal();
+    await run();
+    expect(only()).toMatchObject({ state: 'skipped', code: 'lookup_failed' });
+    expect(sends).toEqual([]);
+  });
+
+  it('a failure AFTER the send may have started is never retried (unknown stays terminal)', async () => {
+    assignedBy(addEntry());
+    sim.sendToSubscriptions = async () => {
+      throw new Error('boom');
+    };
+    await run();
+    sim.sendToSubscriptions = async () => ['accepted'];
+    await run();
+    await run();
+    expect(only()).toMatchObject({ state: 'unknown', code: 'send_error' });
+  });
+
+  it('a release never reverts a row that is no longer claimed (housekeeping settled it unknown during the failing lookup)', async () => {
+    assignedBy(addEntry());
+    sim.findAssignment = async () => {
+      Object.assign(db.notifications[0], { state: 'unknown', code: 'lease_expired' });
+      throw new Error('db');
+    };
+    await run();
+    expect(only()).toMatchObject({ state: 'unknown', code: 'lease_expired' });
+    expect(only().attempts).toBeUndefined();
+  });
+
+  it('if the release write itself fails nothing throws out of the pass: the row stays claimed and the lease settles it unknown', async () => {
+    assignedBy(addEntry());
+    sim.findAssignment = async () => {
+      faults.settleThrowsOnce = true; // the next ledger write (the release) fails
+      throw new Error('db');
+    };
+    const summary = await run();
+    expect(summary.errors).toBe(0);
+    expect(only().state).toBe('claimed');
+    heal();
+    vi.spyOn(service.notificationClock, 'clock').mockReturnValue(new Date(NOW.getTime() + NOTIFICATION_LEASE_MS + 1));
+    await run();
+    expect(only()).toMatchObject({ state: 'unknown', code: 'lease_expired' });
+    expect(sends).toEqual([]);
+  });
+
+  it('a retried row whose assignment changed meanwhile is rechecked and skipped, not sent', async () => {
+    assignedBy(addEntry());
+    sim.findAssignment = async () => {
+      throw new Error('db');
+    };
+    await run();
+    heal();
+    assignment = { ...assignment, assignedEventId: 'a-newer-event' } as typeof assignment;
+    await run();
+    expect(only()).toMatchObject({ state: 'skipped', code: 'superseded' });
+    expect(sends).toEqual([]);
   });
 
   it('a crash after the push service accepted and before `sent` was recorded settles `unknown` once the lease ends, and is never sent again', async () => {
