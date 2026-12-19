@@ -100,6 +100,11 @@ const userSchema = new Schema(
         },
       },
     },
+    // Project notification preferences (P8b). Optional with NO default: absent reads as off, so existing accounts need no
+    // migration and nobody is enrolled in a new purpose by a deploy. Only the /api/me/notifications route writes it.
+    projectNotifications: {
+      push: { type: Boolean },
+    },
     treeState: {
       xp:               { type: Number,  default: 0 },
       leaves:           { type: Number,  default: 0 },

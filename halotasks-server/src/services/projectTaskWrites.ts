@@ -171,7 +171,9 @@ export type NewAssignment = {
 
 /** Adds an assignee (status todo, rev 0). A second row for the same (task, user) fails on the unique index. */
 export const insertAssignment = async (doc: NewAssignment, activity: ActivityInput): Promise<Record<string, unknown>> => {
-  const created = await TaskAssignment.create({ ...doc, status: 'todo', rev: 0, outbox: [buildEvent(activity)] });
+  const event = buildEvent(activity);
+  // The event that made this row assigned is recorded with it (P8b): a later revive overwrites it, so work queued for an earlier one can tell.
+  const created = await TaskAssignment.create({ ...doc, status: 'todo', rev: 0, ...(event.type === 'task.assigned' ? { assignedEventId: event.eventId } : {}), outbox: [event] });
   await drainQuietly({ kind: 'assignment', filter: { _id: doc._id } });
   const { outbox: _outbox, ...view } = created.toObject() as unknown as Record<string, unknown>;
   return view;
@@ -194,11 +196,13 @@ export const writeAssignment = async ({ projectId, taskId, userId, require, set,
   const changes = Boolean((set && Object.keys(set).length > 0) || (unset && Object.keys(unset).length > 0));
   const event = eventFor(activity, changes);
   const host: OutboxHost = { kind: 'assignment', filter: { projectId, taskId, userId } };
+  // Assigning (a revive) records which event did it, in the same write (P8b).
+  const incarnation = event && event.type === 'task.assigned' ? { assignedEventId: event.eventId } : {};
   const attempt = () =>
     TaskAssignment.findOneAndUpdate(
       { projectId, taskId, userId, ...require, ...(event ? ROOM_FILTER : {}) },
       {
-        ...(set && Object.keys(set).length > 0 ? { $set: set } : {}),
+        ...((set && Object.keys(set).length > 0) || Object.keys(incarnation).length > 0 ? { $set: { ...(set ?? {}), ...incarnation } } : {}),
         ...(unset && Object.keys(unset).length > 0 ? { $unset: unset } : {}),
         // the activity event rides the same write as the change (G1, P6)
         ...(event ? { $push: { outbox: event } } : {}),

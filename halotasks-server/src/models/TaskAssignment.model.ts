@@ -27,6 +27,11 @@ const assignmentSchema = new Schema(
     doneAt: { type: Date },
     /** Set when unassigned; absent while assigned. */
     removedAt: { type: Date },
+    /**
+     * The activity event that made this row assigned: set in the SAME write that creates or revives the row (services/projectTaskWrites.ts).
+     * An unassign leaves it; a later revive overwrites it. A delivery that was queued for an earlier incarnation no longer matches. Never returned.
+     */
+    assignedEventId: { type: String },
     /** Who added (or last re-added) the assignee. */
     assignedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     /** Activity events waiting to be projected (P6, D10): appended in the SAME write as the change, removed by the projector. Never returned. */

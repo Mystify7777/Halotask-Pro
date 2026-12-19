@@ -99,7 +99,12 @@ const startServer = async () => {
   // Team/Projects P6c: events stranded by a restart or a failed projection are drained at startup; the scheduled sweep covers a
   // host that stays up. Never blocks startup and never throws (runStartupSweep catches everything).
   if (isProjectsEnabled()) {
-    void import('./services/projectActivitySweeper.js').then(({ runStartupSweep }) => runStartupSweep()).catch(() => undefined);
+    void import('./services/projectActivitySweeper.js').then(({ runStartupSweep }) => runStartupSweep())
+      // P8b: assignment notifications follow the startup drain (runStartupSweep never throws), so an event stranded in an outbox is
+      // projected and then notified in the same start. Never blocks startup; runStartupNotificationPass catches everything.
+      .then(() => import('./services/projectNotifications.js'))
+      .then(({ runStartupNotificationPass }) => runStartupNotificationPass())
+      .catch(() => undefined);
   }
 
   // ── Graceful shutdown ────────────────────────────────────────────────────

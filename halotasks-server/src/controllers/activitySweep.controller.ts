@@ -42,7 +42,13 @@ export const runActivitySweepHandler = async (req: Request, res: Response): Prom
   try {
     // Loaded here, not at the top: the models behind it register only when the projects feature is on.
     const { sweepActivity } = await import('../services/projectActivitySweeper.js');
-    res.status(200).json(await sweepActivity());
+    const summary = await sweepActivity();
+    // P8b: assignment notifications follow the drain, so an event stranded in an outbox is projected and then notified in the same run.
+    // The answer is unchanged (counts of the activity sweep only); the notification pass reports to the log and never throws.
+    const { runNotificationPass } = await import('../services/projectNotifications.js');
+    const notified = await runNotificationPass();
+    if (notified.enabled) console.log(`[ProjectNotifications] Sweep pass: ${notified.materialized} materialized, ${notified.sent} sent, ${notified.failed} failed, ${notified.unknown} unknown, ${notified.skipped} skipped, ${notified.expired} expired, ${notified.errors} errors${notified.complete ? '' : ' (incomplete)'}`);
+    res.status(200).json(summary);
   } catch (error) {
     console.error('[ProjectActivity] Sweep failed:', error instanceof Error ? error.message : error);
     res.status(500).json({ message: 'The sweep failed' });

@@ -68,6 +68,9 @@ export const RATE_LIMITS = {
   // permission check. Project tasks are shared state, and the personal single-task routes have no limit of their own.
   projectTaskWriteUser: { windowMs: MINUTE, max: 120 },
 
+  // Reading and changing the project notification preference (P8b). Per user; a switch, not a loop.
+  notificationPrefsUser: { windowMs: MINUTE, max: 30 },
+
   // Accepting an invitation (P3). The token is 256 random bits, so this bounds load, not guessing odds.
   invitationAcceptUser: { windowMs: 15 * MINUTE, max: 20 },
   invitationAcceptIp: { windowMs: 15 * MINUTE, max: 60 },

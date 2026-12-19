@@ -17,6 +17,58 @@
   ],
   "entries": [
     {
+      "date": "2026-12-19",
+      "category": "Bugfix",
+      "title": "P8b tests: platform-independent paths; stale state-machine comment (P8b fix 3)",
+      "description": "Three tests in projectNotifications.models.test.ts (who writes the ledger, who imports the models, who writes the preference) listed source files with fs.readdirSync(recursive), which returns backslash paths on Windows, so they compared 'services\\\\projectNotifications.ts' with 'services/projectNotifications.ts' and failed there (the same walk also made the models/ exclusion ineffective). A sourceFiles() helper now normalizes separators to forward slashes. The top-of-file state-machine comment in services/projectNotifications.ts still said nothing is ever retried and no row returns to pending; it now states the one bounded exception (a throw in the pre-send checks releases the claim, at most MAX_LOOKUP_ATTEMPTS) next to the unchanged rule that nothing is retried once the send may have started. No behaviour change. Not run on Windows in the authoring sandbox (Linux): the separator handling is by construction.",
+      "files": [
+        "halotasks-server/src/services/projectNotifications.ts",
+        "halotasks-server/tests/projectNotifications.models.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-19",
+      "category": "Bugfix",
+      "title": "P8b real-MongoDB test: respect the ProjectActivity write guard (P8b fix 2)",
+      "description": "CI run 125 failed 13 tests in projectNotifications.realmongo.test.ts: the suite cleared the activity feed with ProjectActivity.deleteMany, which the model's create-only guard rejects (only services/projectActivityOutbox.ts writes entries). The suite now creates and clears entries with the native collection (insertOne, collection.deleteMany), exactly as the existing projectActivity*.realmongo tests do. Test-only change: the production guard and all source files are unchanged. Known limit: the real-MongoDB suite cannot run in the authoring sandbox (MongoDB binary download blocked), so it is typechecked only and CI is the gate.",
+      "files": [
+        "halotasks-server/tests/projectNotifications.realmongo.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-18",
+      "category": "Bugfix",
+      "title": "Project notifications: retry failures that happen before any send (P8b fix 1)",
+      "description": "Review finding on PR 94: deliver() settled a notification skipped/lookup_failed, terminally, when a pre-send check threw (assignment, task, project, membership, preference, ownership or cap lookup), so a transient MongoDB fault permanently lost a legitimate notification although nothing had been sent. Now such a failure releases the claim back to pending (conditional on the row still being claimed, claimedAt and leaseUntil cleared) with a new attempts counter, at most 3 attempts in total, after which it settles skipped/lookup_failed so a persistent fault cannot loop. A row is tried once per pass (the retry comes with the next trigger) and the 6 h window still bounds it; a retry runs the full recheck again, so a notification whose assignment changed meanwhile is skipped. Failures after the send may have started (send_error, ambiguous outcomes, a crash after the claim) stay terminal unknown, and a row whose lease ran out and was settled unknown is never reverted. The hourly counter may be incremented before a failing lookup, so a retry can count a slot twice (errs towards sending less). Tests: lookup failures go back to pending and are delivered once after the fault clears, once per pass, bounded, send errors not retried, retry rechecks, release never reverts a settled row, a failing release write does not throw; real-MongoDB cases added (CI-gated). Mutants run outside the repo.",
+      "files": [
+        "docs/context.md",
+        "halotasks-server/src/config/projectNotifications.ts",
+        "halotasks-server/src/models/ProjectNotification.model.ts",
+        "halotasks-server/src/services/projectNotifications.ts",
+        "halotasks-server/tests/projectNotifications.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-18",
+      "category": "Feature",
+      "title": "Project assignment push notifications, server slice (P8b)",
+      "description": "Server side of assignment notifications (client settings and click-through are P8c; email is P8d, not built). A ProjectNotification ledger holds one row per (recipient, task.assigned event, channel push), unique; states pending, claimed (2 min lease), sent, failed, unknown, skipped are all terminal and nothing is retried, so a notification can be lost but never delivered twice. Rows are materialized from durable task.assigned ProjectActivity rows of the last 6 h (new typeAt index on type, at, _id), by a detached trigger after the assignment write, both sweeps and startup. After the claim a recheck requires: assignment active, not done and assignedEventId matching (new field), task open, project active, recipient a current member and not the actor, and the new User.projectNotifications.push preference (default off, GET/PUT /api/me/notifications). Delivery uses only endpoints the recipient owns (P8a), a 30/hour fixed-bucket cap (NotificationCounter), per-endpoint outcome classification (201/202 accepted, 404/410 gone and pruned, 401/403 rejected, all else ambiguous) and a size-checked payload. No-op without VAPID keys. Tests: pushOutcome, projectNotifications, pushDelivery, preference routes, incarnation, models, plus a real-MongoDB suite (CI-gated). Known limits: not run against real push services or devices; real-MongoDB tests could not run locally; fixed hourly bucket; legacy endpoints must re-subscribe; detached trigger not durable (sweep covers it). P6 files unchanged.",
+      "files": [
+        "docs/context.md",
+        "halotasks-server/src/services/projectNotifications.ts",
+        "halotasks-server/src/services/pushDelivery.ts",
+        "halotasks-server/src/models/ProjectNotification.model.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-17",
       "category": "Security",
       "title": "Push sign-out: all outstanding registrations, and cross-tab policy (P8a fix 4)",
@@ -2971,5 +3023,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-18T03:10:06.555Z"
+  "lastUpdated": "2026-12-19T06:11:25.959Z"
 }
