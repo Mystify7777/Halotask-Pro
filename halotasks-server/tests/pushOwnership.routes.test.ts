@@ -26,10 +26,14 @@ const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 function installModels() {
   vi.doMock('../src/models/User.model', () => ({
     default: {
+      exists: async (filter: { _id: string }) => (users.has(String(filter._id)) ? { _id: filter._id } : null),
       updateOne: async (filter: Record<string, unknown>, update: Record<string, unknown>) => {
         await Promise.resolve();
         const row = users.get(String(filter._id));
-        const cond = filter['pushSubscriptions.endpoint'];
+        // the refresh of an UNSEQUENCED copy is an $elemMatch (the condition is part of the update); every copy in these tests is unsequenced
+        const elem = (filter.pushSubscriptions as { $elemMatch?: { endpoint: string; seq: unknown } } | undefined)?.$elemMatch;
+        if (elem && JSON.stringify(elem.seq) !== '{"$exists":false}') throw new Error('unexpected elemMatch');
+        const cond = elem ? elem.endpoint : filter['pushSubscriptions.endpoint'];
         const has = (r: UserRow) =>
           typeof cond === 'string'
             ? r.pushSubscriptions.some((s) => s.endpoint === cond)

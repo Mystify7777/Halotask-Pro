@@ -37,3 +37,35 @@ export const removeOlderCopy = async (userId: string, endpoint: string, seq: num
   await User.updateOne({ _id: userId }, { $pull: { pushSubscriptions: { endpoint, seq: { $lt: seq } } } });
   await User.updateOne({ _id: userId }, { $pull: { pushSubscriptions: { endpoint, seq: { $exists: false } } } });
 };
+
+/**
+ * Stores the subscription on the caller for a request WITHOUT a client sequence.
+ * 'stored'  = written; 'no_user' = the caller's account no longer exists;
+ * 'stale'   = the endpoint already has a SEQUENCED copy, which this request cannot be ordered against, so it changes nothing.
+ */
+export const storeForCaller = async (userId: string, subscription: ValidSubscription): Promise<OrderedStore> => {
+  // Dedup and the per-user bound are enforced by single-document conditional updates (Mongo applies
+  // each atomically), never by read-then-write or by a $pull followed by a $push:
+  //   1. an UNSEQUENCED copy of the endpoint is stored -> refresh its keys/expiry in place (the condition is part of the update,
+  //                                  so a sequenced copy, which may appear at any moment, is never overwritten or stripped of its seq);
+  //   2. endpoint absent          -> append, keeping only the newest PUSH_SUBSCRIPTIONS_MAX_PER_USER
+  //                                  ($slice drops the oldest, so the array can never exceed the bound);
+  //   3. step 2 matched nothing   -> another request stored this endpoint in between; refresh it (again only if unsequenced).
+  const refresh = () =>
+    User.updateOne(
+      { _id: userId, pushSubscriptions: { $elemMatch: { endpoint: subscription.endpoint, seq: { $exists: false } } } },
+      { $set: { 'pushSubscriptions.$': subscription } },
+    );
+
+  if ((await refresh()).matchedCount > 0) return 'stored';
+
+  const appended = await User.updateOne(
+    { _id: userId, 'pushSubscriptions.endpoint': { $ne: subscription.endpoint } },
+    { $push: { pushSubscriptions: { $each: [subscription], $slice: -PUSH_SUBSCRIPTIONS_MAX_PER_USER } } },
+  );
+  if (appended.matchedCount > 0 || (await refresh()).matchedCount > 0) return 'stored';
+
+  // Nothing matched: either the account is gone (the token belongs to an account that no longer exists) or the endpoint has a
+  // sequenced copy. Only the first is an authorization problem.
+  return (await User.exists({ _id: userId })) ? 'stale' : 'no_user';
+};

@@ -70,12 +70,14 @@ function installModels() {
           return { matchedCount: 1, modifiedCount: 1 };
         }
 
-        const elem = filter.pushSubscriptions as { $elemMatch: { endpoint: string; $or: Record<string, unknown>[] } } | undefined;
+        const elem = filter.pushSubscriptions as { $elemMatch: { endpoint: string; $or?: Record<string, unknown>[]; seq?: { $exists: false } } } | undefined;
         const cond = filter['pushSubscriptions.endpoint'];
         if (elem) {
           // ordered refresh: replace the copy only if it is older than the new one
           const next = clone((update.$set as Record<string, StoredCopy>)['pushSubscriptions.$']);
-          const i = row.pushSubscriptions.findIndex((e) => e.endpoint === elem.$elemMatch.endpoint && olderThan(e as unknown as Owner, elem.$elemMatch.$or, next.seq as number));
+          const i = row.pushSubscriptions.findIndex(
+            (e) => e.endpoint === elem.$elemMatch.endpoint && (elem.$elemMatch.$or ? olderThan(e as unknown as Owner, elem.$elemMatch.$or, next.seq as number) : e.seq === undefined),
+          );
           if (i < 0) return { matchedCount: 0, modifiedCount: 0 };
           row.pushSubscriptions[i] = next;
           return { matchedCount: 1, modifiedCount: 1 };
@@ -422,6 +424,40 @@ describe('a NEWER subscribe landing in the middle of an older release is never u
     users.get('A')!.pushSubscriptions.push({ ...sub(2) });
     await release(app, ep(2), 'A', 5);
     expect(stored('A')).toEqual([ep(1)]);
+  });
+});
+
+describe('a sequence-less subscribe cannot strip the sequence from a newer stored copy (review of PR 96)', () => {
+  it('ordered subscribe paused after its stored-copy write, a legacy subscribe runs, the ordered one completes, then an OLDER release: copy, owner and relay survive', async () => {
+    const app = await loadApp();
+    let legacyBody: unknown;
+    let legacyStatus = 0;
+    hooks.beforeOwnerUpdate = async () => {
+      const legacy = await subscribe(app, { ...sub(1), keys: { p256dh: b64(65, 4), auth: b64(16, 3) } }, 'A');
+      legacyStatus = legacy.status;
+      legacyBody = legacy.body;
+    };
+    expect((await subscribe(app, sub(1), 'A', 20)).body).toEqual({ ok: true, applied: true });
+    expect([legacyStatus, legacyBody]).toEqual([200, { ok: true, applied: false }]); // ignored: not a 401, not applied
+    expect(users.get('A')!.pushSubscriptions).toHaveLength(1);
+    expect(users.get('A')!.pushSubscriptions[0].seq).toBe(20); // the sequence was not stripped
+    expect(users.get('A')!.pushSubscriptions[0].keys.auth).toBe(sub(1).keys.auth);
+
+    await release(app, ep(1), 'A', 11);
+    expect(stored('A')).toEqual([ep(1)]);
+    expect(ownerOf(ep(1))).toBe('A');
+    expect((await relay(app, 'A')).body).toMatchObject({ sent: 1 });
+  });
+
+  it('a sequence-less subscribe for an endpoint with an UNSEQUENCED copy still refreshes it, and for a new endpoint still appends', async () => {
+    const app = await loadApp();
+    await subscribe(app, sub(1), 'A');
+    const refreshed = { ...sub(1), keys: { p256dh: b64(65, 4), auth: b64(16, 5) } };
+    expect((await subscribe(app, refreshed, 'A')).body).toEqual({ ok: true });
+    expect(users.get('A')!.pushSubscriptions).toHaveLength(1);
+    expect(users.get('A')!.pushSubscriptions[0].keys.auth).toBe(refreshed.keys.auth);
+    expect((await subscribe(app, sub(2), 'A')).body).toEqual({ ok: true });
+    expect(stored('A')).toEqual([ep(1), ep(2)]);
   });
 });
 

@@ -21,7 +21,7 @@ import {
   takeOwnershipOrdered,
 } from '../utils/pushOwnership';
 import { parsePushSequence } from '../utils/pushSequence';
-import { removeOlderCopy, storeForCallerOrdered } from '../utils/pushStoredCopies';
+import { removeOlderCopy, storeForCaller, storeForCallerOrdered } from '../utils/pushStoredCopies';
 
 const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_CONTACT_EMAIL } = process.env;
 
@@ -59,31 +59,6 @@ const hostOf = (endpoint: string): string => {
   } catch {
     return 'invalid-endpoint';
   }
-};
-
-/** Stores the subscription on the caller. False when the caller's account no longer exists. */
-const storeForCaller = async (userId: string, subscription: ValidSubscription): Promise<boolean> => {
-  // Dedup and the per-user bound are enforced by single-document conditional updates (Mongo applies
-  // each atomically), never by read-then-write or by a $pull followed by a $push:
-  //   1. endpoint already stored  -> refresh its keys/expiry in place;
-  //   2. endpoint absent          -> append, keeping only the newest PUSH_SUBSCRIPTIONS_MAX_PER_USER
-  //                                  ($slice drops the oldest, so the array can never exceed the bound);
-  //   3. step 2 matched nothing   -> another request stored this endpoint in between; refresh it.
-  const refresh = () =>
-    User.updateOne(
-      { _id: userId, 'pushSubscriptions.endpoint': subscription.endpoint },
-      { $set: { 'pushSubscriptions.$': subscription } },
-    );
-
-  if ((await refresh()).matchedCount > 0) return true;
-
-  const appended = await User.updateOne(
-    { _id: userId, 'pushSubscriptions.endpoint': { $ne: subscription.endpoint } },
-    { $push: { pushSubscriptions: { $each: [subscription], $slice: -PUSH_SUBSCRIPTIONS_MAX_PER_USER } } },
-  );
-
-  // When neither branch found the user, the token belongs to an account that no longer exists.
-  return appended.matchedCount > 0 || (await refresh()).matchedCount > 0;
 };
 
 export const subscribe = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
@@ -136,8 +111,13 @@ export const subscribe = async (req: AuthenticatedRequest, res: Response): Promi
     return;
   }
 
-  if (!(await storeForCaller(userId, subscription))) {
+  const legacyStored = await storeForCaller(userId, subscription);
+  if (legacyStored === 'no_user') {
     res.status(401).json({ message: 'Unauthorized' });
+    return;
+  }
+  if (legacyStored === 'stale') {
+    res.json({ ok: true, applied: false }); // a sequenced copy exists: a request without a sequence cannot replace it
     return;
   }
 

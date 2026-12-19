@@ -12,7 +12,7 @@ import PushEndpointOwner from '../src/models/PushEndpointOwner.model';
 import PushEndpointRelease from '../src/models/PushEndpointRelease.model';
 import User from '../src/models/User.model';
 import { endpointHash, orderedStateExists, releaseIfOwnerUnsequenced, releaseOrdered, releasedAtOrAfter, takeOwnership, takeOwnershipOrdered } from '../src/utils/pushOwnership';
-import { removeOlderCopy, storeForCallerOrdered } from '../src/utils/pushStoredCopies';
+import { removeOlderCopy, storeForCaller, storeForCallerOrdered } from '../src/utils/pushStoredCopies';
 
 let mongoServer: MongoMemoryServer;
 const ENDPOINT = 'https://fcm.googleapis.com/fcm/send/ordering-1';
@@ -214,6 +214,44 @@ describe('the stored copy follows the sequence (real operators)', () => {
       ]);
       expect(await copies(user)).toEqual([]);
       expect(await owner()).toBeNull();
+    }
+  });
+});
+
+describe('a sequence-less stored-copy write never touches a sequenced copy (real $elemMatch)', () => {
+  it('refreshes an unsequenced copy, appends a new endpoint, reports stale for a sequenced copy and no_user for a missing account', async () => {
+    const user = await makeUser();
+    expect(await storeForCaller(user, copyOf(16))).toBe('stored'); // append
+    expect(await storeForCaller(user, copyOf(17))).toBe('stored'); // refresh of an unsequenced copy
+    expect((await copies(user)).map((c) => [c.seq, c.keys.auth])).toEqual([[undefined, b64(17)]]);
+
+    expect(await storeForCallerOrdered(user, copyOf(18), 20)).toBe('stored'); // a sequenced request replaces it
+    expect(await storeForCaller(user, copyOf(19))).toBe('stale');
+    expect((await copies(user)).map((c) => [c.seq, c.keys.auth])).toEqual([[20, b64(18)]]);
+
+    expect(await storeForCaller(new mongoose.Types.ObjectId().toString(), copyOf())).toBe('no_user');
+  });
+
+  it('the review interleaving: a sequenced copy, a sequence-less subscribe, then an OLDER release: the copy and the owner survive', async () => {
+    const user = await makeUser();
+    await storeForCallerOrdered(user, copyOf(), 20);
+    expect(await storeForCaller(user, copyOf(19))).toBe('stale'); // between the sequenced store and its owner write
+    await takeOwnershipOrdered(user, ENDPOINT, 20);
+    await releaseOp(user, 11);
+    await removeOlderCopy(user, ENDPOINT, 11);
+    expect((await copies(user)).map((c) => c.seq)).toEqual([20]);
+    expect(String((await owner())?.userId)).toBe(user);
+  });
+
+  it('a sequenced store and a sequence-less one at once, repeated: the copy always ends sequenced (20)', async () => {
+    const user = await makeUser();
+    for (let round = 0; round < 40; round += 1) {
+      await User.updateOne({ _id: user }, { $set: { pushSubscriptions: [] } });
+      if (round % 2 === 0) await storeForCaller(user, copyOf(16)); // an unsequenced copy to start from on half of the rounds
+      await Promise.all([storeForCallerOrdered(user, copyOf(17), 20), storeForCaller(user, copyOf(18))]);
+      const stored = await copies(user);
+      expect(stored).toHaveLength(1);
+      expect(stored[0].seq).toBe(20);
     }
   });
 });

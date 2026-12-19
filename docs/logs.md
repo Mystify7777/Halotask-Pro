@@ -1663,6 +1663,12 @@ Server side of assignment notifications (client settings and click-through are P
 
 ### December 2026
 
+#### Push ordering: a sequence-less subscribe cannot strip the sequence from a stored copy (PR 96 review, round 2)
+
+**2026-12-19 · Security · completed · Priority: high**
+
+Second review of PR 96 found that the stored-copy write of a request WITHOUT a client sequence (storeForCaller) still refreshed an existing copy unconditionally, so it could remove the seq of a newer copy stored by a sequenced subscribe that had not yet written ownership; an older release could then remove that copy and leave a newer owner record without a stored subscription (the relay skips it silently). The legacy refresh is now conditional inside the update (it matches only a copy with no seq, via $elemMatch), the append still refuses an endpoint that already exists, and when the endpoint already has a sequenced copy the request is answered 200 applied false, not 401 (a missing account is still the only 401). The function moved to utils/pushStoredCopies.ts next to the ordered writes. This closes the limit the previous patch had documented. Tests: a route test that pauses an ordered subscribe after its stored-copy write, runs a sequence-less subscribe, completes the ordered one and releases with an older sequence (copy, owner and relay survive), a test that unsequenced copies are still refreshed and new endpoints still appended, real-MongoDB cases (the conditional refresh, the same interleaving, and a sequenced store racing a sequence-less one 40 times) which are CI-gated; the old ownership test doubles understand the new filter. 4 mutants run outside the repo, all caught. Known limits: the real-MongoDB suite could not run in the authoring sandbox (MongoDB download blocked); the earlier limits about old-bundle tabs (tombstone for 7 days, cannot unsubscribe sequenced state) are unchanged.
+
 #### Push ordering: conditional stored-copy removal and sequence-less requests cannot undo ordered state (PR 96 review)
 
 **2026-12-19 · Security · completed · Priority: high**

@@ -60,6 +60,7 @@ const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 function installModels() {
   vi.doMock('../src/models/User.model', () => ({
     default: {
+      exists: async (filter: { _id: string }) => (users.has(String(filter._id)) ? { _id: filter._id } : null),
       updateOne: async (filter: Record<string, unknown>, update: Record<string, unknown>) => {
         await Promise.resolve();
         modelCalls.updateOne += 1;
@@ -69,10 +70,13 @@ function installModels() {
           await gate.open;
         }
 
-        const allowedFilterKeys = new Set(['_id', 'pushSubscriptions.endpoint']);
+        const allowedFilterKeys = new Set(['_id', 'pushSubscriptions.endpoint', 'pushSubscriptions']);
         for (const k of Object.keys(filter)) if (!allowedFilterKeys.has(k)) throw new Error(`unexpected filter key ${k}`);
         const row = users.get(String(filter._id));
-        const cond = filter['pushSubscriptions.endpoint'];
+        // the refresh of an UNSEQUENCED copy is an $elemMatch (the condition is part of the update); every copy in these tests is unsequenced
+        const elem = (filter.pushSubscriptions as { $elemMatch?: { endpoint: string; seq: unknown } } | undefined)?.$elemMatch;
+        if (elem && JSON.stringify(elem.seq) !== '{"$exists":false}') throw new Error('unexpected elemMatch');
+        const cond = elem ? elem.endpoint : filter['pushSubscriptions.endpoint'];
         const matchesDoc = (r: UserRow) => {
           if (cond === undefined) return true;
           if (typeof cond === 'string') return r.pushSubscriptions.some((s) => s.endpoint === cond);
