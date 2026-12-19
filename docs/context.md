@@ -1370,16 +1370,30 @@ through `utils/pushOwnership.ts`:
   before it: nothing runs once the bound has passed, while any session is active, or if ANY auth transition happened since
   sign-out (the release records `sessionGeneration` when it starts; `signOut` therefore ends the session first and starts the
   release after). The mirror image: `subscribePush` records the session generation and stops at every await boundary once it
-  changed (it never sends a registration for a signed-out account), and EVERY subscribe request it had already SENT is tracked
-  in a set (each entry removes itself when it settles, success or failure); the release waits for the whole set (inside the same
-  4 s bound, session re-checked after each wait) before it looks at the subscription or sends its unsubscribe, so the server
-  receives subscribe, then unsubscribe, however the answers are ordered. Residual: a subscribe request that outlasts the bound is
-  still applied by the server after the release gave up, leaving the signed-out account as owner of that endpoint until the
-  next account subscribes from this browser (ordering it needs a client-supplied sequence on the server; not built). A session
+  changed (it never sends a registration for a signed-out account). A subscribe request it had already SENT is NOT waited for
+  any more: ordering is the server's job (next bullet), so the release goes out at once even when a subscribe request outlasts
+  the bound. A session
   that ends by itself (expiry, rejected token) and "Use another account" on the invitation page do not release; the next
   account's `subscribe` takes the endpoint over.
+- **Ordering by client sequence (P8a follow-up).** Every `subscribe` and `unsubscribe` the client sends carries `seq`: wall-clock
+  milliseconds made strictly increasing per tab (`nextPushSequence`), so the order of CREATION decides, not the order of arrival
+  (tabs of one profile share a clock; two tabs in the same millisecond can tie and the first to arrive wins). The sign-out release
+  takes its `seq` when sign-out starts, before anything is awaited, so every subscribe of the ending session carries a lower one.
+  Server side (`takeOwnershipOrdered`, `releaseOrdered`, `releasedAtOrAfter` in `utils/pushOwnership.ts`): the owner record keeps
+  the `seq` of the request that set it and an owner write only matches a record that is older (or has no `seq`), otherwise the
+  unique index rejects it and the request is `stale_owner`; and the release leaves a tombstone, `PushEndpointRelease`
+  (`models/PushEndpointRelease.model.ts`, one document per endpoint hash and account, highest released `seq` via `$max`, UNIQUE,
+  TTL 7 days), written BEFORE the owner delete, so a subscribe of that account with a `seq` not above it is ignored even when no
+  owner record existed to delete. A subscribe re-reads the tombstone after its owner write and removes the record again if a
+  release landed in between (and the stored copy), so every arrival order ends in the state the sequences dictate. A release
+  deletes the owner record only if it names the caller AND was set by an older request, and keeps the stored copy if the account
+  has subscribed again since. A stale request is answered `200 { ok: true, applied: false }`, never an error. `seq` is optional:
+  a request without one (a client that predates this) behaves exactly as before (arrival order, no tombstone, no `seq` on the
+  record); one that is not a positive safe integer, or is more than a day ahead of the server clock, is a 400. Records written
+  before this change have no `seq` and are replaced by any sequenced subscribe. Verified by in-memory doubles (every order of
+  subscribe, release and another account's subscribe) and, CI-gated, by `tests/pushOrdering.realmongo.test.ts`.
 - **Stated limits.** After an offline sign-out the old owner stays the owner of a LIVE endpoint until the next account subscribes
-  from that browser (the browser subscription is no longer removed as a fallback). A second tab of the SAME account loses
+  from that browser (the browser subscription is no longer removed as a fallback). A release that never reaches the server (offline, tab killed) is still never recorded: ordering cannot order a request that was never sent. A second tab of the SAME account loses
   its relay when the first tab signs out (the record is released) until that tab subscribes again (its next mount). A takeover
   and a relay in flight can cross within one request.
 

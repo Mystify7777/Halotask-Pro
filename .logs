@@ -18,6 +18,22 @@
   "entries": [
     {
       "date": "2026-12-19",
+      "category": "Security",
+      "title": "Push endpoint ordering by client sequence, with a release tombstone (P8a follow-up)",
+      "description": "Closes the documented residual of the P8a sign-out release: a subscribe request that outlasted the 4 s bound was still applied by the server after the release gave up, leaving the signed-out account the owner of the endpoint. Every /api/push/subscribe and /api/push/unsubscribe the client sends now carries seq (wall-clock milliseconds made strictly increasing per tab; the sign-out release takes its seq when sign-out starts, so every subscribe of the ending session is lower). The server applies an operation on an endpoint only if it is newer: PushEndpointOwner keeps the seq of the request that set it and an owner write only matches an older record (otherwise the unique index rejects it: stale), and a release writes a tombstone, the new PushEndpointRelease collection (one document per endpoint hash and account, highest seq via $max, unique, TTL 7 days), BEFORE it deletes the owner record, so a subscribe of that account with a seq not above it is ignored even when there was no record to delete. A subscribe re-reads the tombstone after its owner write and undoes itself (record and stored copy) if a release landed in between, so every arrival order ends in the state the sequences dictate. A stale request is answered 200 { ok: true, applied: false }. seq is optional: a request without one behaves exactly as before; a malformed or more-than-a-day-ahead seq is a 400. Because the server orders, the client release no longer waits for in-flight subscribe requests (the pendingSubscribePosts set and wait loop are removed) and is sent at once, so the 4 s bound can no longer drop it. Not changed: the cross-tab policy (sign-out releases server-side only), the relay, project delivery. Tests: ordering route tests against in-memory doubles (every order of subscribe, release and another account's subscribe, the in-between interleavings, legacy requests, validation), sequence validator, client sequence and release tests (the old wait tests rewritten), a real-MongoDB suite (CI-gated: indexes, all permutations, concurrent runs). 24 mutants run outside the repo, 22 caught, 2 equivalent (the subscribe pre-check is redundant with the post-write re-check by design). Known limits: the real-MongoDB suite could not run in the authoring sandbox (MongoDB download blocked); a release that never reaches the server (offline, tab killed) is still never recorded; two tabs creating a request in the same millisecond can tie (first to arrive wins); a client clock set far back loses to older records of its own browser until it catches up.",
+      "files": [
+        "docs/context.md",
+        "halotasks-client/src/hooks/usePushSubscription.ts",
+        "halotasks-server/src/controllers/push.controller.ts",
+        "halotasks-server/src/models/PushEndpointRelease.model.ts",
+        "halotasks-server/src/utils/pushOwnership.ts",
+        "halotasks-server/src/utils/pushSequence.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-19",
       "category": "Bugfix",
       "title": "P8b tests: platform-independent paths; stale state-machine comment (P8b fix 3)",
       "description": "Three tests in projectNotifications.models.test.ts (who writes the ledger, who imports the models, who writes the preference) listed source files with fs.readdirSync(recursive), which returns backslash paths on Windows, so they compared 'services\\\\projectNotifications.ts' with 'services/projectNotifications.ts' and failed there (the same walk also made the models/ exclusion ineffective). A sourceFiles() helper now normalizes separators to forward slashes. The top-of-file state-machine comment in services/projectNotifications.ts still said nothing is ever retried and no row returns to pending; it now states the one bounded exception (a throw in the pre-send checks releases the claim, at most MAX_LOOKUP_ATTEMPTS) next to the unchanged rule that nothing is retried once the send may have started. No behaviour change. Not run on Windows in the authoring sandbox (Linux): the separator handling is by construction.",
@@ -3023,5 +3039,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-19T06:11:25.959Z"
+  "lastUpdated": "2026-12-19T10:04:15.821Z"
 }

@@ -27,13 +27,18 @@ export async function registerSW(): Promise<ServiceWorkerRegistration | null> {
 }
 
 /**
- * Every `/api/push/subscribe` request that `subscribePush` has SENT and that has not settled yet (several calls can overlap: a
- * remount, a second hook instance). A request already on the wire cannot be recalled, and the server applies requests in the
- * order it receives them, so a sign-out's unsubscribe sent while any of them is pending could arrive FIRST and be undone by it,
- * leaving the signed-out account the owner of the endpoint. The sign-out release therefore waits for ALL of them (inside its own
- * bound) before it looks at the subscription or sends anything. Each entry removes itself when it settles, whatever the outcome.
+ * The sequence stamped on every `/api/push/subscribe` and `/api/push/unsubscribe` request (P8a ordering). Wall-clock milliseconds,
+ * made strictly increasing within this tab, so a request created LATER always carries a HIGHER number than one created earlier,
+ * also across the tabs of one browser profile (they share one clock). The server applies an operation on an endpoint only if its
+ * sequence is above the highest one it has applied, so the ORDER OF CREATION decides, not the order of arrival: a subscribe that is
+ * still on the wire when the person signs out can no longer be applied after the sign-out's release. Two tabs creating a request
+ * in the same millisecond can tie; the server then applies the first to arrive and ignores the other.
  */
-const pendingSubscribePosts = new Set<Promise<void>>();
+let lastPushSequence = 0;
+export function nextPushSequence(): number {
+  lastPushSequence = Math.max(lastPushSequence + 1, Date.now());
+  return lastPushSequence;
+}
 
 export async function subscribePush(): Promise<boolean> {
   if (!VAPID_PUBLIC_KEY) {
@@ -62,16 +67,8 @@ export async function subscribePush(): Promise<boolean> {
     });
     if (sessionEnded()) return false;
 
-    // The request is created in the same tick as the check above. From here it is tracked until it settles (see above).
-    const posting = apiClient.post('/api/push/subscribe', subscription.toJSON());
-    const settled: Promise<void> = posting.then(
-      () => undefined,
-      () => undefined,
-    );
-    pendingSubscribePosts.add(settled);
-    void settled.then(() => pendingSubscribePosts.delete(settled));
-
-    await posting;
+    // The sequence is taken in the same tick as the session check above, so it is older than any sign-out of this session.
+    await apiClient.post('/api/push/subscribe', { ...subscription.toJSON(), seq: nextPushSequence() });
     return true;
   } catch (error) {
     console.warn('[Push] Subscription failed:', error);
@@ -94,7 +91,7 @@ export async function unsubscribePush(): Promise<void> {
 
     await Promise.all([
       subscription.unsubscribe(),
-      apiClient.post('/api/push/unsubscribe', { endpoint: subscription.endpoint }),
+      apiClient.post('/api/push/unsubscribe', { endpoint: subscription.endpoint, seq: nextPushSequence() }),
     ]);
   } catch (error) {
     console.warn('[Push] Unsubscribe failed:', error);
@@ -125,8 +122,9 @@ export const SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS = 4_000;
  * auth session generation is still the one that existed when this was called (it changes on EVERY auth transition, so "B signed
  * in and out meanwhile" is detected, which "nobody is signed in" would not). It must be called AFTER the session has ended
  * (signOut does). (2) A `subscribePush` of the account that is signing out stops at every await boundary once the generation
- * changed (it never sends a registration for a dead session), and every subscribe request it had already sent is waited for
- * here before anything is looked at or sent, so the server sees subscribe, then unsubscribe, never the reverse.
+ * changed (it never sends a registration for a dead session). A subscribe request it had ALREADY sent is not waited for: it carries
+ * a lower sequence than this release, and the server orders by sequence (it keeps a marker for the release), so it is ignored even
+ * when it arrives after the release, however long it stays in flight.
  */
 export async function releasePushOnSignOut(token: string): Promise<void> {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
@@ -141,16 +139,13 @@ export async function releasePushOnSignOut(token: string): Promise<void> {
     return !abandoned && token === null && sessionGeneration === generation;
   };
 
+  // Taken when the sign-out starts, before anything is awaited: every subscribe request of the session that is ending was created
+  // earlier and carries a lower number, so the server ignores one that arrives after this release (see nextPushSequence).
+  const seq = nextPushSequence();
+
   const release = async () => {
     const registration = await navigator.serviceWorker.ready;
     if (!mayAct()) return;
-
-    // Subscribe requests already sent for the session that is ending must reach the server BEFORE the unsubscribe does. New ones
-    // cannot start (the session generation changed), but the set is re-read until it is empty in case one was added meanwhile.
-    while (pendingSubscribePosts.size > 0) {
-      await Promise.all([...pendingSubscribePosts]);
-      if (!mayAct()) return;
-    }
 
     const subscription = await registration.pushManager.getSubscription();
     if (!subscription || !mayAct()) {
@@ -160,7 +155,7 @@ export async function releasePushOnSignOut(token: string): Promise<void> {
     // Server release only (see the cross-tab policy above); the browser subscription is deliberately left alone.
     await axios.post(
       '/api/push/unsubscribe',
-      { endpoint: subscription.endpoint },
+      { endpoint: subscription.endpoint, seq },
       {
         baseURL: apiClient.defaults.baseURL,
         timeout: SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS,
