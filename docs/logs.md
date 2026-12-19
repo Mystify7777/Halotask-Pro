@@ -1637,6 +1637,12 @@ Groundwork for server-initiated notifications; changes personal push (authorized
 
 ### December 2026
 
+#### P8b tests: platform-independent paths; stale state-machine comment (P8b fix 3)
+
+**2026-12-19 · Bugfix · completed · Priority: high**
+
+Three tests in projectNotifications.models.test.ts (who writes the ledger, who imports the models, who writes the preference) listed source files with fs.readdirSync(recursive), which returns backslash paths on Windows, so they compared 'services\\projectNotifications.ts' with 'services/projectNotifications.ts' and failed there (the same walk also made the models/ exclusion ineffective). A sourceFiles() helper now normalizes separators to forward slashes. The top-of-file state-machine comment in services/projectNotifications.ts still said nothing is ever retried and no row returns to pending; it now states the one bounded exception (a throw in the pre-send checks releases the claim, at most MAX_LOOKUP_ATTEMPTS) next to the unchanged rule that nothing is retried once the send may have started. No behaviour change. Not run on Windows in the authoring sandbox (Linux): the separator handling is by construction.
+
 #### P8b real-MongoDB test: respect the ProjectActivity write guard (P8b fix 2)
 
 **2026-12-19 · Bugfix · completed · Priority: high**

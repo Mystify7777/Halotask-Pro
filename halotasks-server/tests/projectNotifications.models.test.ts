@@ -11,6 +11,8 @@ import User from '../src/models/User.model';
 // That the database ENFORCES them is proved by tests/projectNotifications.realmongo.test.ts (CI only).
 
 const src = path.join(__dirname, '..', 'src');
+// Paths are compared with forward slashes on every platform (readdirSync returns backslashes on Windows).
+const sourceFiles = (): string[] => fs.readdirSync(src, { recursive: true, encoding: 'utf8' }).map((file) => file.split(path.sep).join('/'));
 const code = (file: string) => fs.readFileSync(path.join(src, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 const indexes = (schema: { indexes: () => [Record<string, unknown>, Record<string, unknown>][] }) => schema.indexes().map(([keys, options]) => ({ keys: Object.entries(keys), options }));
 
@@ -73,24 +75,21 @@ describe('who writes what (P8b)', () => {
   const writes = /\b(ProjectNotification|NotificationCounter)\s*\.\s*(create|insertMany|bulkWrite|updateOne|updateMany|replaceOne|findOneAndUpdate|findOneAndReplace|findOneAndDelete|deleteOne|deleteMany)\b|new\s+(ProjectNotification|NotificationCounter)\b/;
 
   it('only the notification service writes the ledger and the counter', () => {
-    const offenders = fs
-      .readdirSync(src, { recursive: true, encoding: 'utf8' })
+    const offenders = sourceFiles()
       .filter((file) => file.endsWith('.ts') && !file.includes('models/'))
       .filter((file) => writes.test(code(file)));
     expect(offenders).toEqual(['services/projectNotifications.ts']);
   });
 
   it('only the notification service and the models import the ledger and the counter', () => {
-    const importers = fs
-      .readdirSync(src, { recursive: true, encoding: 'utf8' })
+    const importers = sourceFiles()
       .filter((file) => file.endsWith('.ts'))
       .filter((file) => /models\/(ProjectNotification|NotificationCounter)\.model/.test(fs.readFileSync(path.join(src, file), 'utf8')));
     expect(importers.sort()).toEqual(['services/projectNotifications.ts']);
   });
 
   it('the preference is written only by its controller', () => {
-    const offenders = fs
-      .readdirSync(src, { recursive: true, encoding: 'utf8' })
+    const offenders = sourceFiles()
       .filter((file) => file.endsWith('.ts'))
       .filter((file) => /projectNotifications\.push/.test(code(file)));
     expect(offenders).toEqual(['controllers/projectNotificationPrefs.controller.ts']);

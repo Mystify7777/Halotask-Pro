@@ -20,7 +20,10 @@ import { readTask, type TaskContext } from './projectTasks';
 // loses nothing durable; the next sweep finds the entry while it is inside NOTIFY_WINDOW_MS.
 //
 // STATES. pending -> claimed (conditional write, lease) -> exactly one of sent | failed | unknown | skipped. Every settled state is
-// TERMINAL: nothing is ever retried, no row returns to `pending`, no row is claimed twice. A row that no worker has claimed yet
+// TERMINAL, and once the send may have started nothing is ever retried. The ONE way back to `pending` is a throw in the PRE-SEND
+// checks (a lookup failed, nothing was attempted, so a retry cannot duplicate a message): the claim is released with `attempts`
+// counted, at most MAX_LOOKUP_ATTEMPTS in total, then the row settles `skipped`/`lookup_failed` (releaseAfterLookupFailure). No
+// row is ever claimed by two workers at once. A row that no worker has claimed yet
 // (a crash before the claim) is simply picked up by the next pass inside the window: that is its first attempt. A claim whose
 // lease ran out belonged to a worker that died; the message MAY have been sent, so it becomes `unknown`.
 //
