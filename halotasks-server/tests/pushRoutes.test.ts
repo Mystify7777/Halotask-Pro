@@ -147,6 +147,7 @@ function installModels() {
 
   vi.doMock('../src/models/PushEndpointOwner.model', () => ({
     default: {
+      exists: async () => null, // no ordered (sequenced) state in these tests
       updateOne: async (filter: { endpointHash: string }, update: { $set: { userId: string } }) => {
         await Promise.resolve();
         owners.set(filter.endpointHash, String(update.$set.userId));
@@ -168,6 +169,11 @@ function installModels() {
         }),
       }),
     },
+  }));
+
+  vi.doMock('../src/models/PushEndpointRelease.model', () => ({
+    releaseMarkExpiry: (now: Date) => now,
+    default: { exists: async () => null },
   }));
 
   vi.doMock('web-push', () => ({
@@ -269,6 +275,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.doUnmock('../src/models/User.model');
   vi.doUnmock('../src/models/PushEndpointOwner.model');
+  vi.doUnmock('../src/models/PushEndpointRelease.model');
   vi.doUnmock('web-push');
 });
 

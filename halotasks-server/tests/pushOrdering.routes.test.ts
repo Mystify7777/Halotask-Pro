@@ -12,14 +12,19 @@ import { TEST_JWT_SECRET as SECRET } from './testConfig';
 // tests/pushOrdering.realmongo.test.ts does. Requests WITHOUT a sequence must keep the old behaviour: tests/pushOwnership.routes.test.ts.
 
 type Sub = { endpoint: string; expirationTime: number | null; keys: { p256dh: string; auth: string } };
-type UserRow = { _id: string; pushSubscriptions: Sub[] };
+type StoredCopy = Sub & { seq?: number };
+type UserRow = { _id: string; pushSubscriptions: StoredCopy[] };
 type Owner = { userId: string; seq?: number };
 
 const users = new Map<string, UserRow>();
 const owners = new Map<string, Owner>();
 const releases = new Map<string, number>(); // `${hash}|${userId}` -> highest released sequence
 const log: string[] = [];
-const hooks: { beforeOwnerUpdate: null | (() => Promise<void>); beforeUserStore: null | (() => Promise<void>) } = { beforeOwnerUpdate: null, beforeUserStore: null };
+const hooks: { beforeOwnerUpdate: null | (() => Promise<void>); beforeUserStore: null | (() => Promise<void>); afterOwnerDelete: null | (() => Promise<void>) } = {
+  beforeOwnerUpdate: null,
+  beforeUserStore: null,
+  afterOwnerDelete: null,
+};
 const sendCalls: string[] = [];
 
 const sha = (endpoint: string) => createHash('sha256').update(endpoint, 'utf8').digest('hex');
@@ -42,36 +47,63 @@ function installModels() {
     default: {
       updateOne: async (filter: Record<string, unknown>, update: Record<string, unknown>) => {
         await Promise.resolve();
-        if (hooks.beforeUserStore) {
+        if (hooks.beforeUserStore && !('$pull' in update)) {
           const run = hooks.beforeUserStore;
           hooks.beforeUserStore = null;
           await run();
         }
         const row = users.get(String(filter._id));
+        if (!row) return { matchedCount: 0, modifiedCount: 0 };
+
+        if ('$pull' in update) {
+          // { endpoint, seq: n | { $lt: n } | { $exists: false } }: a query on each element, like MongoDB's $pull
+          const cond = (update.$pull as { pushSubscriptions: { endpoint: string; seq: number | { $lt?: number; $exists?: boolean } } }).pushSubscriptions;
+          const matches = (e: StoredCopy) =>
+            e.endpoint === cond.endpoint &&
+            (typeof cond.seq === 'number'
+              ? e.seq === cond.seq
+              : cond.seq.$exists === false
+                ? e.seq === undefined
+                : e.seq !== undefined && e.seq < (cond.seq.$lt as number));
+          log.push(`pull ${JSON.stringify(cond.seq)}`);
+          row.pushSubscriptions = row.pushSubscriptions.filter((e) => !matches(e));
+          return { matchedCount: 1, modifiedCount: 1 };
+        }
+
+        const elem = filter.pushSubscriptions as { $elemMatch: { endpoint: string; $or: Record<string, unknown>[] } } | undefined;
         const cond = filter['pushSubscriptions.endpoint'];
-        const has = (r: UserRow) =>
+        if (elem) {
+          // ordered refresh: replace the copy only if it is older than the new one
+          const next = clone((update.$set as Record<string, StoredCopy>)['pushSubscriptions.$']);
+          const i = row.pushSubscriptions.findIndex((e) => e.endpoint === elem.$elemMatch.endpoint && olderThan(e as unknown as Owner, elem.$elemMatch.$or, next.seq as number));
+          if (i < 0) return { matchedCount: 0, modifiedCount: 0 };
+          row.pushSubscriptions[i] = next;
+          return { matchedCount: 1, modifiedCount: 1 };
+        }
+        const has =
           typeof cond === 'string'
-            ? r.pushSubscriptions.some((s) => s.endpoint === cond)
-            : !r.pushSubscriptions.some((s) => s.endpoint === (cond as { $ne: string }).$ne);
-        if (!row || !has(row)) return { matchedCount: 0, modifiedCount: 0 };
+            ? row.pushSubscriptions.some((e) => e.endpoint === cond)
+            : !row.pushSubscriptions.some((e) => e.endpoint === (cond as { $ne: string }).$ne);
+        if (!has) return { matchedCount: 0, modifiedCount: 0 };
         if ('$set' in update) {
-          const i = row.pushSubscriptions.findIndex((s) => s.endpoint === cond);
-          row.pushSubscriptions[i] = clone((update.$set as Record<string, Sub>)['pushSubscriptions.$']);
+          const i = row.pushSubscriptions.findIndex((e) => e.endpoint === cond);
+          row.pushSubscriptions[i] = clone((update.$set as Record<string, StoredCopy>)['pushSubscriptions.$']);
         } else {
-          const spec = (update.$push as { pushSubscriptions: { $each: Sub[]; $slice: number } }).pushSubscriptions;
+          const spec = (update.$push as { pushSubscriptions: { $each: StoredCopy[]; $slice: number } }).pushSubscriptions;
           row.pushSubscriptions = [...row.pushSubscriptions, ...clone(spec.$each)].slice(spec.$slice);
         }
         return { matchedCount: 1, modifiedCount: 1 };
       },
-      findByIdAndUpdate: async (id: string, update: { $pull: { pushSubscriptions: { endpoint: unknown } } }) => {
+      findByIdAndUpdate: async (id: string, update: { $pull: { pushSubscriptions: { endpoint: unknown; seq?: { $exists: boolean } } } }) => {
         await Promise.resolve();
-        const cond = update.$pull.pushSubscriptions.endpoint;
+        const cond = update.$pull.pushSubscriptions;
         const row = users.get(id);
         if (!row) return null;
-        const gone = typeof cond === 'string' ? new Set([cond]) : new Set((cond as { $in: string[] }).$in);
-        row.pushSubscriptions = row.pushSubscriptions.filter((s) => !gone.has(s.endpoint));
+        log.push(`legacy-pull ${JSON.stringify(cond.seq ?? null)}`);
+        row.pushSubscriptions = row.pushSubscriptions.filter((e) => !(e.endpoint === cond.endpoint && (cond.seq?.$exists === false ? e.seq === undefined : true)));
         return row;
       },
+      exists: async (filter: { _id: string }) => (users.has(String(filter._id)) ? { _id: filter._id } : null),
       findById: (id: string) => ({
         select: (fields: string) => ({
           lean: async () => {
@@ -96,6 +128,8 @@ function installModels() {
         }
         const hash = filter.endpointHash as string;
         const existing = owners.get(hash);
+        // a request without a sequence only matches a record that has none; otherwise the upsert hits the unique index
+        if (existing && (filter.seq as { $exists?: boolean } | undefined)?.$exists === false && existing.seq !== undefined) throw dup();
         if (existing && filter.$or) {
           const seq = update.$set.seq as number;
           if (!olderThan(existing, filter.$or, seq)) throw dup(); // the filter does not match, the upsert hits the unique index
@@ -110,18 +144,24 @@ function installModels() {
         for (const h of hashes(filter)) {
           const record = owners.get(h);
           if (!record || record.userId !== String(filter.userId)) continue;
-          if (filter.seq !== undefined && typeof filter.seq === 'number' && record.seq !== filter.seq) continue;
+          if (typeof filter.seq === 'number' && record.seq !== filter.seq) continue;
+          if (typeof filter.seq === 'object' && (filter.seq as { $exists?: boolean }).$exists === false && record.seq !== undefined) continue;
           if (filter.$or && !olderThan(record, filter.$or, (filter.$or.find((c) => (c.seq as { $lt?: number }).$lt !== undefined)?.seq as { $lt: number }).$lt)) continue;
           log.push('owner-delete ok');
           owners.delete(h);
+        }
+        if (hooks.afterOwnerDelete) {
+          const run = hooks.afterOwnerDelete;
+          hooks.afterOwnerDelete = null;
+          await run();
         }
         return { deletedCount: 0 };
       },
       exists: async (filter: Filter) => {
         await Promise.resolve();
         const record = owners.get(filter.endpointHash as string);
-        const gt = (filter.seq as { $gt: number }).$gt;
-        return record && record.userId === String(filter.userId) && record.seq !== undefined && record.seq > gt ? { _id: 'x' } : null;
+        const want = filter.seq as unknown as { $exists: boolean };
+        return record && want.$exists === true && record.seq !== undefined ? { _id: 'x' } : null;
       },
       find: (filter: Filter) => ({
         select: () => ({
@@ -137,6 +177,7 @@ function installModels() {
   vi.doMock('../src/models/PushEndpointRelease.model', () => ({
     releaseMarkExpiry: (now: Date) => now,
     default: {
+      exists: async (filter: { endpointHash: string; userId: string }) => (releases.has(`${filter.endpointHash}|${filter.userId}`) ? { _id: 'x' } : null),
       findOne: (filter: { endpointHash: string; userId: string }) => ({
         select: () => ({
           lean: async () => {
@@ -209,6 +250,7 @@ beforeEach(() => {
   sendCalls.length = 0;
   hooks.beforeOwnerUpdate = null;
   hooks.beforeUserStore = null;
+  hooks.afterOwnerDelete = null;
   users.set('A', { _id: 'A', pushSubscriptions: [] });
   users.set('B', { _id: 'B', pushSubscriptions: [] });
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -312,7 +354,7 @@ describe('the release marker is written before the owner record is deleted, and 
     await subscribe(app, sub(1), 'A', 10);
     log.length = 0;
     await release(app, ep(1), 'A', 11);
-    expect(log).toEqual(['mark 11', 'owner-delete ok']);
+    expect(log).toEqual(['mark 11', 'owner-delete ok', 'pull {"$lt":11}', 'pull {"$exists":false}']);
   });
 
   it('a release that lands BETWEEN the subscribe\'s check and its owner write: the record is removed again and so is the stored copy', async () => {
@@ -341,6 +383,101 @@ describe('a release that lands after the subscribe\'s check but BEFORE its store
   });
 });
 
+describe('a NEWER subscribe landing in the middle of an older release is never undone (the stored copy is removed inside one conditional update)', () => {
+  it('subscribe(20) completes after the release deleted the owner record and before it removes the stored copy: owner, copy and relay survive', async () => {
+    const app = await loadApp();
+    await subscribe(app, sub(1), 'A', 10);
+    hooks.afterOwnerDelete = async () => {
+      expect((await subscribe(app, sub(1), 'A', 20)).body).toEqual({ ok: true, applied: true });
+    };
+    await release(app, ep(1), 'A', 11);
+    expect(ownerOf(ep(1))).toBe('A');
+    expect(stored('A')).toEqual([ep(1)]);
+    expect(users.get('A')!.pushSubscriptions[0].seq).toBe(20);
+    expect((await relay(app, 'A')).body).toMatchObject({ sent: 1 });
+  });
+
+  it('an older subscribe never replaces the keys of a newer stored copy', async () => {
+    const app = await loadApp();
+    const newer = { ...sub(1), keys: { p256dh: b64(65, 4), auth: b64(16, 9) } };
+    await subscribe(app, newer, 'A', 20);
+    expect((await subscribe(app, sub(1), 'A', 10)).body).toEqual({ ok: true, applied: false });
+    expect(users.get('A')!.pushSubscriptions[0].keys.auth).toBe(newer.keys.auth);
+    expect(users.get('A')!.pushSubscriptions[0].seq).toBe(20);
+  });
+
+  it('an older subscribe finds a newer stored copy and stops there: it does not take ownership even if the owner record is gone', async () => {
+    const app = await loadApp();
+    await subscribe(app, sub(1), 'A', 20);
+    owners.delete(sha(ep(1))); // e.g. removed by a prune that failed halfway
+    expect((await subscribe(app, sub(1), 'A', 10)).body).toEqual({ ok: true, applied: false });
+    expect(ownerOf(ep(1))).toBeUndefined();
+  });
+
+  it('a release only removes a copy older than itself (sequence 20 survives release 11, a copy with no sequence does not)', async () => {
+    const app = await loadApp();
+    await subscribe(app, sub(1), 'A', 20);
+    await release(app, ep(1), 'A', 11);
+    expect(stored('A')).toEqual([ep(1)]);
+    users.get('A')!.pushSubscriptions.push({ ...sub(2) });
+    await release(app, ep(2), 'A', 5);
+    expect(stored('A')).toEqual([ep(1)]);
+  });
+});
+
+describe('requests WITHOUT a sequence (a bundle that predates ordering) cannot undo ordered state', () => {
+  it('a sequence-less subscribe does not replace a sequenced owner, of another account or of its own', async () => {
+    const app = await loadApp();
+    await subscribe(app, sub(1), 'A', 12);
+    const other = await subscribe(app, sub(1), 'B');
+    expect(other.body).toEqual({ ok: true, applied: false });
+    expect(ownerOf(ep(1))).toBe('A');
+    expect(stored('B')).toEqual([]);
+    expect((await subscribe(app, sub(1), 'A')).body).toEqual({ ok: true, applied: false });
+    expect(owners.get(sha(ep(1)))).toEqual({ userId: 'A', seq: 12 });
+  });
+
+  it('a sequence-less subscribe cannot bypass this account\'s release tombstone', async () => {
+    const app = await loadApp();
+    await release(app, ep(1), 'A', 11);
+    const late = await subscribe(app, sub(1), 'A');
+    expect(late.body).toEqual({ ok: true, applied: false });
+    expect(ownerOf(ep(1))).toBeUndefined();
+    expect(stored('A')).toEqual([]);
+    // another account is unaffected by A's tombstone
+    expect((await subscribe(app, sub(1), 'B')).body).toEqual({ ok: true });
+    expect(ownerOf(ep(1))).toBe('B');
+  });
+
+  it('a sequenced subscribe landing between the sequence-less one\'s check and its owner write still wins (the write itself is guarded)', async () => {
+    const app = await loadApp();
+    hooks.beforeOwnerUpdate = async () => {
+      await subscribe(app, sub(1), 'B', 12);
+    };
+    const legacy = await subscribe(app, sub(1), 'A');
+    expect(legacy.body).toEqual({ ok: true, applied: false });
+    expect(ownerOf(ep(1))).toBe('B');
+    expect(owners.get(sha(ep(1)))?.seq).toBe(12);
+  });
+
+  it('a sequence-less unsubscribe neither deletes a sequenced owner record nor removes a sequenced stored copy', async () => {
+    const app = await loadApp();
+    await subscribe(app, sub(1), 'A', 10);
+    expect((await release(app, ep(1), 'A')).status).toBe(200);
+    expect(ownerOf(ep(1))).toBe('A');
+    expect(stored('A')).toEqual([ep(1)]);
+    expect(releases.size).toBe(0);
+  });
+
+  it('it still releases what no sequence ever touched (a record and a copy from before ordering)', async () => {
+    const app = await loadApp();
+    await subscribe(app, sub(1), 'A'); // legacy subscribe: no sequence anywhere
+    await release(app, ep(1), 'A');
+    expect(ownerOf(ep(1))).toBeUndefined();
+    expect(stored('A')).toEqual([]);
+  });
+});
+
 describe('what the server accepts as a sequence, and requests that carry none', () => {
   it.each([[0], [-1], [1.5], ['10'], [null], [Number.MAX_SAFE_INTEGER], [Date.now() + 3 * 24 * 3600 * 1000]])('rejects seq %j with 400 on both operations and changes nothing', async (seq) => {
     const app = await loadApp();
@@ -350,7 +487,7 @@ describe('what the server accepts as a sequence, and requests that carry none', 
     expect(owners.size + releases.size + stored('A').length).toBe(0);
   });
 
-  it('a request without a sequence behaves as before: arrival order, no marker, no seq on the record', async () => {
+  it('a request without a sequence behaves as before where nothing is ordered: arrival order, no marker, no seq on the record', async () => {
     const app = await loadApp();
     await subscribe(app, sub(1), 'A');
     expect(owners.get(sha(ep(1)))).toEqual({ userId: 'A' });

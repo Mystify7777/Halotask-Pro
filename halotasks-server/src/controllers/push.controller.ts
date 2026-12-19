@@ -10,8 +10,18 @@ import {
   parseUnsubscribe,
   type ValidSubscription,
 } from '../utils/pushValidators';
-import { ownedEndpoints, releaseIfOwner, releaseOrdered, releasedAtOrAfter, takeOwnership, takeOwnershipOrdered } from '../utils/pushOwnership';
+import {
+  orderedStateExists,
+  ownedEndpoints,
+  releaseIfOwner,
+  releaseIfOwnerUnsequenced,
+  releaseOrdered,
+  releasedAtOrAfter,
+  takeOwnership,
+  takeOwnershipOrdered,
+} from '../utils/pushOwnership';
 import { parsePushSequence } from '../utils/pushSequence';
+import { removeOlderCopy, storeForCallerOrdered } from '../utils/pushStoredCopies';
 
 const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_CONTACT_EMAIL } = process.env;
 
@@ -100,27 +110,44 @@ export const subscribe = async (req: AuthenticatedRequest, res: Response): Promi
     return;
   }
 
-  if (!(await storeForCaller(userId, subscription))) {
-    res.status(401).json({ message: 'Unauthorized' });
+  if (seq !== null) {
+    const stored = await storeForCallerOrdered(userId, subscription, seq);
+    if (stored === 'no_user') {
+      res.status(401).json({ message: 'Unauthorized' });
+      return;
+    }
+    if (stored === 'stale') {
+      res.json({ ok: true, applied: false }); // a copy at least as new is already stored
+      return;
+    }
+    const taken = await takeOwnershipOrdered(userId, subscription.endpoint, seq);
+    if (taken === 'stale_released') {
+      // released between the check above and the write: the record was removed again; remove ONLY this request's own stored copy
+      await User.updateOne({ _id: userId }, { $pull: { pushSubscriptions: { endpoint: subscription.endpoint, seq } } });
+    }
+    res.json({ ok: true, applied: taken === 'applied' });
     return;
   }
 
-  if (seq !== null) {
-    const taken = await takeOwnershipOrdered(userId, subscription.endpoint, seq);
-    if (taken === 'stale_released') {
-      // released between the check above and the write: the record was removed again, so remove the stored copy as well
-      await User.findByIdAndUpdate(userId, { $pull: { pushSubscriptions: { endpoint: subscription.endpoint } } });
-    }
-    res.json({ ok: true, applied: taken === 'applied' });
+  // A request WITHOUT a sequence (an already-open tab on a bundle that predates ordering) cannot be ordered, so it must not change
+  // anything where ordered state exists: not replace a sequenced owner, not bypass this account's release tombstone.
+  if (await orderedStateExists(userId, subscription.endpoint)) {
+    res.json({ ok: true, applied: false });
+    return;
+  }
+
+  if (!(await storeForCaller(userId, subscription))) {
+    res.status(401).json({ message: 'Unauthorized' });
     return;
   }
 
   // The browser presenting this subscription now belongs to the caller (P8a): the only place ownership is created. The copy
   // another account may still hold in its own array is left alone (removing it races with a simultaneous subscribe by that
   // account and could delete the winner's entry); it is inert, because delivery requires the ownership record.
-  await takeOwnership(userId, subscription.endpoint);
+  const owned = await takeOwnership(userId, subscription.endpoint);
 
-  res.json({ ok: true });
+  // false: a sequenced request set the record meanwhile (the atomic guard in takeOwnership); this one is ignored
+  res.json(owned ? { ok: true } : { ok: true, applied: false });
 };
 
 export const unsubscribe = async (req: AuthenticatedRequest, res: Response): Promise<void> => {
@@ -140,21 +167,19 @@ export const unsubscribe = async (req: AuthenticatedRequest, res: Response): Pro
 
   if (sequence.value !== null) {
     // Ordered release (P8a): the marker and the owner record first, so that a subscribe of this account that was sent earlier and is
-    // still on the wire is ignored when it lands. The stored copy is removed unless this account has since subscribed again.
-    const { stillOwnedBySubscribeAfter } = await releaseOrdered(userId, parsed.value.endpoint, sequence.value);
-    if (!stillOwnedBySubscribeAfter) {
-      await User.findByIdAndUpdate(userId, { $pull: { pushSubscriptions: { endpoint: parsed.value.endpoint } } });
-    }
+    // still on the wire is ignored when it lands. The stored copy is removed with a condition INSIDE the single update (only a copy
+    // older than this release), so a newer subscribe landing at any moment is never undone.
+    await releaseOrdered(userId, parsed.value.endpoint, sequence.value);
+    await removeOlderCopy(userId, parsed.value.endpoint, sequence.value);
     res.json({ ok: true });
     return;
   }
 
-  // The endpoint is a validated string, so it cannot carry a query operator such as { $ne: ... }.
-  await User.findByIdAndUpdate(userId, {
-    $pull: { pushSubscriptions: { endpoint: parsed.value.endpoint } },
-  });
+  // WITHOUT a sequence it cannot be ordered, so it removes only what no sequence set: a sequenced copy and a sequenced owner record
+  // stay (a stale bundle must not undo newer state). The endpoint is a validated string, so it cannot carry a query operator.
+  await User.findByIdAndUpdate(userId, { $pull: { pushSubscriptions: { endpoint: parsed.value.endpoint, seq: { $exists: false } } } });
   // Only an owner releases ownership: a stale client of the previous account cannot remove the new owner's record.
-  await releaseIfOwner(userId, [parsed.value.endpoint]);
+  await releaseIfOwnerUnsequenced(userId, parsed.value.endpoint);
 
   res.json({ ok: true });
 };

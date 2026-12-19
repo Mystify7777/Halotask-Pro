@@ -19,16 +19,43 @@ const DUPLICATE_KEY = 11000;
 const isDuplicateKey = (error: unknown): boolean => (error as { code?: number } | null)?.code === DUPLICATE_KEY;
 
 /** Makes `userId` the one owner of `endpoint`: one atomic upsert. Two simultaneous callers can collide on the unique index; the loser repeats once. */
-export async function takeOwnership(userId: string, endpoint: string): Promise<void> {
-  const filter = { endpointHash: endpointHash(endpoint) };
+export async function takeOwnership(userId: string, endpoint: string): Promise<boolean> {
+  // A request WITHOUT a client sequence (a bundle that predates ordering) may only create or replace a record that has no sequence
+  // either: it can never overwrite state a sequenced request set. Where it would, the filter does not match, the upsert meets the
+  // unique index, and the request is ignored (false). A simultaneous first writer is absorbed by the one retry.
+  const filter = { endpointHash: endpointHash(endpoint), seq: { $exists: false } };
   const attempt = () => PushEndpointOwner.updateOne(filter, { $set: { userId, updatedAt: new Date() } }, { upsert: true });
 
   try {
     await attempt();
+    return true;
   } catch (error) {
     if (!isDuplicateKey(error)) throw error;
-    await attempt();
   }
+  try {
+    await attempt();
+    return true;
+  } catch (error) {
+    if (!isDuplicateKey(error)) throw error;
+    return false;
+  }
+}
+
+/**
+ * True when ordered (sequenced) state already exists for this request to respect: the endpoint's owner record carries a sequence
+ * (whoever owns it), or this account has a release tombstone for it. A request WITHOUT a sequence cannot be ordered against either,
+ * so it must not change anything then (P8a: compatibility must not let a stale request undo newer state).
+ */
+export async function orderedStateExists(userId: string, endpoint: string): Promise<boolean> {
+  const hash = endpointHash(endpoint);
+  const owner = await PushEndpointOwner.exists({ endpointHash: hash, seq: { $exists: true } });
+  if (owner) return true;
+  return Boolean(await PushEndpointRelease.exists({ endpointHash: hash, userId }));
+}
+
+/** Release for a request WITHOUT a sequence: deletes the caller's record only if no sequence set it. */
+export async function releaseIfOwnerUnsequenced(userId: string, endpoint: string): Promise<void> {
+  await PushEndpointOwner.deleteMany({ endpointHash: { $in: [endpointHash(endpoint)] }, userId, seq: { $exists: false } });
 }
 
 /** Deletes the records for these endpoints, but only those naming `userId`: a stale client can never release someone else's ownership. */
@@ -113,9 +140,9 @@ export async function takeOwnershipOrdered(userId: string, endpoint: string, seq
 /**
  * Ordered release: first the marker (so a subscribe still on the wire is ignored when it lands), then the owner record, which is
  * deleted only if it names this account AND was set by an older request (a re-subscribe by this account after the release stays).
- * Returns whether this account still owns the endpoint through a NEWER request (the caller then keeps its stored copy).
+ * The caller then removes the stored copy with the same condition (an older release never removes a newer copy).
  */
-export async function releaseOrdered(userId: string, endpoint: string, seq: number): Promise<{ stillOwnedBySubscribeAfter: boolean }> {
+export async function releaseOrdered(userId: string, endpoint: string, seq: number): Promise<void> {
   const hash = endpointHash(endpoint);
   const mark = () =>
     PushEndpointRelease.updateOne({ endpointHash: hash, userId }, { $max: { seq }, $set: { expireAt: releaseMarkExpiry(new Date()) } }, { upsert: true });
@@ -127,6 +154,4 @@ export async function releaseOrdered(userId: string, endpoint: string, seq: numb
   }
 
   await PushEndpointOwner.deleteMany({ endpointHash: hash, userId, $or: [{ seq: { $exists: false } }, { seq: { $lt: seq } }] });
-  const newer = await PushEndpointOwner.exists({ endpointHash: hash, userId, seq: { $gt: seq } });
-  return { stillOwnedBySubscribeAfter: Boolean(newer) };
 }

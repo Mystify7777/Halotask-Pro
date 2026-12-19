@@ -10,7 +10,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import PushEndpointOwner from '../src/models/PushEndpointOwner.model';
 import PushEndpointRelease from '../src/models/PushEndpointRelease.model';
-import { endpointHash, releaseOrdered, releasedAtOrAfter, takeOwnershipOrdered } from '../src/utils/pushOwnership';
+import User from '../src/models/User.model';
+import { endpointHash, orderedStateExists, releaseIfOwnerUnsequenced, releaseOrdered, releasedAtOrAfter, takeOwnership, takeOwnershipOrdered } from '../src/utils/pushOwnership';
+import { removeOlderCopy, storeForCallerOrdered } from '../src/utils/pushStoredCopies';
 
 let mongoServer: MongoMemoryServer;
 const ENDPOINT = 'https://fcm.googleapis.com/fcm/send/ordering-1';
@@ -30,7 +32,7 @@ beforeAll(async () => {
   await Promise.all([PushEndpointOwner.init(), PushEndpointRelease.init()]);
 });
 beforeEach(async () => {
-  await Promise.all([PushEndpointOwner.deleteMany({}), PushEndpointRelease.deleteMany({})]);
+  await Promise.all([PushEndpointOwner.deleteMany({}), PushEndpointRelease.deleteMany({}), User.deleteMany({})]);
 });
 afterAll(async () => {
   try {
@@ -97,8 +99,7 @@ describe('the stale paths', () => {
   it('a re-subscribe by the same account after its release survives a replay of the old release', async () => {
     await releaseOp(A, 11);
     expect(await subscribe(A, 20)).toBe('applied');
-    const result = await releaseOp(A, 11);
-    expect(result.stillOwnedBySubscribeAfter).toBe(true);
+    await releaseOp(A, 11);
     expect(String((await owner())?.userId)).toBe(A);
     expect((await PushEndpointRelease.findOne({}).lean())?.seq).toBe(11);
   });
@@ -121,5 +122,141 @@ describe('the stale paths', () => {
     await releaseOp(A, 20);
     await releaseOp(A, 11);
     expect((await PushEndpointRelease.findOne({}).lean())?.seq).toBe(20);
+  });
+});
+
+// -- the stored copy (User.pushSubscriptions): real $elemMatch / $or / $pull-with-conditions semantics --------------------------------
+
+const b64 = (bytes: number, first?: number) => {
+  const buf = Buffer.alloc(bytes, 7);
+  if (first !== undefined) buf[0] = first;
+  return buf.toString('base64url');
+};
+const copyOf = (auth = 16) => ({ endpoint: ENDPOINT, expirationTime: null, keys: { p256dh: b64(65, 4), auth: b64(auth) } });
+const makeUser = async (): Promise<string> => {
+  const { insertedId } = await User.collection.insertOne({ name: 'U', email: `u-${new mongoose.Types.ObjectId()}@mail.com`, passwordHash: 'x', tokenVersion: 0, pushSubscriptions: [] });
+  return String(insertedId);
+};
+const copies = async (user: string) => ((await User.findById(user).lean())?.pushSubscriptions ?? []) as { endpoint: string; seq?: number; keys: { auth: string } }[];
+
+describe('the stored copy follows the sequence (real operators)', () => {
+  it('append, then a newer request replaces it, an older or equal one does not', async () => {
+    const user = await makeUser();
+    expect(await storeForCallerOrdered(user, copyOf(16), 10)).toBe('stored');
+    expect(await storeForCallerOrdered(user, copyOf(17), 20)).toBe('stored');
+    expect(await storeForCallerOrdered(user, copyOf(18), 15)).toBe('stale');
+    expect(await storeForCallerOrdered(user, copyOf(19), 20)).toBe('stale');
+    const [only, ...rest] = await copies(user);
+    expect(rest).toEqual([]);
+    expect([only.seq, only.keys.auth]).toEqual([20, b64(17)]);
+  });
+
+  it('a user that no longer exists is reported as such, not as stale', async () => {
+    expect(await storeForCallerOrdered(new mongoose.Types.ObjectId().toString(), copyOf(), 10)).toBe('no_user');
+  });
+
+  it('a copy with no sequence (stored before ordering) is replaced by any sequenced request', async () => {
+    const user = await makeUser();
+    await User.collection.updateOne({ _id: new mongoose.Types.ObjectId(user) }, { $push: { pushSubscriptions: copyOf(16) as never } });
+    expect(await storeForCallerOrdered(user, copyOf(17), 5)).toBe('stored');
+    expect((await copies(user))[0].seq).toBe(5);
+  });
+
+  it('removeOlderCopy removes a copy older than the release or without a sequence, never a newer or equal one', async () => {
+    const user = await makeUser();
+    await storeForCallerOrdered(user, copyOf(), 20);
+    await removeOlderCopy(user, ENDPOINT, 11);
+    expect((await copies(user)).length).toBe(1);
+    await removeOlderCopy(user, ENDPOINT, 20);
+    expect((await copies(user)).length).toBe(1);
+    await removeOlderCopy(user, ENDPOINT, 21);
+    expect((await copies(user)).length).toBe(0);
+
+    await User.collection.updateOne({ _id: new mongoose.Types.ObjectId(user) }, { $push: { pushSubscriptions: copyOf() as never } });
+    await removeOlderCopy(user, ENDPOINT, 1);
+    expect((await copies(user)).length).toBe(0);
+  });
+
+  it('a newer subscribe and an older release at the same time: the newer copy and the newer owner record always survive, repeated', async () => {
+    const user = await makeUser();
+    for (let round = 0; round < 40; round += 1) {
+      await Promise.all([PushEndpointOwner.deleteMany({}), PushEndpointRelease.deleteMany({}), User.updateOne({ _id: user }, { $set: { pushSubscriptions: [] } })]);
+      await storeForCallerOrdered(user, copyOf(), 10);
+      await takeOwnershipOrdered(user, ENDPOINT, 10);
+      await Promise.all([
+        (async () => {
+          if ((await storeForCallerOrdered(user, copyOf(), 20)) === 'stored') await takeOwnershipOrdered(user, ENDPOINT, 20);
+        })(),
+        (async () => {
+          await releaseOp(user, 11);
+          await removeOlderCopy(user, ENDPOINT, 11);
+        })(),
+      ]);
+      expect((await copies(user)).map((c) => c.seq)).toEqual([20]);
+      expect(String((await owner())?.userId)).toBe(user);
+    }
+  });
+
+  it('a subscribe sent BEFORE the release and landing after it leaves neither a copy nor an owner, repeated', async () => {
+    const user = await makeUser();
+    for (let round = 0; round < 40; round += 1) {
+      await Promise.all([PushEndpointOwner.deleteMany({}), PushEndpointRelease.deleteMany({}), User.updateOne({ _id: user }, { $set: { pushSubscriptions: [] } })]);
+      await Promise.all([
+        (async () => {
+          if (await releasedAtOrAfter(user, ENDPOINT, 10)) return;
+          if ((await storeForCallerOrdered(user, copyOf(), 10)) !== 'stored') return;
+          if ((await takeOwnershipOrdered(user, ENDPOINT, 10)) === 'stale_released') await User.updateOne({ _id: user }, { $pull: { pushSubscriptions: { endpoint: ENDPOINT, seq: 10 } } });
+        })(),
+        (async () => {
+          await releaseOp(user, 11);
+          await removeOlderCopy(user, ENDPOINT, 11);
+        })(),
+      ]);
+      expect(await copies(user)).toEqual([]);
+      expect(await owner()).toBeNull();
+    }
+  });
+});
+
+describe('requests without a sequence cannot undo ordered state (real unique index)', () => {
+  it('takeOwnership refuses to replace a sequenced record (and a simultaneous first writer is absorbed)', async () => {
+    await takeOwnershipOrdered(A, ENDPOINT, 10);
+    expect(await takeOwnership(B, ENDPOINT)).toBe(false);
+    expect(String((await owner())?.userId)).toBe(A);
+    await PushEndpointOwner.deleteMany({});
+    expect(await takeOwnership(B, ENDPOINT)).toBe(true);
+    expect(await takeOwnership(A, ENDPOINT)).toBe(true); // an unsequenced record is replaced as before
+    expect(String((await owner())?.userId)).toBe(A);
+    expect((await owner())?.seq).toBeUndefined();
+  });
+
+  it('a sequenced subscribe and a sequence-less one at once: the sequenced one always ends as the owner', async () => {
+    for (let round = 0; round < 30; round += 1) {
+      await PushEndpointOwner.deleteMany({});
+      await Promise.all([takeOwnership(A, ENDPOINT), takeOwnershipOrdered(B, ENDPOINT, 12)]);
+      expect(String((await owner())?.userId)).toBe(B);
+    }
+  });
+
+  it('orderedStateExists sees a sequenced owner (anyone\'s) and this account\'s tombstone, and nothing else', async () => {
+    expect(await orderedStateExists(A, ENDPOINT)).toBe(false);
+    await takeOwnershipOrdered(B, ENDPOINT, 12);
+    expect(await orderedStateExists(A, ENDPOINT)).toBe(true);
+    await PushEndpointOwner.deleteMany({});
+    await takeOwnership(B, ENDPOINT);
+    expect(await orderedStateExists(A, ENDPOINT)).toBe(false);
+    await releaseOp(A, 11);
+    expect(await orderedStateExists(A, ENDPOINT)).toBe(true);
+    expect(await orderedStateExists(B, ENDPOINT)).toBe(false);
+  });
+
+  it('releaseIfOwnerUnsequenced deletes only a record no sequence set', async () => {
+    await takeOwnershipOrdered(A, ENDPOINT, 10);
+    await releaseIfOwnerUnsequenced(A, ENDPOINT);
+    expect(await owner()).not.toBeNull();
+    await PushEndpointOwner.deleteMany({});
+    await takeOwnership(A, ENDPOINT);
+    await releaseIfOwnerUnsequenced(A, ENDPOINT);
+    expect(await owner()).toBeNull();
   });
 });

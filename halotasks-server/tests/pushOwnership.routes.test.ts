@@ -68,6 +68,7 @@ function installModels() {
 
   vi.doMock('../src/models/PushEndpointOwner.model', () => ({
     default: {
+      exists: async () => null, // no ordered (sequenced) state in these tests
       updateOne: async (filter: unknown, update: { $set: { userId: string; updatedAt: Date } }, options: unknown) => {
         await Promise.resolve();
         ownerCalls.updateOne.push({ filter, update, options });
@@ -102,6 +103,11 @@ function installModels() {
         }),
       }),
     },
+  }));
+
+  vi.doMock('../src/models/PushEndpointRelease.model', () => ({
+    releaseMarkExpiry: (now: Date) => now,
+    default: { exists: async () => null },
   }));
 
   vi.doMock('web-push', () => ({
@@ -181,6 +187,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.doUnmock('../src/models/User.model');
   vi.doUnmock('../src/models/PushEndpointOwner.model');
+  vi.doUnmock('../src/models/PushEndpointRelease.model');
   vi.doUnmock('web-push');
 });
 
@@ -200,7 +207,7 @@ describe('ownership is created only by an authenticated subscribe', () => {
     expect(ownerCalls.updateOne).toHaveLength(1);
     const call = ownerCalls.updateOne[0];
     // Endpoints are case-sensitive capability URLs: the hash is of the endpoint exactly as sent.
-    expect(call.filter).toEqual({ endpointHash: sha(ep('Mixed-Case_1')) });
+    expect(call.filter).toEqual({ endpointHash: sha(ep('Mixed-Case_1')), seq: { $exists: false } }); // never replaces a sequenced record
     expect(sha(ep('Mixed-Case_1'))).not.toBe(sha(ep('mixed-case_1')));
     expect(Object.keys((call.update as { $set: object }).$set).sort()).toEqual(['updatedAt', 'userId']);
     expect(Object.keys(call.update as object)).toEqual(['$set']);
@@ -253,7 +260,8 @@ describe('ownership is created only by an authenticated subscribe', () => {
     expect(ownerCalls.updateOne).toHaveLength(1);
     expect(ownerOf(ep(2))).toBeUndefined();
 
-    // A second duplicate key in a row is not swallowed either.
+    // A second duplicate key in a row means a SEQUENCED record is there (the filter only matches an unsequenced one): the request is
+    // ignored, answered as success without applying, and nothing is claimed.
     app = await loadApp();
     ownerCalls.updateOne.length = 0;
     let n = 0;
@@ -263,7 +271,8 @@ describe('ownership is created only by an authenticated subscribe', () => {
       throw Object.assign(new Error('E11000 duplicate key'), { code: 11000 });
     };
     ownerFailure.updateOne = alwaysDuplicate;
-    expect((await subscribe(app, sub(3), 'A')).status).toBe(500);
+    const ignored = await subscribe(app, sub(3), 'A');
+    expect([ignored.status, ignored.body]).toEqual([200, { ok: true, applied: false }]);
     expect(n).toBe(2);
     expect(ownerOf(ep(3))).toBeUndefined();
   });

@@ -1386,14 +1386,21 @@ through `utils/pushOwnership.ts`:
   TTL 7 days), written BEFORE the owner delete, so a subscribe of that account with a `seq` not above it is ignored even when no
   owner record existed to delete. A subscribe re-reads the tombstone after its owner write and removes the record again if a
   release landed in between (and the stored copy), so every arrival order ends in the state the sequences dictate. A release
-  deletes the owner record only if it names the caller AND was set by an older request, and keeps the stored copy if the account
-  has subscribed again since. A stale request is answered `200 { ok: true, applied: false }`, never an error. `seq` is optional:
-  a request without one (a client that predates this) behaves exactly as before (arrival order, no tombstone, no `seq` on the
-  record); one that is not a positive safe integer, or is more than a day ahead of the server clock, is a 400. Records written
+  deletes the owner record only if it names the caller AND was set by an older request. Each stored copy in
+  `User.pushSubscriptions` also keeps the `seq` that stored it (`utils/pushStoredCopies.ts`): a sequenced store replaces a copy only
+  if that is older, and a release removes a copy only through updates whose condition is part of the single update (`$pull` of
+  `{ endpoint, seq: { $lt } }` and of `{ endpoint, seq: { $exists: false } }`), so there is no "check, then remove" window in which
+  a newer subscribe could be undone. A stale request is answered `200 { ok: true, applied: false }`, never an error. `seq` is optional,
+  but a request WITHOUT one (a tab still running a bundle that predates this) can never undo ordered state: a subscribe is ignored
+  (`applied: false`) when the endpoint's owner record carries a sequence (whoever owns it) or this account has a release tombstone
+  for it, and its owner write is itself guarded (`takeOwnership` only matches an unsequenced record, so a sequenced subscribe landing
+  between its check and its write still wins); an unsubscribe deletes only an unsequenced owner record and removes only an
+  unsequenced stored copy. Where nothing ordered exists it behaves exactly as before (arrival order, no tombstone, no `seq`). A
+  sequenced value that is not a positive safe integer, or is more than a day ahead of the server clock, is a 400. Records written
   before this change have no `seq` and are replaced by any sequenced subscribe. Verified by in-memory doubles (every order of
   subscribe, release and another account's subscribe) and, CI-gated, by `tests/pushOrdering.realmongo.test.ts`.
 - **Stated limits.** After an offline sign-out the old owner stays the owner of a LIVE endpoint until the next account subscribes
-  from that browser (the browser subscription is no longer removed as a fallback). A release that never reaches the server (offline, tab killed) is still never recorded: ordering cannot order a request that was never sent. A second tab of the SAME account loses
+  from that browser (the browser subscription is no longer removed as a fallback). A release that never reaches the server (offline, tab killed) is still never recorded: ordering cannot order a request that was never sent. A tab left open on the old bundle cannot subscribe an endpoint this account released (until its tombstone expires, 7 days, or it reloads) and cannot unsubscribe state a sequenced client set; both are by design, the reload fixes them. A sequence-less subscribe landing between a sequenced subscribe's two writes on the same account's copy can still replace the copy without its `seq` (the owner record is guarded, the copy refresh is not); the effect is an older release being able to remove that copy. A second tab of the SAME account loses
   its relay when the first tab signs out (the record is released) until that tab subscribes again (its next mount). A takeover
   and a relay in flight can cross within one request.
 
