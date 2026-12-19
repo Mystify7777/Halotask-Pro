@@ -86,6 +86,30 @@ self.addEventListener('push', (event) => {
   );
 });
 
+/**
+ * Whether an open window already shows the notification's destination. Compared as PARSED addresses, never as text: the window must
+ * be on this app's origin and on the same route (one trailing slash is ignored); a query or fragment is compared only when the
+ * destination has one. A substring test would take /dashboard?next=/projects/abc/tasks or /projects/abc/tasks-archive for the
+ * target. The root destination (every personal reminder) is shown by any window of the app, as before.
+ */
+function showsDestination(windowUrl, target) {
+  let shown;
+  let wanted;
+  try {
+    shown = new URL(windowUrl);
+    wanted = new URL(target, self.location.origin);
+  } catch {
+    return false;
+  }
+  if (shown.origin !== self.location.origin) return false;
+  if (wanted.pathname === '/' && wanted.search === '' && wanted.hash === '') return true;
+  const route = (path) => (path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path);
+  if (route(shown.pathname) !== route(wanted.pathname)) return false;
+  if (wanted.search !== '' && shown.search !== wanted.search) return false;
+  if (wanted.hash !== '' && shown.hash !== wanted.hash) return false;
+  return true;
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
 
@@ -94,7 +118,7 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if (client.url.includes(targetUrl) && 'focus' in client) {
+        if (showsDestination(client.url, targetUrl) && 'focus' in client) {
           return client.focus();
         }
       }

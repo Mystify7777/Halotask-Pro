@@ -1683,6 +1683,12 @@ Closes the documented residual of the P8a sign-out release: a subscribe request 
 
 ### December 2026
 
+#### Notification click focuses only a window that really shows the destination (PR 97 review)
+
+**2026-12-20 · Bugfix · completed · Priority: high**
+
+Review of PR 97 found that the service worker decided which open window already showed a notification's destination with client.url.includes(targetUrl), a substring test, so a notification for /projects/abc/tasks could focus a tab at /dashboard?next=/projects/abc/tasks or /projects/abc/tasks-archive instead of opening the task page. The comparison is now made on parsed addresses (showsDestination in public/sw.js): the window must be on the app's own origin and on the same route (one trailing slash ignored), and a query or fragment is compared only when the destination has one; a substring never counts. The root destination used by every personal reminder is still shown by any window of the app. Tests: misleading substrings in a query, a fragment, a longer route, a sub-route, a prefixed route and other origins (including a look-alike) open the destination instead of focusing, a trailing slash, an extra query or an extra fragment still count as the same page, a destination with its own query or fragment needs the same one, the first real match wins over an earlier misleading window, and the personal reminder path is unchanged; 8 mutants run outside the repo, all caught. Not proven here: a real browser service worker and a real notification click. Known limit: a click opens a new window when none shows the destination; it does not navigate an existing window.
+
 #### Project notifications, client (P8c): settings switch and notification click-through
 
 **2026-12-19 · Frontend · completed · Priority: high**

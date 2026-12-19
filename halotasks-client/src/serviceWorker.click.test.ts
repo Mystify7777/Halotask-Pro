@@ -144,6 +144,53 @@ describe('the click itself', () => {
     expect(sw.opened).toEqual([]);
   });
 
+  it.each([
+    ['a query that merely contains the target', '/dashboard?next=/projects/abc/tasks'],
+    ['a longer route that starts with the target', '/projects/abc/tasks-archive'],
+    ['a sub-route of the target', '/projects/abc/tasks/archive'],
+    ['a route that ends with the target', '/old/projects/abc/tasks'],
+    ['a fragment that contains the target', '/dashboard#/projects/abc/tasks'],
+    ['the target as a path on another origin', 'https://evil.example/projects/abc/tasks'],
+    ['the target path on a look-alike origin', 'https://app.halotasks.test.evil.example/projects/abc/tasks'],
+    ['a window url that cannot be parsed', 'not a url'],
+  ])('a window showing %s is NOT the destination: a new window is opened', async (_name, shownUrl) => {
+    const sw = boot();
+    sw.setWindows([shownUrl.startsWith('/') ? `${ORIGIN}${shownUrl}` : shownUrl]);
+    await sw.click({ url: '/projects/abc/tasks' });
+    expect(sw.focused).toEqual([]);
+    expect(sw.opened).toEqual(['/projects/abc/tasks']);
+  });
+
+  it.each([
+    ['the same route with one trailing slash', '/projects/abc/tasks/'],
+    ['the same route with a query the destination does not have', '/projects/abc/tasks?filter=mine'],
+    ['the same route with a fragment the destination does not have', '/projects/abc/tasks#top'],
+  ])('%s IS the destination: the window is focused', async (_name, shownUrl) => {
+    const sw = boot();
+    sw.setWindows([`${ORIGIN}${shownUrl}`]);
+    await sw.click({ url: '/projects/abc/tasks' });
+    expect(sw.focused).toEqual([`${ORIGIN}${shownUrl}`]);
+    expect(sw.opened).toEqual([]);
+  });
+
+  it('a destination with a query or fragment needs the window to show the same one', async () => {
+    const sw = boot();
+    sw.setWindows([`${ORIGIN}/projects/abc/tasks?x=2`, `${ORIGIN}/projects/abc/tasks#other`]);
+    await sw.click({ url: '/projects/abc/tasks?x=1' });
+    expect(sw.opened).toEqual(['/projects/abc/tasks?x=1']);
+    const sw2 = boot();
+    sw2.setWindows([`${ORIGIN}/projects/abc/tasks#other`, `${ORIGIN}/projects/abc/tasks#me`]);
+    await sw2.click({ url: '/projects/abc/tasks#me' });
+    expect(sw2.focused).toEqual([`${ORIGIN}/projects/abc/tasks#me`]);
+  });
+
+  it('the first window that really shows it is focused, not an earlier misleading one', async () => {
+    const sw = boot();
+    sw.setWindows([`${ORIGIN}/dashboard?next=/projects/abc/tasks`, `${ORIGIN}/projects/abc/tasks`]);
+    await sw.click({ url: '/projects/abc/tasks' });
+    expect(sw.focused).toEqual([`${ORIGIN}/projects/abc/tasks`]);
+  });
+
   it('a click on a personal reminder behaves as before: root, focus any open window', async () => {
     const sw = boot();
     sw.setWindows([`${ORIGIN}/dashboard`]);
@@ -152,6 +199,14 @@ describe('the click itself', () => {
     const alone = boot();
     await alone.click({ url: '/' });
     expect(alone.opened).toEqual(['/']);
+  });
+
+  it('a personal reminder does not take a window of another origin for the app', async () => {
+    const sw = boot();
+    sw.setWindows(['https://evil.example/']);
+    await sw.click({ url: '/' });
+    expect(sw.focused).toEqual([]);
+    expect(sw.opened).toEqual(['/']);
   });
 
   it('a notification with no stored data goes to the root', async () => {
