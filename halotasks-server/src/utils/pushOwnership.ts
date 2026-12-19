@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import PushEndpointOwner from '../models/PushEndpointOwner.model';
+import PushEndpointRelease, { releaseMarkExpiry } from '../models/PushEndpointRelease.model';
 
 /**
  * The one rule for "may this account be sent a push at this endpoint" (P8a). Every path that sends or releases a subscription
  * goes through here: subscribe, unsubscribe, the 404/410 prune and the personal relay (and, later, project delivery).
  *
- *   - Ownership is CREATED in exactly one place, `takeOwnership`, called by the authenticated subscribe operation. Whichever
+ *   - Ownership is CREATED only by the authenticated subscribe operation: `takeOwnership` (a request without a client sequence) or
+ *     `takeOwnershipOrdered` (a request with one, see the end of this file); the two are the same rule, the second adds ordering. Whichever
  *     account's browser presents the subscription is the owner; the last writer wins and exactly one record exists.
  *   - Nothing else creates or claims a record. `ownedEndpoints` only reads.
  *   - Every function throws when the database does; callers must not send on an error (fail closed).
@@ -49,4 +51,82 @@ export async function ownedEndpoints(userId: string, endpoints: string[]): Promi
     if (endpoint !== undefined) owned.add(endpoint);
   }
   return owned;
+}
+
+// -- Ordering (P8a): requests that carry a client sequence ---------------------------------------------------------------------
+//
+// A subscribe or unsubscribe stamped with a sequence is applied only if it is NEWER than what the server already applied for that
+// endpoint, whatever order the requests arrive in. Two things carry the state:
+//   - the owner record's `seq`: the sequence of the request that made the current owner (a stale subscribe cannot replace it);
+//   - the release marker (PushEndpointRelease): "this account released this endpoint at sequence S", kept even when there was
+//     nothing to delete, so a subscribe of that account that was sent BEFORE the release but arrives after it is ignored.
+// Requests without a sequence use the functions above, unchanged.
+
+export type OrderedTake = 'applied' | 'stale_owner' | 'stale_released';
+
+const releaseSeq = async (userId: string, hash: string): Promise<number | null> => {
+  const mark = (await PushEndpointRelease.findOne({ endpointHash: hash, userId }).select('seq').lean()) as { seq: number } | null;
+  return mark ? mark.seq : null;
+};
+
+/** True when this account released the endpoint at or after `seq`: a subscribe with this sequence must not be applied. */
+export async function releasedAtOrAfter(userId: string, endpoint: string, seq: number): Promise<boolean> {
+  const marked = await releaseSeq(userId, endpointHash(endpoint));
+  return marked !== null && marked >= seq;
+}
+
+/**
+ * Ordered `takeOwnership`. One atomic upsert whose filter only matches a record that is older than `seq` (or has none), so a stale
+ * request finds the unique index occupied and changes nothing. After it, the release marker is read again: a release that landed
+ * between the caller's check and this write has already run its delete, so the record just written is removed here (compensation).
+ * Whatever the interleaving, the end state is "released".
+ */
+export async function takeOwnershipOrdered(userId: string, endpoint: string, seq: number): Promise<OrderedTake> {
+  const hash = endpointHash(endpoint);
+  const attempt = () =>
+    PushEndpointOwner.updateOne(
+      { endpointHash: hash, $or: [{ seq: { $exists: false } }, { seq: { $lt: seq } }] },
+      { $set: { userId, seq, updatedAt: new Date() } },
+      { upsert: true },
+    );
+
+  try {
+    await attempt();
+  } catch (error) {
+    if (!isDuplicateKey(error)) throw error;
+    try {
+      await attempt(); // a simultaneous first writer may have been older: look again once
+    } catch (second) {
+      if (!isDuplicateKey(second)) throw second;
+      return 'stale_owner'; // the record exists and is not older than this request
+    }
+  }
+
+  const marked = await releaseSeq(userId, hash);
+  if (marked !== null && marked >= seq) {
+    await PushEndpointOwner.deleteMany({ endpointHash: hash, userId, seq });
+    return 'stale_released';
+  }
+  return 'applied';
+}
+
+/**
+ * Ordered release: first the marker (so a subscribe still on the wire is ignored when it lands), then the owner record, which is
+ * deleted only if it names this account AND was set by an older request (a re-subscribe by this account after the release stays).
+ * Returns whether this account still owns the endpoint through a NEWER request (the caller then keeps its stored copy).
+ */
+export async function releaseOrdered(userId: string, endpoint: string, seq: number): Promise<{ stillOwnedBySubscribeAfter: boolean }> {
+  const hash = endpointHash(endpoint);
+  const mark = () =>
+    PushEndpointRelease.updateOne({ endpointHash: hash, userId }, { $max: { seq }, $set: { expireAt: releaseMarkExpiry(new Date()) } }, { upsert: true });
+  try {
+    await mark();
+  } catch (error) {
+    if (!isDuplicateKey(error)) throw error;
+    await mark();
+  }
+
+  await PushEndpointOwner.deleteMany({ endpointHash: hash, userId, $or: [{ seq: { $exists: false } }, { seq: { $lt: seq } }] });
+  const newer = await PushEndpointOwner.exists({ endpointHash: hash, userId, seq: { $gt: seq } });
+  return { stillOwnedBySubscribeAfter: Boolean(newer) };
 }

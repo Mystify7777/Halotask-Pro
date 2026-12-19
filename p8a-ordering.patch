@@ -1,0 +1,1144 @@
+diff --git a/docs/context.md b/docs/context.md
+index ea1b0eb1bee52323329df99158faf12e57e5d0be..fa4a7968bd380a24c1fb014051fb8d3e8d9537cb 100644
+--- a/docs/context.md
++++ b/docs/context.md
+@@ -1370,16 +1370,30 @@ through `utils/pushOwnership.ts`:
+   before it: nothing runs once the bound has passed, while any session is active, or if ANY auth transition happened since
+   sign-out (the release records `sessionGeneration` when it starts; `signOut` therefore ends the session first and starts the
+   release after). The mirror image: `subscribePush` records the session generation and stops at every await boundary once it
+-  changed (it never sends a registration for a signed-out account), and EVERY subscribe request it had already SENT is tracked
+-  in a set (each entry removes itself when it settles, success or failure); the release waits for the whole set (inside the same
+-  4 s bound, session re-checked after each wait) before it looks at the subscription or sends its unsubscribe, so the server
+-  receives subscribe, then unsubscribe, however the answers are ordered. Residual: a subscribe request that outlasts the bound is
+-  still applied by the server after the release gave up, leaving the signed-out account as owner of that endpoint until the
+-  next account subscribes from this browser (ordering it needs a client-supplied sequence on the server; not built). A session
++  changed (it never sends a registration for a signed-out account). A subscribe request it had already SENT is NOT waited for
++  any more: ordering is the server's job (next bullet), so the release goes out at once even when a subscribe request outlasts
++  the bound. A session
+   that ends by itself (expiry, rejected token) and "Use another account" on the invitation page do not release; the next
+   account's `subscribe` takes the endpoint over.
++- **Ordering by client sequence (P8a follow-up).** Every `subscribe` and `unsubscribe` the client sends carries `seq`: wall-clock
++  milliseconds made strictly increasing per tab (`nextPushSequence`), so the order of CREATION decides, not the order of arrival
++  (tabs of one profile share a clock; two tabs in the same millisecond can tie and the first to arrive wins). The sign-out release
++  takes its `seq` when sign-out starts, before anything is awaited, so every subscribe of the ending session carries a lower one.
++  Server side (`takeOwnershipOrdered`, `releaseOrdered`, `releasedAtOrAfter` in `utils/pushOwnership.ts`): the owner record keeps
++  the `seq` of the request that set it and an owner write only matches a record that is older (or has no `seq`), otherwise the
++  unique index rejects it and the request is `stale_owner`; and the release leaves a tombstone, `PushEndpointRelease`
++  (`models/PushEndpointRelease.model.ts`, one document per endpoint hash and account, highest released `seq` via `$max`, UNIQUE,
++  TTL 7 days), written BEFORE the owner delete, so a subscribe of that account with a `seq` not above it is ignored even when no
++  owner record existed to delete. A subscribe re-reads the tombstone after its owner write and removes the record again if a
++  release landed in between (and the stored copy), so every arrival order ends in the state the sequences dictate. A release
++  deletes the owner record only if it names the caller AND was set by an older request, and keeps the stored copy if the account
++  has subscribed again since. A stale request is answered `200 { ok: true, applied: false }`, never an error. `seq` is optional:
++  a request without one (a client that predates this) behaves exactly as before (arrival order, no tombstone, no `seq` on the
++  record); one that is not a positive safe integer, or is more than a day ahead of the server clock, is a 400. Records written
++  before this change have no `seq` and are replaced by any sequenced subscribe. Verified by in-memory doubles (every order of
++  subscribe, release and another account's subscribe) and, CI-gated, by `tests/pushOrdering.realmongo.test.ts`.
+ - **Stated limits.** After an offline sign-out the old owner stays the owner of a LIVE endpoint until the next account subscribes
+-  from that browser (the browser subscription is no longer removed as a fallback). A second tab of the SAME account loses
++  from that browser (the browser subscription is no longer removed as a fallback). A release that never reaches the server (offline, tab killed) is still never recorded: ordering cannot order a request that was never sent. A second tab of the SAME account loses
+   its relay when the first tab signs out (the record is released) until that tab subscribes again (its next mount). A takeover
+   and a relay in flight can cross within one request.
+ 
+diff --git a/halotasks-client/src/hooks/usePushSubscription.sessions.test.ts b/halotasks-client/src/hooks/usePushSubscription.sessions.test.ts
+index bddd163d7d51b9f12886ce800dd2d1e3cf89405d..cecd97e91671e82980db1b26c1a2e1feddb0c472 100644
+--- a/halotasks-client/src/hooks/usePushSubscription.sessions.test.ts
++++ b/halotasks-client/src/hooks/usePushSubscription.sessions.test.ts
+@@ -185,7 +185,7 @@ describe('sign-out never removes the browser-level subscription (it is shared by
+ 
+     expect(browser.current?.id).toBe(1);
+     expect(browser.current?.unsubscribe).not.toHaveBeenCalled();
+-    expect(apiPost).toHaveBeenCalledWith('/api/push/subscribe', { endpoint: 'https://push.example/1' });
++    expect(apiPost).toHaveBeenCalledWith('/api/push/subscribe', { endpoint: 'https://push.example/1', seq: expect.any(Number) });
+     expect(unsubscribePost).not.toHaveBeenCalled(); // A's late release saw a newer session and did nothing
+   });
+ 
+@@ -305,7 +305,9 @@ describe('a registration that is in flight when its account signs out', () => {
+     expect(apiPost).not.toHaveBeenCalled();
+   });
+ 
+-  it('a subscribe request already sent is applied BEFORE the sign-out\'s unsubscribe: the server sees subscribe, then unsubscribe', async () => {
++  const bodyOf = (call: unknown[] | undefined) => (call ? (call[1] as { endpoint: string; seq: number }) : undefined);
++
++  it('a subscribe request still on the wire does NOT hold the release back: the release is sent at once and carries a HIGHER sequence', async () => {
+     const { hook, store, signOut, apiPost } = await load();
+     const order: string[] = [];
+     const subscribeAnswer = deferred<void>();
+@@ -315,7 +317,7 @@ describe('a registration that is in flight when its account signs out', () => {
+       order.push('subscribe-answered');
+       return { data: { ok: true } };
+     }) as never);
+-    vi.spyOn(axios, 'post').mockImplementation((async () => {
++    const unsubscribePost = vi.spyOn(axios, 'post').mockImplementation((async () => {
+       order.push('unsubscribe-sent');
+       return { data: {} };
+     }) as never);
+@@ -329,18 +331,15 @@ describe('a registration that is in flight when its account signs out', () => {
+     signOut();
+     await settle();
+     await settle();
+-    expect(order).toEqual(['subscribe-sent']); // the release is holding back
++    expect(order).toEqual(['subscribe-sent', 'unsubscribe-sent']); // not held back: the SERVER orders them by sequence
+ 
+     subscribeAnswer.resolve();
+     await registering;
+-    await settle();
+-    await settle();
+-
+-    expect(order).toEqual(['subscribe-sent', 'subscribe-answered', 'unsubscribe-sent']);
+-    expect(browser.current?.id).toBe(1); // the browser subscription stays; the server record A held was released
++    expect(bodyOf(unsubscribePost.mock.calls[0])!.seq).toBeGreaterThan(bodyOf(apiPost.mock.calls[0])!.seq);
++    expect(browser.current?.id).toBe(1); // the browser subscription stays; only the server record is released
+   });
+ 
+-  it('the release waits for a subscribe request only inside its bound: after it, nothing is sent even when the request finally settles', async () => {
++  it('a subscribe request that outlasts the bound is still ordered: the release was sent inside the bound with a higher sequence', async () => {
+     const { hook, store, signOut, apiPost } = await load();
+     const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+     const subscribeAnswer = deferred<void>();
+@@ -356,95 +355,42 @@ describe('a registration that is in flight when its account signs out', () => {
+     signOut();
+     await vi.advanceTimersByTimeAsync(hook.SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);
+ 
++    expect(unsubscribePost).toHaveBeenCalledTimes(1); // before this change it was abandoned here and nothing was ever sent
+     subscribeAnswer.resolve();
+     await registering;
+     await settle();
+-    await settle();
+-
+-    expect(unsubscribePost).not.toHaveBeenCalled();
+-    expect(browser.registration.pushManager.getSubscription).not.toHaveBeenCalled();
+-    expect(browser.current?.id).toBe(1); // left for the next account's subscribePush, which takes the endpoint over server-side
++    expect(unsubscribePost).toHaveBeenCalledTimes(1);
++    expect(bodyOf(unsubscribePost.mock.calls[0])!.seq).toBeGreaterThan(bodyOf(apiPost.mock.calls[0])!.seq);
+   });
+ 
+-  it('TWO overlapping registrations: the release waits for BOTH, even when the second one is answered first', async () => {
++  it('TWO overlapping registrations: both carry a sequence below the release, whatever order they are answered in', async () => {
+     const { hook, store, signOut, apiPost } = await load();
+-    const order: string[] = [];
+     const answers = [deferred<void>(), deferred<void>()];
+     let n = 0;
+     apiPost.mockImplementation((async () => {
+-      const i = n++;
+-      order.push(`subscribe-${i + 1}-sent`);
+-      await answers[i].promise;
+-      order.push(`subscribe-${i + 1}-answered`);
++      await answers[n++].promise;
+       return { data: { ok: true } };
+     }) as never);
+-    vi.spyOn(axios, 'post').mockImplementation((async () => {
+-      order.push('unsubscribe-sent');
+-      return { data: {} };
+-    }) as never);
++    const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+     browser.ready = Promise.resolve(browser.registration);
+ 
+     store.getState().setAuth({ token: 'tok-A', user: user('a') });
+     const first = hook.subscribePush();
+     const second = hook.subscribePush();
+     await settle();
+-    expect(order).toEqual(['subscribe-1-sent', 'subscribe-2-sent']);
+-
+     signOut();
+-    answers[1].resolve(); // the SECOND request is answered first
+-    await settle();
+-    await settle();
+-    expect(order).not.toContain('unsubscribe-sent'); // the first is still on the wire: still holding back
+-
++    answers[1].resolve();
+     answers[0].resolve();
+     await Promise.all([first, second]);
+     await settle();
+-    await settle();
+-
+-    expect(order).toEqual([
+-      'subscribe-1-sent',
+-      'subscribe-2-sent',
+-      'subscribe-2-answered',
+-      'subscribe-1-answered',
+-      'unsubscribe-sent',
+-    ]);
+-  });
+-
+-  it('TWO overlapping registrations answered in sending order: the release still waits for the SECOND', async () => {
+-    const { hook, store, signOut, apiPost } = await load();
+-    const order: string[] = [];
+-    const answers = [deferred<void>(), deferred<void>()];
+-    let n = 0;
+-    apiPost.mockImplementation((async () => {
+-      const i = n++;
+-      await answers[i].promise;
+-      order.push(`subscribe-${i + 1}-answered`);
+-      return { data: { ok: true } };
+-    }) as never);
+-    vi.spyOn(axios, 'post').mockImplementation((async () => {
+-      order.push('unsubscribe-sent');
+-      return { data: {} };
+-    }) as never);
+-    browser.ready = Promise.resolve(browser.registration);
+-
+-    store.getState().setAuth({ token: 'tok-A', user: user('a') });
+-    const first = hook.subscribePush();
+-    const second = hook.subscribePush();
+-    await settle();
+-    signOut();
+-    answers[0].resolve(); // the first is answered; the second is still on the wire
+-    await settle();
+-    await settle();
+-    expect(order).toEqual(['subscribe-1-answered']);
+ 
+-    answers[1].resolve();
+-    await Promise.all([first, second]);
+-    await settle();
+-    await settle();
+-    expect(order).toEqual(['subscribe-1-answered', 'subscribe-2-answered', 'unsubscribe-sent']);
++    const [s1, s2] = apiPost.mock.calls.map((call) => bodyOf(call as unknown[])!.seq);
++    const release = bodyOf(unsubscribePost.mock.calls[0])!.seq;
++    expect(s2).toBeGreaterThan(s1);
++    expect(release).toBeGreaterThan(s2);
+   });
+ 
+-  it('a registration that FAILS is still removed from the tracked set: the release is not held back by it', async () => {
++  it('a registration that fails still lets the release go out, once', async () => {
+     const { hook, store, signOut, apiPost } = await load();
+     const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+     apiPost.mockRejectedValue(new Error('500'));
+@@ -459,8 +405,8 @@ describe('a registration that is in flight when its account signs out', () => {
+     expect(unsubscribePost).toHaveBeenCalledTimes(1);
+   });
+ 
+-  it('a request that settles long before sign-out is not waited for', async () => {
+-    const { hook, store, signOut } = await load();
++  it('a request that settled long before sign-out: the release still goes out once, with a higher sequence', async () => {
++    const { hook, store, signOut, apiPost } = await load();
+     const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
+     browser.ready = Promise.resolve(browser.registration);
+     store.getState().setAuth({ token: 'tok-A', user: user('a') });
+@@ -471,6 +417,20 @@ describe('a registration that is in flight when its account signs out', () => {
+     await settle();
+     await settle();
+     expect(unsubscribePost).toHaveBeenCalledTimes(1);
++    expect(bodyOf(unsubscribePost.mock.calls[0])!.seq).toBeGreaterThan(bodyOf(apiPost.mock.calls[0])!.seq);
++  });
++
++  it('the sequence only grows: in the same millisecond, and when the clock goes backwards', async () => {
++    const { hook } = await load();
++    vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
++    const a = hook.nextPushSequence();
++    expect(a).toBe(Date.parse('2030-01-01T00:00:00Z')); // wall-clock milliseconds, so tabs of one profile order consistently
++    const b = hook.nextPushSequence();
++    vi.setSystemTime(new Date('2029-12-31T00:00:00Z')); // clock set back
++    const c = hook.nextPushSequence();
++    expect(b).toBe(a + 1);
++    expect(c).toBe(b + 1);
++    expect(Number.isSafeInteger(c)).toBe(true);
+   });
+ 
+   it('a registration whose session does not change still completes', async () => {
+@@ -478,6 +438,6 @@ describe('a registration that is in flight when its account signs out', () => {
+     browser.ready = Promise.resolve(browser.registration);
+     store.getState().setAuth({ token: 'tok-A', user: user('a') });
+     expect(await hook.subscribePush()).toBe(true);
+-    expect(apiPost).toHaveBeenCalledWith('/api/push/subscribe', { endpoint: 'https://push.example/1' });
++    expect(apiPost).toHaveBeenCalledWith('/api/push/subscribe', { endpoint: 'https://push.example/1', seq: expect.any(Number) });
+   });
+ });
+diff --git a/halotasks-client/src/hooks/usePushSubscription.signOut.test.ts b/halotasks-client/src/hooks/usePushSubscription.signOut.test.ts
+index 90fe06f96a99451e61201cec3adb94f669b7624f..1d5b47a8ad1ff479811e6b723ccf4a33e28b9c19 100644
+--- a/halotasks-client/src/hooks/usePushSubscription.signOut.test.ts
++++ b/halotasks-client/src/hooks/usePushSubscription.signOut.test.ts
+@@ -62,7 +62,7 @@ describe('releasePushOnSignOut', () => {
+     expect(post).toHaveBeenCalledTimes(1);
+     const [url, body, config] = post.mock.calls[0] as [string, unknown, Record<string, unknown>];
+     expect(url).toBe('/api/push/unsubscribe');
+-    expect(body).toEqual({ endpoint: ENDPOINT });
++    expect(body).toEqual({ endpoint: ENDPOINT, seq: expect.any(Number) });
+     expect(config.headers).toEqual({ Authorization: 'Bearer tok-A' });
+     expect(config.baseURL).toBe(apiClient.defaults.baseURL);
+     expect(config.timeout).toBe(SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);
+diff --git a/halotasks-client/src/hooks/usePushSubscription.ts b/halotasks-client/src/hooks/usePushSubscription.ts
+index 7fb27fd091da4b16e86b82882265f90581cd6881..b83eefebf5fa25ca87940c24af5cbd8dc381018e 100644
+--- a/halotasks-client/src/hooks/usePushSubscription.ts
++++ b/halotasks-client/src/hooks/usePushSubscription.ts
+@@ -27,13 +27,18 @@ export async function registerSW(): Promise<ServiceWorkerRegistration | null> {
+ }
+ 
+ /**
+- * Every `/api/push/subscribe` request that `subscribePush` has SENT and that has not settled yet (several calls can overlap: a
+- * remount, a second hook instance). A request already on the wire cannot be recalled, and the server applies requests in the
+- * order it receives them, so a sign-out's unsubscribe sent while any of them is pending could arrive FIRST and be undone by it,
+- * leaving the signed-out account the owner of the endpoint. The sign-out release therefore waits for ALL of them (inside its own
+- * bound) before it looks at the subscription or sends anything. Each entry removes itself when it settles, whatever the outcome.
++ * The sequence stamped on every `/api/push/subscribe` and `/api/push/unsubscribe` request (P8a ordering). Wall-clock milliseconds,
++ * made strictly increasing within this tab, so a request created LATER always carries a HIGHER number than one created earlier,
++ * also across the tabs of one browser profile (they share one clock). The server applies an operation on an endpoint only if its
++ * sequence is above the highest one it has applied, so the ORDER OF CREATION decides, not the order of arrival: a subscribe that is
++ * still on the wire when the person signs out can no longer be applied after the sign-out's release. Two tabs creating a request
++ * in the same millisecond can tie; the server then applies the first to arrive and ignores the other.
+  */
+-const pendingSubscribePosts = new Set<Promise<void>>();
++let lastPushSequence = 0;
++export function nextPushSequence(): number {
++  lastPushSequence = Math.max(lastPushSequence + 1, Date.now());
++  return lastPushSequence;
++}
+ 
+ export async function subscribePush(): Promise<boolean> {
+   if (!VAPID_PUBLIC_KEY) {
+@@ -62,16 +67,8 @@ export async function subscribePush(): Promise<boolean> {
+     });
+     if (sessionEnded()) return false;
+ 
+-    // The request is created in the same tick as the check above. From here it is tracked until it settles (see above).
+-    const posting = apiClient.post('/api/push/subscribe', subscription.toJSON());
+-    const settled: Promise<void> = posting.then(
+-      () => undefined,
+-      () => undefined,
+-    );
+-    pendingSubscribePosts.add(settled);
+-    void settled.then(() => pendingSubscribePosts.delete(settled));
+-
+-    await posting;
++    // The sequence is taken in the same tick as the session check above, so it is older than any sign-out of this session.
++    await apiClient.post('/api/push/subscribe', { ...subscription.toJSON(), seq: nextPushSequence() });
+     return true;
+   } catch (error) {
+     console.warn('[Push] Subscription failed:', error);
+@@ -94,7 +91,7 @@ export async function unsubscribePush(): Promise<void> {
+ 
+     await Promise.all([
+       subscription.unsubscribe(),
+-      apiClient.post('/api/push/unsubscribe', { endpoint: subscription.endpoint }),
++      apiClient.post('/api/push/unsubscribe', { endpoint: subscription.endpoint, seq: nextPushSequence() }),
+     ]);
+   } catch (error) {
+     console.warn('[Push] Unsubscribe failed:', error);
+@@ -125,8 +122,9 @@ export const SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS = 4_000;
+  * auth session generation is still the one that existed when this was called (it changes on EVERY auth transition, so "B signed
+  * in and out meanwhile" is detected, which "nobody is signed in" would not). It must be called AFTER the session has ended
+  * (signOut does). (2) A `subscribePush` of the account that is signing out stops at every await boundary once the generation
+- * changed (it never sends a registration for a dead session), and every subscribe request it had already sent is waited for
+- * here before anything is looked at or sent, so the server sees subscribe, then unsubscribe, never the reverse.
++ * changed (it never sends a registration for a dead session). A subscribe request it had ALREADY sent is not waited for: it carries
++ * a lower sequence than this release, and the server orders by sequence (it keeps a marker for the release), so it is ignored even
++ * when it arrives after the release, however long it stays in flight.
+  */
+ export async function releasePushOnSignOut(token: string): Promise<void> {
+   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+@@ -141,17 +139,14 @@ export async function releasePushOnSignOut(token: string): Promise<void> {
+     return !abandoned && token === null && sessionGeneration === generation;
+   };
+ 
++  // Taken when the sign-out starts, before anything is awaited: every subscribe request of the session that is ending was created
++  // earlier and carries a lower number, so the server ignores one that arrives after this release (see nextPushSequence).
++  const seq = nextPushSequence();
++
+   const release = async () => {
+     const registration = await navigator.serviceWorker.ready;
+     if (!mayAct()) return;
+ 
+-    // Subscribe requests already sent for the session that is ending must reach the server BEFORE the unsubscribe does. New ones
+-    // cannot start (the session generation changed), but the set is re-read until it is empty in case one was added meanwhile.
+-    while (pendingSubscribePosts.size > 0) {
+-      await Promise.all([...pendingSubscribePosts]);
+-      if (!mayAct()) return;
+-    }
+-
+     const subscription = await registration.pushManager.getSubscription();
+     if (!subscription || !mayAct()) {
+       return;
+@@ -160,7 +155,7 @@ export async function releasePushOnSignOut(token: string): Promise<void> {
+     // Server release only (see the cross-tab policy above); the browser subscription is deliberately left alone.
+     await axios.post(
+       '/api/push/unsubscribe',
+-      { endpoint: subscription.endpoint },
++      { endpoint: subscription.endpoint, seq },
+       {
+         baseURL: apiClient.defaults.baseURL,
+         timeout: SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS,
+diff --git a/halotasks-server/src/controllers/push.controller.ts b/halotasks-server/src/controllers/push.controller.ts
+index da15e09900fae92cc3ff5467014c9964da6e8e39..666de9d5ee1459a49bf05ae9db53366ceed2182d 100644
+--- a/halotasks-server/src/controllers/push.controller.ts
++++ b/halotasks-server/src/controllers/push.controller.ts
+@@ -10,7 +10,8 @@ import {
+   parseUnsubscribe,
+   type ValidSubscription,
+ } from '../utils/pushValidators';
+-import { ownedEndpoints, releaseIfOwner, takeOwnership } from '../utils/pushOwnership';
++import { ownedEndpoints, releaseIfOwner, releaseOrdered, releasedAtOrAfter, takeOwnership, takeOwnershipOrdered } from '../utils/pushOwnership';
++import { parsePushSequence } from '../utils/pushSequence';
+ 
+ const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_CONTACT_EMAIL } = process.env;
+ 
+@@ -85,11 +86,35 @@ export const subscribe = async (req: AuthenticatedRequest, res: Response): Promi
+   }
+   const subscription = parsed.value;
+ 
++  const sequence = parsePushSequence(req.body);
++  if (!sequence.ok) {
++    res.status(400).json({ message: sequence.message });
++    return;
++  }
++  const seq = sequence.value;
++
++  // Ordered request (P8a): one that this account's sign-out already released, or that an equal or newer request superseded, is
++  // answered as success but changes nothing: the client must not treat an out-of-date request as an error.
++  if (seq !== null && (await releasedAtOrAfter(userId, subscription.endpoint, seq))) {
++    res.json({ ok: true, applied: false });
++    return;
++  }
++
+   if (!(await storeForCaller(userId, subscription))) {
+     res.status(401).json({ message: 'Unauthorized' });
+     return;
+   }
+ 
++  if (seq !== null) {
++    const taken = await takeOwnershipOrdered(userId, subscription.endpoint, seq);
++    if (taken === 'stale_released') {
++      // released between the check above and the write: the record was removed again, so remove the stored copy as well
++      await User.findByIdAndUpdate(userId, { $pull: { pushSubscriptions: { endpoint: subscription.endpoint } } });
++    }
++    res.json({ ok: true, applied: taken === 'applied' });
++    return;
++  }
++
+   // The browser presenting this subscription now belongs to the caller (P8a): the only place ownership is created. The copy
+   // another account may still hold in its own array is left alone (removing it races with a simultaneous subscribe by that
+   // account and could delete the winner's entry); it is inert, because delivery requires the ownership record.
+@@ -107,6 +132,23 @@ export const unsubscribe = async (req: AuthenticatedRequest, res: Response): Pro
+     return;
+   }
+ 
++  const sequence = parsePushSequence(req.body);
++  if (!sequence.ok) {
++    res.status(400).json({ message: sequence.message });
++    return;
++  }
++
++  if (sequence.value !== null) {
++    // Ordered release (P8a): the marker and the owner record first, so that a subscribe of this account that was sent earlier and is
++    // still on the wire is ignored when it lands. The stored copy is removed unless this account has since subscribed again.
++    const { stillOwnedBySubscribeAfter } = await releaseOrdered(userId, parsed.value.endpoint, sequence.value);
++    if (!stillOwnedBySubscribeAfter) {
++      await User.findByIdAndUpdate(userId, { $pull: { pushSubscriptions: { endpoint: parsed.value.endpoint } } });
++    }
++    res.json({ ok: true });
++    return;
++  }
++
+   // The endpoint is a validated string, so it cannot carry a query operator such as { $ne: ... }.
+   await User.findByIdAndUpdate(userId, {
+     $pull: { pushSubscriptions: { endpoint: parsed.value.endpoint } },
+diff --git a/halotasks-server/src/models/PushEndpointOwner.model.ts b/halotasks-server/src/models/PushEndpointOwner.model.ts
+index df1ed80d78aa3a1bb6198430a6fe315e42c77bec..080340163c4474a99b7ac09f7a820060d052c991 100644
+--- a/halotasks-server/src/models/PushEndpointOwner.model.ts
++++ b/halotasks-server/src/models/PushEndpointOwner.model.ts
+@@ -16,6 +16,8 @@ import { Schema, model, models } from 'mongoose';
+ const pushEndpointOwnerSchema = new Schema({
+   endpointHash: { type: String, required: true, minlength: 64, maxlength: 64 },
+   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
++  /** The client sequence of the request that set this owner (P8a ordering). Absent on records written before it or by a client that sends none. */
++  seq: { type: Number },
+   updatedAt: { type: Date, required: true },
+ });
+ 
+diff --git a/halotasks-server/src/models/PushEndpointRelease.model.ts b/halotasks-server/src/models/PushEndpointRelease.model.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..55a2b08f55d0860d7b4bf2bf78ae31f7e0fc738e
+--- /dev/null
++++ b/halotasks-server/src/models/PushEndpointRelease.model.ts
+@@ -0,0 +1,30 @@
++import { Schema, model, models } from 'mongoose';
++import { PUSH_RELEASE_MARK_TTL_DAYS } from '../utils/pushSequence';
++
++/**
++ * The tombstone of a sign-out release (P8a ordering): "account U released endpoint E at client sequence S". One document per
++ * (endpoint, account), enforced by the UNIQUE index, holding the HIGHEST sequence seen (`$max`).
++ *
++ * Why it exists: a release can reach the server BEFORE a subscribe request of the same account that was sent earlier but is still
++ * on the wire. With no owner record yet there is nothing for the release to delete, so without this marker the late subscribe
++ * would then make the signed-out account the owner. A subscribe by U with a sequence not above this marker is stale and ignored.
++ *
++ * It is written ONLY by the authenticated unsubscribe operation (utils/pushOwnership.ts), holds only the hash of the endpoint (the
++ * raw URL is a capability), and expires by TTL: the race it covers lasts as long as a request can stay in flight.
++ */
++const pushEndpointReleaseSchema = new Schema({
++  endpointHash: { type: String, required: true, minlength: 64, maxlength: 64 },
++  userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
++  seq: { type: Number, required: true },
++  expireAt: { type: Date, required: true },
++});
++
++pushEndpointReleaseSchema.index({ endpointHash: 1, userId: 1 }, { unique: true });
++pushEndpointReleaseSchema.index({ expireAt: 1 }, { expireAfterSeconds: 0 });
++
++export const releaseMarkExpiry = (now: Date): Date => new Date(now.getTime() + PUSH_RELEASE_MARK_TTL_DAYS * 24 * 60 * 60 * 1000);
++
++const compile = () => model('PushEndpointRelease', pushEndpointReleaseSchema);
++const PushEndpointRelease = (models.PushEndpointRelease as ReturnType<typeof compile> | undefined) ?? compile();
++
++export default PushEndpointRelease;
+diff --git a/halotasks-server/src/utils/pushOwnership.ts b/halotasks-server/src/utils/pushOwnership.ts
+index 4790e028b05d0d8f9a3ece59b6d4e5ee45c5bc5a..a8967ce18843abb35ba5b51a92b2ffe2a74edffc 100644
+--- a/halotasks-server/src/utils/pushOwnership.ts
++++ b/halotasks-server/src/utils/pushOwnership.ts
+@@ -1,11 +1,13 @@
+ import { createHash } from 'node:crypto';
+ import PushEndpointOwner from '../models/PushEndpointOwner.model';
++import PushEndpointRelease, { releaseMarkExpiry } from '../models/PushEndpointRelease.model';
+ 
+ /**
+  * The one rule for "may this account be sent a push at this endpoint" (P8a). Every path that sends or releases a subscription
+  * goes through here: subscribe, unsubscribe, the 404/410 prune and the personal relay (and, later, project delivery).
+  *
+- *   - Ownership is CREATED in exactly one place, `takeOwnership`, called by the authenticated subscribe operation. Whichever
++ *   - Ownership is CREATED only by the authenticated subscribe operation: `takeOwnership` (a request without a client sequence) or
++ *     `takeOwnershipOrdered` (a request with one, see the end of this file); the two are the same rule, the second adds ordering. Whichever
+  *     account's browser presents the subscription is the owner; the last writer wins and exactly one record exists.
+  *   - Nothing else creates or claims a record. `ownedEndpoints` only reads.
+  *   - Every function throws when the database does; callers must not send on an error (fail closed).
+@@ -50,3 +52,81 @@ export async function ownedEndpoints(userId: string, endpoints: string[]): Promi
+   }
+   return owned;
+ }
++
++// -- Ordering (P8a): requests that carry a client sequence ---------------------------------------------------------------------
++//
++// A subscribe or unsubscribe stamped with a sequence is applied only if it is NEWER than what the server already applied for that
++// endpoint, whatever order the requests arrive in. Two things carry the state:
++//   - the owner record's `seq`: the sequence of the request that made the current owner (a stale subscribe cannot replace it);
++//   - the release marker (PushEndpointRelease): "this account released this endpoint at sequence S", kept even when there was
++//     nothing to delete, so a subscribe of that account that was sent BEFORE the release but arrives after it is ignored.
++// Requests without a sequence use the functions above, unchanged.
++
++export type OrderedTake = 'applied' | 'stale_owner' | 'stale_released';
++
++const releaseSeq = async (userId: string, hash: string): Promise<number | null> => {
++  const mark = (await PushEndpointRelease.findOne({ endpointHash: hash, userId }).select('seq').lean()) as { seq: number } | null;
++  return mark ? mark.seq : null;
++};
++
++/** True when this account released the endpoint at or after `seq`: a subscribe with this sequence must not be applied. */
++export async function releasedAtOrAfter(userId: string, endpoint: string, seq: number): Promise<boolean> {
++  const marked = await releaseSeq(userId, endpointHash(endpoint));
++  return marked !== null && marked >= seq;
++}
++
++/**
++ * Ordered `takeOwnership`. One atomic upsert whose filter only matches a record that is older than `seq` (or has none), so a stale
++ * request finds the unique index occupied and changes nothing. After it, the release marker is read again: a release that landed
++ * between the caller's check and this write has already run its delete, so the record just written is removed here (compensation).
++ * Whatever the interleaving, the end state is "released".
++ */
++export async function takeOwnershipOrdered(userId: string, endpoint: string, seq: number): Promise<OrderedTake> {
++  const hash = endpointHash(endpoint);
++  const attempt = () =>
++    PushEndpointOwner.updateOne(
++      { endpointHash: hash, $or: [{ seq: { $exists: false } }, { seq: { $lt: seq } }] },
++      { $set: { userId, seq, updatedAt: new Date() } },
++      { upsert: true },
++    );
++
++  try {
++    await attempt();
++  } catch (error) {
++    if (!isDuplicateKey(error)) throw error;
++    try {
++      await attempt(); // a simultaneous first writer may have been older: look again once
++    } catch (second) {
++      if (!isDuplicateKey(second)) throw second;
++      return 'stale_owner'; // the record exists and is not older than this request
++    }
++  }
++
++  const marked = await releaseSeq(userId, hash);
++  if (marked !== null && marked >= seq) {
++    await PushEndpointOwner.deleteMany({ endpointHash: hash, userId, seq });
++    return 'stale_released';
++  }
++  return 'applied';
++}
++
++/**
++ * Ordered release: first the marker (so a subscribe still on the wire is ignored when it lands), then the owner record, which is
++ * deleted only if it names this account AND was set by an older request (a re-subscribe by this account after the release stays).
++ * Returns whether this account still owns the endpoint through a NEWER request (the caller then keeps its stored copy).
++ */
++export async function releaseOrdered(userId: string, endpoint: string, seq: number): Promise<{ stillOwnedBySubscribeAfter: boolean }> {
++  const hash = endpointHash(endpoint);
++  const mark = () =>
++    PushEndpointRelease.updateOne({ endpointHash: hash, userId }, { $max: { seq }, $set: { expireAt: releaseMarkExpiry(new Date()) } }, { upsert: true });
++  try {
++    await mark();
++  } catch (error) {
++    if (!isDuplicateKey(error)) throw error;
++    await mark();
++  }
++
++  await PushEndpointOwner.deleteMany({ endpointHash: hash, userId, $or: [{ seq: { $exists: false } }, { seq: { $lt: seq } }] });
++  const newer = await PushEndpointOwner.exists({ endpointHash: hash, userId, seq: { $gt: seq } });
++  return { stillOwnedBySubscribeAfter: Boolean(newer) };
++}
+diff --git a/halotasks-server/src/utils/pushSequence.ts b/halotasks-server/src/utils/pushSequence.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2be85ef752bde1a083c0679ee652de9ac3f6b2e7
+--- /dev/null
++++ b/halotasks-server/src/utils/pushSequence.ts
+@@ -0,0 +1,23 @@
++import type { ValidationResult } from './pushValidators';
++
++/**
++ * The client sequence of a push subscribe / unsubscribe request (P8a ordering). The browser stamps each request with a number that
++ * only grows (wall-clock milliseconds, made strictly increasing per tab); the server applies an operation on an endpoint only if its
++ * sequence is above the highest it has applied, so a request that was sent earlier but arrives later can no longer undo a later one.
++ *
++ * Optional, for clients that predate it: no sequence = the previous arrival-order behaviour, unchanged.
++ * Bounded above so a buggy or hostile client cannot send a sequence so large that every later request of that browser is "stale".
++ */
++export const PUSH_SEQUENCE_MAX_AHEAD_MS = 24 * 60 * 60 * 1000;
++/** How long the release marker outlives its sign-out: longer than any request can reasonably stay in flight. */
++export const PUSH_RELEASE_MARK_TTL_DAYS = 7;
++
++export function parsePushSequence(body: unknown, now: number = Date.now()): ValidationResult<number | null> {
++  const value = (body as { seq?: unknown } | null)?.seq;
++  if (value === undefined) return { ok: true, value: null };
++  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
++    return { ok: false, message: 'seq must be a positive integer.' };
++  }
++  if (value > now + PUSH_SEQUENCE_MAX_AHEAD_MS) return { ok: false, message: 'seq is too far in the future.' };
++  return { ok: true, value };
++}
+diff --git a/halotasks-server/tests/pushOrdering.realmongo.test.ts b/halotasks-server/tests/pushOrdering.realmongo.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e4ca7aa5eee27dea1b915535390b1f6a62cbaf2
+--- /dev/null
++++ b/halotasks-server/tests/pushOrdering.realmongo.test.ts
+@@ -0,0 +1,125 @@
++import mongoose from 'mongoose';
++import { MongoMemoryServer } from 'mongodb-memory-server';
++import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
++
++// P8a ordering against a REAL MongoDB (MongoMemoryServer): what only the database can prove. The unique indexes exist; an upsert whose
++// filter does not match an existing newer record is rejected by the unique index (the stale-request path); and, for EVERY order in
++// which a subscribe(10), a release(11) and a later subscribe by another account (12) can arrive, even all at once, the end state is
++// the one the sequence dictates. tests/pushOrdering.routes.test.ts covers the routing and the response shapes against in-memory
++// doubles. Needs a MongoDB binary (like the other *.realmongo tests); it is not skipped without one.
++
++import PushEndpointOwner from '../src/models/PushEndpointOwner.model';
++import PushEndpointRelease from '../src/models/PushEndpointRelease.model';
++import { endpointHash, releaseOrdered, releasedAtOrAfter, takeOwnershipOrdered } from '../src/utils/pushOwnership';
++
++let mongoServer: MongoMemoryServer;
++const ENDPOINT = 'https://fcm.googleapis.com/fcm/send/ordering-1';
++const A = new mongoose.Types.ObjectId().toString();
++const B = new mongoose.Types.ObjectId().toString();
++
++const owner = async () => (await PushEndpointOwner.findOne({ endpointHash: endpointHash(ENDPOINT) }).lean()) as { userId: mongoose.Types.ObjectId; seq?: number } | null;
++// The controller's subscribe: the pre-check, then the ordered write (which re-checks the marker itself).
++const subscribe = async (user: string, seq: number) => ((await releasedAtOrAfter(user, ENDPOINT, seq)) ? 'stale_released' : takeOwnershipOrdered(user, ENDPOINT, seq));
++const releaseOp = (user: string, seq: number) => releaseOrdered(user, ENDPOINT, seq);
++
++const permutations = <T,>(items: T[]): T[][] => (items.length <= 1 ? [items] : items.flatMap((item, i) => permutations([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [item, ...rest])));
++
++beforeAll(async () => {
++  mongoServer = await MongoMemoryServer.create();
++  await mongoose.connect(mongoServer.getUri());
++  await Promise.all([PushEndpointOwner.init(), PushEndpointRelease.init()]);
++});
++beforeEach(async () => {
++  await Promise.all([PushEndpointOwner.deleteMany({}), PushEndpointRelease.deleteMany({})]);
++});
++afterAll(async () => {
++  try {
++    await mongoose.disconnect();
++  } finally {
++    await mongoServer?.stop();
++  }
++});
++
++describe('the indexes', () => {
++  it('one owner per endpoint hash; one marker per (endpoint hash, account) that expires by TTL', async () => {
++    const owners = await PushEndpointOwner.collection.indexes();
++    expect(owners.find((i) => JSON.stringify(i.key) === JSON.stringify({ endpointHash: 1 }))?.unique).toBe(true);
++    const marks = await PushEndpointRelease.collection.indexes();
++    expect(marks.find((i) => JSON.stringify(i.key) === JSON.stringify({ endpointHash: 1, userId: 1 }))?.unique).toBe(true);
++    expect(marks.find((i) => JSON.stringify(i.key) === JSON.stringify({ expireAt: 1 }))?.expireAfterSeconds).toBe(0);
++  });
++});
++
++describe('every arrival order of subscribe(A,10), release(A,11), subscribe(B,12) ends the same way: B owns, A is released', () => {
++  it.each(permutations(['subA', 'releaseA', 'subB']).map((order) => [order]))('sequential order %j', async (order) => {
++    for (const step of order) {
++      if (step === 'subA') await subscribe(A, 10);
++      if (step === 'releaseA') await releaseOp(A, 11);
++      if (step === 'subB') await subscribe(B, 12);
++    }
++    expect(String((await owner())?.userId)).toBe(B);
++    expect((await owner())?.seq).toBe(12);
++  });
++
++  it('the same three, all at once, repeated so a lost race would show', async () => {
++    for (let round = 0; round < 30; round += 1) {
++      await Promise.all([PushEndpointOwner.deleteMany({}), PushEndpointRelease.deleteMany({})]);
++      await Promise.all([subscribe(A, 10), releaseOp(A, 11), subscribe(B, 12)]);
++      expect(String((await owner())?.userId)).toBe(B);
++    }
++  });
++
++  it('without B: subscribe(A,10) and release(A,11), in either order or at once, never leave A as the owner', async () => {
++    for (let round = 0; round < 30; round += 1) {
++      await Promise.all([PushEndpointOwner.deleteMany({}), PushEndpointRelease.deleteMany({})]);
++      if (round % 3 === 0) {
++        await subscribe(A, 10);
++        await releaseOp(A, 11);
++      } else if (round % 3 === 1) {
++        await releaseOp(A, 11);
++        await subscribe(A, 10);
++      } else {
++        await Promise.all([subscribe(A, 10), releaseOp(A, 11)]);
++      }
++      expect(await owner()).toBeNull();
++    }
++  });
++});
++
++describe('the stale paths', () => {
++  it('a subscribe not newer than the current owner changes nothing and reports stale_owner', async () => {
++    await subscribe(B, 12);
++    expect(await subscribe(A, 12)).toBe('stale_owner');
++    expect(await subscribe(A, 10)).toBe('stale_owner');
++    expect(String((await owner())?.userId)).toBe(B);
++  });
++
++  it('a re-subscribe by the same account after its release survives a replay of the old release', async () => {
++    await releaseOp(A, 11);
++    expect(await subscribe(A, 20)).toBe('applied');
++    const result = await releaseOp(A, 11);
++    expect(result.stillOwnedBySubscribeAfter).toBe(true);
++    expect(String((await owner())?.userId)).toBe(A);
++    expect((await PushEndpointRelease.findOne({}).lean())?.seq).toBe(11);
++  });
++
++  it('two simultaneous FIRST subscribes of different accounts: the higher sequence wins, whatever the interleaving', async () => {
++    for (let round = 0; round < 30; round += 1) {
++      await PushEndpointOwner.deleteMany({});
++      await Promise.all([subscribe(A, 10), subscribe(B, 12)]);
++      expect(String((await owner())?.userId)).toBe(B);
++    }
++  });
++
++  it('a record written before sequences existed (no seq) is replaced by a sequenced subscribe', async () => {
++    await PushEndpointOwner.collection.insertOne({ endpointHash: endpointHash(ENDPOINT), userId: new mongoose.Types.ObjectId(A), updatedAt: new Date() });
++    expect(await subscribe(B, 5)).toBe('applied');
++    expect(String((await owner())?.userId)).toBe(B);
++  });
++
++  it('the marker keeps the highest sequence ($max), never a lower one', async () => {
++    await releaseOp(A, 20);
++    await releaseOp(A, 11);
++    expect((await PushEndpointRelease.findOne({}).lean())?.seq).toBe(20);
++  });
++});
+diff --git a/halotasks-server/tests/pushOrdering.routes.test.ts b/halotasks-server/tests/pushOrdering.routes.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..15ae7df67f052ac32542a8451fd7e67563d00fa0
+--- /dev/null
++++ b/halotasks-server/tests/pushOrdering.routes.test.ts
+@@ -0,0 +1,370 @@
++import { createHash } from 'node:crypto';
++import express, { type Express } from 'express';
++import jwt from 'jsonwebtoken';
++import request from 'supertest';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { TEST_JWT_SECRET as SECRET } from './testConfig';
++
++// P8a ordering: requests that carry a client sequence are applied by sequence, not by arrival. The real push router, controller,
++// validators and utils/pushOwnership.ts run against in-memory User, PushEndpointOwner and PushEndpointRelease doubles that emulate
++// ONLY the operations the code is expected to issue (anything else throws), including the unique-index behaviour an upsert with a
++// non-matching filter has (a duplicate-key error). What this cannot prove is MongoDB's own behaviour under simultaneous writers;
++// tests/pushOrdering.realmongo.test.ts does. Requests WITHOUT a sequence must keep the old behaviour: tests/pushOwnership.routes.test.ts.
++
++type Sub = { endpoint: string; expirationTime: number | null; keys: { p256dh: string; auth: string } };
++type UserRow = { _id: string; pushSubscriptions: Sub[] };
++type Owner = { userId: string; seq?: number };
++
++const users = new Map<string, UserRow>();
++const owners = new Map<string, Owner>();
++const releases = new Map<string, number>(); // `${hash}|${userId}` -> highest released sequence
++const log: string[] = [];
++const hooks: { beforeOwnerUpdate: null | (() => Promise<void>); beforeUserStore: null | (() => Promise<void>) } = { beforeOwnerUpdate: null, beforeUserStore: null };
++const sendCalls: string[] = [];
++
++const sha = (endpoint: string) => createHash('sha256').update(endpoint, 'utf8').digest('hex');
++const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
++const dup = () => Object.assign(new Error('E11000 duplicate key'), { code: 11000 });
++type Filter = { endpointHash: string | { $in: string[] }; userId?: string; seq?: number | { $gt: number }; $or?: Record<string, unknown>[] };
++const hashes = (f: Filter) => (typeof f.endpointHash === 'string' ? [f.endpointHash] : f.endpointHash.$in);
++/** The `$or` of the ordered operations: "no seq on the record, or a lower one". */
++const olderThan = (record: Owner, or: Record<string, unknown>[], seq: number) =>
++  or.some((clause) => {
++    const cond = clause.seq as { $exists?: boolean; $lt?: number; $lte?: number };
++    if (cond.$exists === false) return record.seq === undefined;
++    if (cond.$lt !== undefined) return record.seq !== undefined && record.seq < seq;
++    if (cond.$lte !== undefined) return record.seq !== undefined && record.seq <= seq;
++    throw new Error('unexpected clause');
++  });
++
++function installModels() {
++  vi.doMock('../src/models/User.model', () => ({
++    default: {
++      updateOne: async (filter: Record<string, unknown>, update: Record<string, unknown>) => {
++        await Promise.resolve();
++        if (hooks.beforeUserStore) {
++          const run = hooks.beforeUserStore;
++          hooks.beforeUserStore = null;
++          await run();
++        }
++        const row = users.get(String(filter._id));
++        const cond = filter['pushSubscriptions.endpoint'];
++        const has = (r: UserRow) =>
++          typeof cond === 'string'
++            ? r.pushSubscriptions.some((s) => s.endpoint === cond)
++            : !r.pushSubscriptions.some((s) => s.endpoint === (cond as { $ne: string }).$ne);
++        if (!row || !has(row)) return { matchedCount: 0, modifiedCount: 0 };
++        if ('$set' in update) {
++          const i = row.pushSubscriptions.findIndex((s) => s.endpoint === cond);
++          row.pushSubscriptions[i] = clone((update.$set as Record<string, Sub>)['pushSubscriptions.$']);
++        } else {
++          const spec = (update.$push as { pushSubscriptions: { $each: Sub[]; $slice: number } }).pushSubscriptions;
++          row.pushSubscriptions = [...row.pushSubscriptions, ...clone(spec.$each)].slice(spec.$slice);
++        }
++        return { matchedCount: 1, modifiedCount: 1 };
++      },
++      findByIdAndUpdate: async (id: string, update: { $pull: { pushSubscriptions: { endpoint: unknown } } }) => {
++        await Promise.resolve();
++        const cond = update.$pull.pushSubscriptions.endpoint;
++        const row = users.get(id);
++        if (!row) return null;
++        const gone = typeof cond === 'string' ? new Set([cond]) : new Set((cond as { $in: string[] }).$in);
++        row.pushSubscriptions = row.pushSubscriptions.filter((s) => !gone.has(s.endpoint));
++        return row;
++      },
++      findById: (id: string) => ({
++        select: (fields: string) => ({
++          lean: async () => {
++            await Promise.resolve();
++            if (fields === 'tokenVersion') return { tokenVersion: 0 };
++            const row = users.get(id);
++            return row ? { pushSubscriptions: clone(row.pushSubscriptions) } : null;
++          },
++        }),
++      }),
++    },
++  }));
++
++  vi.doMock('../src/models/PushEndpointOwner.model', () => ({
++    default: {
++      updateOne: async (filter: Filter, update: { $set: { userId: string; seq?: number } }, options: { upsert?: boolean }) => {
++        await Promise.resolve();
++        if (hooks.beforeOwnerUpdate) {
++          const run = hooks.beforeOwnerUpdate;
++          hooks.beforeOwnerUpdate = null;
++          await run();
++        }
++        const hash = filter.endpointHash as string;
++        const existing = owners.get(hash);
++        if (existing && filter.$or) {
++          const seq = update.$set.seq as number;
++          if (!olderThan(existing, filter.$or, seq)) throw dup(); // the filter does not match, the upsert hits the unique index
++        }
++        if (!existing && !options.upsert) return { matchedCount: 0 };
++        log.push(`owner-set ${update.$set.seq ?? 'legacy'}`);
++        owners.set(hash, { userId: String(update.$set.userId), ...(update.$set.seq !== undefined ? { seq: update.$set.seq } : {}) });
++        return { matchedCount: 1 };
++      },
++      deleteMany: async (filter: Filter) => {
++        await Promise.resolve();
++        for (const h of hashes(filter)) {
++          const record = owners.get(h);
++          if (!record || record.userId !== String(filter.userId)) continue;
++          if (filter.seq !== undefined && typeof filter.seq === 'number' && record.seq !== filter.seq) continue;
++          if (filter.$or && !olderThan(record, filter.$or, (filter.$or.find((c) => (c.seq as { $lt?: number }).$lt !== undefined)?.seq as { $lt: number }).$lt)) continue;
++          log.push('owner-delete ok');
++          owners.delete(h);
++        }
++        return { deletedCount: 0 };
++      },
++      exists: async (filter: Filter) => {
++        await Promise.resolve();
++        const record = owners.get(filter.endpointHash as string);
++        const gt = (filter.seq as { $gt: number }).$gt;
++        return record && record.userId === String(filter.userId) && record.seq !== undefined && record.seq > gt ? { _id: 'x' } : null;
++      },
++      find: (filter: Filter) => ({
++        select: () => ({
++          lean: async () => {
++            await Promise.resolve();
++            return hashes(filter).filter((h) => owners.get(h)?.userId === String(filter.userId)).map((endpointHash) => ({ endpointHash }));
++          },
++        }),
++      }),
++    },
++  }));
++
++  vi.doMock('../src/models/PushEndpointRelease.model', () => ({
++    releaseMarkExpiry: (now: Date) => now,
++    default: {
++      findOne: (filter: { endpointHash: string; userId: string }) => ({
++        select: () => ({
++          lean: async () => {
++            await Promise.resolve();
++            const seq = releases.get(`${filter.endpointHash}|${filter.userId}`);
++            return seq === undefined ? null : { seq };
++          },
++        }),
++      }),
++      updateOne: async (filter: { endpointHash: string; userId: string }, update: { $max: { seq: number } }, options: { upsert: boolean }) => {
++        await Promise.resolve();
++        if (Object.keys(update).sort().join() !== '$max,$set' || !options.upsert) throw new Error('unexpected marker write');
++        const key = `${filter.endpointHash}|${filter.userId}`;
++        log.push(`mark ${update.$max.seq}`);
++        releases.set(key, Math.max(releases.get(key) ?? 0, update.$max.seq));
++        return { matchedCount: 1 };
++      },
++    },
++  }));
++
++  vi.doMock('web-push', () => ({
++    default: { setVapidDetails: () => undefined, sendNotification: async (s: Sub) => (sendCalls.push(s.endpoint), { statusCode: 201 }) },
++  }));
++}
++
++async function loadApp(): Promise<Express> {
++  vi.resetModules();
++  process.env.JWT_SECRET = SECRET;
++  process.env.VAPID_PUBLIC_KEY = 'pub';
++  process.env.VAPID_PRIVATE_KEY = 'priv';
++  installModels();
++  const routes = ((await import('../src/routes/push.routes.js')) as unknown as { default: express.Router }).default;
++  const rl = (await import('../src/middleware/rateLimit.js')) as unknown as { resetAllRateLimiters: () => void };
++  rl.resetAllRateLimiters();
++  const app = express();
++  app.use(express.json({ limit: '1mb' }));
++  app.use('/api/push', routes);
++  return app;
++}
++
++const bearer = (userId: string) => ({
++  Authorization: `Bearer ${jwt.sign({ userId, email: `${userId}@x.test`, name: userId }, SECRET)}`,
++});
++const b64 = (bytes: number, first?: number) => {
++  const buf = Buffer.alloc(bytes, 7);
++  if (first !== undefined) buf[0] = first;
++  return buf.toString('base64url');
++};
++const ep = (id: string | number) => `https://fcm.googleapis.com/fcm/send/${id}`;
++const sub = (id: string | number = 1): Sub => ({
++  endpoint: ep(id),
++  expirationTime: null,
++  keys: { p256dh: b64(65, 4), auth: b64(16) },
++});
++
++const post = (app: Express, path: string, body: unknown, user: string) =>
++  request(app).post(`/api/push/${path}`).set(bearer(user)).send(body as object);
++const subscribe = (app: Express, s: Sub, user: string, seq?: number) => post(app, 'subscribe', seq === undefined ? s : { ...s, seq }, user);
++const release = (app: Express, endpoint: string, user: string, seq?: number) => post(app, 'unsubscribe', seq === undefined ? { endpoint } : { endpoint, seq }, user);
++const relay = (app: Express, user: string) => post(app, 'relay', { title: 'T', body: 'B', tag: 'tag-1' }, user);
++const stored = (user: string) => users.get(user)?.pushSubscriptions.map((s) => s.endpoint) ?? [];
++const ownerOf = (endpoint: string) => owners.get(sha(endpoint))?.userId;
++const markOf = (endpoint: string, user: string) => releases.get(`${sha(endpoint)}|${user}`);
++
++beforeEach(() => {
++  users.clear();
++  owners.clear();
++  releases.clear();
++  log.length = 0;
++  sendCalls.length = 0;
++  hooks.beforeOwnerUpdate = null;
++  hooks.beforeUserStore = null;
++  users.set('A', { _id: 'A', pushSubscriptions: [] });
++  users.set('B', { _id: 'B', pushSubscriptions: [] });
++  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
++  vi.spyOn(console, 'error').mockImplementation(() => undefined);
++});
++
++afterEach(() => {
++  vi.restoreAllMocks();
++  vi.doUnmock('../src/models/User.model');
++  vi.doUnmock('../src/models/PushEndpointOwner.model');
++  vi.doUnmock('../src/models/PushEndpointRelease.model');
++  vi.doUnmock('web-push');
++});
++
++describe('a subscribe that was sent BEFORE the release but arrives AFTER it is ignored (the residual of P8a fix 4)', () => {
++  it('release(11) arrives first with nothing to delete, then the late subscribe(10): nobody owns the endpoint, nothing is stored', async () => {
++    const app = await loadApp();
++    expect((await release(app, ep(1), 'A', 11)).status).toBe(200);
++    expect(markOf(ep(1), 'A')).toBe(11);
++
++    const late = await subscribe(app, sub(1), 'A', 10);
++    expect(late.status).toBe(200);
++    expect(late.body).toEqual({ ok: true, applied: false });
++    expect(ownerOf(ep(1))).toBeUndefined();
++    expect(stored('A')).toEqual([]);
++    expect((await relay(app, 'A')).body).toEqual({ sent: 0 });
++    expect(sendCalls).toEqual([]);
++  });
++
++  it('the ordinary order still works: subscribe(10) then release(11)', async () => {
++    const app = await loadApp();
++    expect((await subscribe(app, sub(1), 'A', 10)).body).toEqual({ ok: true, applied: true });
++    expect(ownerOf(ep(1))).toBe('A');
++    await release(app, ep(1), 'A', 11);
++    expect(ownerOf(ep(1))).toBeUndefined();
++    expect(stored('A')).toEqual([]);
++  });
++
++  it('then the next account takes the endpoint with a higher sequence, and the signed-out account\'s late subscribe cannot take it back', async () => {
++    const app = await loadApp();
++    await release(app, ep(1), 'A', 11);
++    await subscribe(app, sub(1), 'B', 12);
++    expect(ownerOf(ep(1))).toBe('B');
++    expect((await subscribe(app, sub(1), 'A', 10)).body).toEqual({ ok: true, applied: false });
++    expect(ownerOf(ep(1))).toBe('B');
++    expect((await relay(app, 'B')).body).toMatchObject({ sent: 1 });
++    expect((await relay(app, 'A')).body).toEqual({ sent: 0 });
++  });
++
++  it('a stale subscribe from another account (older than the current owner) is also ignored', async () => {
++    const app = await loadApp();
++    await subscribe(app, sub(1), 'B', 12);
++    const late = await subscribe(app, sub(1), 'A', 10);
++    expect(late.body).toEqual({ ok: true, applied: false });
++    expect(ownerOf(ep(1))).toBe('B');
++  });
++
++  it('an account that releases and then subscribes AGAIN (higher sequence) owns the endpoint, and a replay of the old release changes nothing', async () => {
++    const app = await loadApp();
++    await release(app, ep(1), 'A', 11);
++    expect((await subscribe(app, sub(1), 'A', 20)).body).toEqual({ ok: true, applied: true });
++    await release(app, ep(1), 'A', 11); // a retry of the old release
++    expect(ownerOf(ep(1))).toBe('A');
++    expect(stored('A')).toEqual([ep(1)]); // the stored copy stays too
++    expect(markOf(ep(1), 'A')).toBe(11); // the marker keeps the highest
++  });
++
++  it('a release by an account that does not own the endpoint changes nothing about the owner, but still marks its own release', async () => {
++    const app = await loadApp();
++    await subscribe(app, sub(1), 'B', 12);
++    await release(app, ep(1), 'A', 13);
++    expect(ownerOf(ep(1))).toBe('B');
++    expect(markOf(ep(1), 'A')).toBe(13);
++    expect(markOf(ep(1), 'B')).toBeUndefined();
++    // and A's subscribe sent before that release is ignored, while B is unaffected
++    expect((await subscribe(app, sub(1), 'A', 12.5 as number | undefined as number)).status).toBe(400);
++    expect((await subscribe(app, sub(1), 'A', 12)).body).toEqual({ ok: true, applied: false });
++  });
++
++  it('an equal sequence is a replay: the second is not applied over the first', async () => {
++    const app = await loadApp();
++    await subscribe(app, sub(1), 'A', 10);
++    expect((await subscribe(app, sub(1), 'B', 10)).body).toEqual({ ok: true, applied: false });
++    expect(ownerOf(ep(1))).toBe('A');
++    expect((await subscribe(app, sub(1), 'A', 10)).body).toEqual({ ok: true, applied: false });
++    expect(ownerOf(ep(1))).toBe('A');
++  });
++
++  it('a record written before sequences existed (no seq) is replaced by any sequenced subscribe', async () => {
++    const app = await loadApp();
++    await subscribe(app, sub(1), 'A'); // legacy: no sequence
++    expect(owners.get(sha(ep(1)))).toEqual({ userId: 'A' });
++    expect((await subscribe(app, sub(1), 'B', 5)).body).toEqual({ ok: true, applied: true });
++    expect(ownerOf(ep(1))).toBe('B');
++  });
++});
++
++describe('the release marker is written before the owner record is deleted, and the subscribe re-checks it after writing', () => {
++  it('release order: marker first, then the owner delete', async () => {
++    const app = await loadApp();
++    await subscribe(app, sub(1), 'A', 10);
++    log.length = 0;
++    await release(app, ep(1), 'A', 11);
++    expect(log).toEqual(['mark 11', 'owner-delete ok']);
++  });
++
++  it('a release that lands BETWEEN the subscribe\'s check and its owner write: the record is removed again and so is the stored copy', async () => {
++    const app = await loadApp();
++    hooks.beforeOwnerUpdate = async () => {
++      await release(app, ep(1), 'A', 11); // sign-out arrives while the subscribe is between its check and its write
++    };
++    const res = await subscribe(app, sub(1), 'A', 10);
++    expect(res.body).toEqual({ ok: true, applied: false });
++    expect(ownerOf(ep(1))).toBeUndefined();
++    expect(stored('A')).toEqual([]);
++    expect((await relay(app, 'A')).body).toEqual({ sent: 0 });
++  });
++});
++
++describe('a release that lands after the subscribe\'s check but BEFORE its stored copy is written', () => {
++  it('the owner write finds the marker, and the stored copy written meanwhile is removed again', async () => {
++    const app = await loadApp();
++    hooks.beforeUserStore = async () => {
++      await release(app, ep(1), 'A', 11);
++    };
++    const res = await subscribe(app, sub(1), 'A', 10);
++    expect(res.body).toEqual({ ok: true, applied: false });
++    expect(ownerOf(ep(1))).toBeUndefined();
++    expect(stored('A')).toEqual([]);
++  });
++});
++
++describe('what the server accepts as a sequence, and requests that carry none', () => {
++  it.each([[0], [-1], [1.5], ['10'], [null], [Number.MAX_SAFE_INTEGER], [Date.now() + 3 * 24 * 3600 * 1000]])('rejects seq %j with 400 on both operations and changes nothing', async (seq) => {
++    const app = await loadApp();
++    const s1 = await post(app, 'subscribe', { ...sub(1), seq }, 'A');
++    const s2 = await post(app, 'unsubscribe', { endpoint: ep(1), seq }, 'A');
++    expect([s1.status, s2.status]).toEqual([400, 400]);
++    expect(owners.size + releases.size + stored('A').length).toBe(0);
++  });
++
++  it('a request without a sequence behaves as before: arrival order, no marker, no seq on the record', async () => {
++    const app = await loadApp();
++    await subscribe(app, sub(1), 'A');
++    expect(owners.get(sha(ep(1)))).toEqual({ userId: 'A' });
++    await subscribe(app, sub(1), 'B');
++    expect(ownerOf(ep(1))).toBe('B');
++    await release(app, ep(1), 'B');
++    expect(releases.size).toBe(0);
++    expect(ownerOf(ep(1))).toBeUndefined();
++  });
++
++  it('the subscribe response for an applied request is still a success the client treats as such', async () => {
++    const app = await loadApp();
++    const res = await subscribe(app, sub(1), 'A', Date.now());
++    expect(res.status).toBe(200);
++    expect(res.body.ok).toBe(true);
++  });
++});
+diff --git a/halotasks-server/tests/pushSequence.test.ts b/halotasks-server/tests/pushSequence.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b708dca9fe4a57c33cd06090aa029d4db20a98e2
+--- /dev/null
++++ b/halotasks-server/tests/pushSequence.test.ts
+@@ -0,0 +1,19 @@
++import { describe, expect, it } from 'vitest';
++import { PUSH_SEQUENCE_MAX_AHEAD_MS, parsePushSequence } from '../src/utils/pushSequence';
++
++const NOW = Date.parse('2030-01-01T00:00:00Z');
++
++describe('parsePushSequence', () => {
++  it('no sequence is allowed (an older client): null', () => {
++    expect(parsePushSequence({}, NOW)).toEqual({ ok: true, value: null });
++    expect(parsePushSequence(undefined, NOW)).toEqual({ ok: true, value: null });
++  });
++  it('accepts a positive safe integer up to a day ahead of the server clock', () => {
++    expect(parsePushSequence({ seq: 1 }, NOW)).toEqual({ ok: true, value: 1 });
++    expect(parsePushSequence({ seq: NOW }, NOW)).toEqual({ ok: true, value: NOW });
++    expect(parsePushSequence({ seq: NOW + PUSH_SEQUENCE_MAX_AHEAD_MS }, NOW)).toEqual({ ok: true, value: NOW + PUSH_SEQUENCE_MAX_AHEAD_MS });
++  });
++  it.each([[0], [-5], [1.5], [NaN], [Infinity], ['7'], [null], [true], [[1]], [{ $gt: 0 }], [NOW + PUSH_SEQUENCE_MAX_AHEAD_MS + 1], [Number.MAX_SAFE_INTEGER + 2]])('rejects %j', (seq) => {
++    expect(parsePushSequence({ seq }, NOW).ok).toBe(false);
++  });
++});

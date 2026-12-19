@@ -10,7 +10,8 @@ import {
   parseUnsubscribe,
   type ValidSubscription,
 } from '../utils/pushValidators';
-import { ownedEndpoints, releaseIfOwner, takeOwnership } from '../utils/pushOwnership';
+import { ownedEndpoints, releaseIfOwner, releaseOrdered, releasedAtOrAfter, takeOwnership, takeOwnershipOrdered } from '../utils/pushOwnership';
+import { parsePushSequence } from '../utils/pushSequence';
 
 const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_CONTACT_EMAIL } = process.env;
 
@@ -85,8 +86,32 @@ export const subscribe = async (req: AuthenticatedRequest, res: Response): Promi
   }
   const subscription = parsed.value;
 
+  const sequence = parsePushSequence(req.body);
+  if (!sequence.ok) {
+    res.status(400).json({ message: sequence.message });
+    return;
+  }
+  const seq = sequence.value;
+
+  // Ordered request (P8a): one that this account's sign-out already released, or that an equal or newer request superseded, is
+  // answered as success but changes nothing: the client must not treat an out-of-date request as an error.
+  if (seq !== null && (await releasedAtOrAfter(userId, subscription.endpoint, seq))) {
+    res.json({ ok: true, applied: false });
+    return;
+  }
+
   if (!(await storeForCaller(userId, subscription))) {
     res.status(401).json({ message: 'Unauthorized' });
+    return;
+  }
+
+  if (seq !== null) {
+    const taken = await takeOwnershipOrdered(userId, subscription.endpoint, seq);
+    if (taken === 'stale_released') {
+      // released between the check above and the write: the record was removed again, so remove the stored copy as well
+      await User.findByIdAndUpdate(userId, { $pull: { pushSubscriptions: { endpoint: subscription.endpoint } } });
+    }
+    res.json({ ok: true, applied: taken === 'applied' });
     return;
   }
 
@@ -104,6 +129,23 @@ export const unsubscribe = async (req: AuthenticatedRequest, res: Response): Pro
   const parsed = parseUnsubscribe(req.body);
   if (!parsed.ok) {
     res.status(400).json({ message: parsed.message });
+    return;
+  }
+
+  const sequence = parsePushSequence(req.body);
+  if (!sequence.ok) {
+    res.status(400).json({ message: sequence.message });
+    return;
+  }
+
+  if (sequence.value !== null) {
+    // Ordered release (P8a): the marker and the owner record first, so that a subscribe of this account that was sent earlier and is
+    // still on the wire is ignored when it lands. The stored copy is removed unless this account has since subscribed again.
+    const { stillOwnedBySubscribeAfter } = await releaseOrdered(userId, parsed.value.endpoint, sequence.value);
+    if (!stillOwnedBySubscribeAfter) {
+      await User.findByIdAndUpdate(userId, { $pull: { pushSubscriptions: { endpoint: parsed.value.endpoint } } });
+    }
+    res.json({ ok: true });
     return;
   }
 

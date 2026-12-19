@@ -185,7 +185,7 @@ describe('sign-out never removes the browser-level subscription (it is shared by
 
     expect(browser.current?.id).toBe(1);
     expect(browser.current?.unsubscribe).not.toHaveBeenCalled();
-    expect(apiPost).toHaveBeenCalledWith('/api/push/subscribe', { endpoint: 'https://push.example/1' });
+    expect(apiPost).toHaveBeenCalledWith('/api/push/subscribe', { endpoint: 'https://push.example/1', seq: expect.any(Number) });
     expect(unsubscribePost).not.toHaveBeenCalled(); // A's late release saw a newer session and did nothing
   });
 
@@ -305,7 +305,9 @@ describe('a registration that is in flight when its account signs out', () => {
     expect(apiPost).not.toHaveBeenCalled();
   });
 
-  it('a subscribe request already sent is applied BEFORE the sign-out\'s unsubscribe: the server sees subscribe, then unsubscribe', async () => {
+  const bodyOf = (call: unknown[] | undefined) => (call ? (call[1] as { endpoint: string; seq: number }) : undefined);
+
+  it('a subscribe request still on the wire does NOT hold the release back: the release is sent at once and carries a HIGHER sequence', async () => {
     const { hook, store, signOut, apiPost } = await load();
     const order: string[] = [];
     const subscribeAnswer = deferred<void>();
@@ -315,7 +317,7 @@ describe('a registration that is in flight when its account signs out', () => {
       order.push('subscribe-answered');
       return { data: { ok: true } };
     }) as never);
-    vi.spyOn(axios, 'post').mockImplementation((async () => {
+    const unsubscribePost = vi.spyOn(axios, 'post').mockImplementation((async () => {
       order.push('unsubscribe-sent');
       return { data: {} };
     }) as never);
@@ -329,18 +331,15 @@ describe('a registration that is in flight when its account signs out', () => {
     signOut();
     await settle();
     await settle();
-    expect(order).toEqual(['subscribe-sent']); // the release is holding back
+    expect(order).toEqual(['subscribe-sent', 'unsubscribe-sent']); // not held back: the SERVER orders them by sequence
 
     subscribeAnswer.resolve();
     await registering;
-    await settle();
-    await settle();
-
-    expect(order).toEqual(['subscribe-sent', 'subscribe-answered', 'unsubscribe-sent']);
-    expect(browser.current?.id).toBe(1); // the browser subscription stays; the server record A held was released
+    expect(bodyOf(unsubscribePost.mock.calls[0])!.seq).toBeGreaterThan(bodyOf(apiPost.mock.calls[0])!.seq);
+    expect(browser.current?.id).toBe(1); // the browser subscription stays; only the server record is released
   });
 
-  it('the release waits for a subscribe request only inside its bound: after it, nothing is sent even when the request finally settles', async () => {
+  it('a subscribe request that outlasts the bound is still ordered: the release was sent inside the bound with a higher sequence', async () => {
     const { hook, store, signOut, apiPost } = await load();
     const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     const subscribeAnswer = deferred<void>();
@@ -356,95 +355,42 @@ describe('a registration that is in flight when its account signs out', () => {
     signOut();
     await vi.advanceTimersByTimeAsync(hook.SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);
 
+    expect(unsubscribePost).toHaveBeenCalledTimes(1); // before this change it was abandoned here and nothing was ever sent
     subscribeAnswer.resolve();
     await registering;
     await settle();
-    await settle();
-
-    expect(unsubscribePost).not.toHaveBeenCalled();
-    expect(browser.registration.pushManager.getSubscription).not.toHaveBeenCalled();
-    expect(browser.current?.id).toBe(1); // left for the next account's subscribePush, which takes the endpoint over server-side
+    expect(unsubscribePost).toHaveBeenCalledTimes(1);
+    expect(bodyOf(unsubscribePost.mock.calls[0])!.seq).toBeGreaterThan(bodyOf(apiPost.mock.calls[0])!.seq);
   });
 
-  it('TWO overlapping registrations: the release waits for BOTH, even when the second one is answered first', async () => {
+  it('TWO overlapping registrations: both carry a sequence below the release, whatever order they are answered in', async () => {
     const { hook, store, signOut, apiPost } = await load();
-    const order: string[] = [];
     const answers = [deferred<void>(), deferred<void>()];
     let n = 0;
     apiPost.mockImplementation((async () => {
-      const i = n++;
-      order.push(`subscribe-${i + 1}-sent`);
-      await answers[i].promise;
-      order.push(`subscribe-${i + 1}-answered`);
+      await answers[n++].promise;
       return { data: { ok: true } };
     }) as never);
-    vi.spyOn(axios, 'post').mockImplementation((async () => {
-      order.push('unsubscribe-sent');
-      return { data: {} };
-    }) as never);
+    const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     browser.ready = Promise.resolve(browser.registration);
 
     store.getState().setAuth({ token: 'tok-A', user: user('a') });
     const first = hook.subscribePush();
     const second = hook.subscribePush();
     await settle();
-    expect(order).toEqual(['subscribe-1-sent', 'subscribe-2-sent']);
-
     signOut();
-    answers[1].resolve(); // the SECOND request is answered first
-    await settle();
-    await settle();
-    expect(order).not.toContain('unsubscribe-sent'); // the first is still on the wire: still holding back
-
+    answers[1].resolve();
     answers[0].resolve();
     await Promise.all([first, second]);
     await settle();
-    await settle();
 
-    expect(order).toEqual([
-      'subscribe-1-sent',
-      'subscribe-2-sent',
-      'subscribe-2-answered',
-      'subscribe-1-answered',
-      'unsubscribe-sent',
-    ]);
+    const [s1, s2] = apiPost.mock.calls.map((call) => bodyOf(call as unknown[])!.seq);
+    const release = bodyOf(unsubscribePost.mock.calls[0])!.seq;
+    expect(s2).toBeGreaterThan(s1);
+    expect(release).toBeGreaterThan(s2);
   });
 
-  it('TWO overlapping registrations answered in sending order: the release still waits for the SECOND', async () => {
-    const { hook, store, signOut, apiPost } = await load();
-    const order: string[] = [];
-    const answers = [deferred<void>(), deferred<void>()];
-    let n = 0;
-    apiPost.mockImplementation((async () => {
-      const i = n++;
-      await answers[i].promise;
-      order.push(`subscribe-${i + 1}-answered`);
-      return { data: { ok: true } };
-    }) as never);
-    vi.spyOn(axios, 'post').mockImplementation((async () => {
-      order.push('unsubscribe-sent');
-      return { data: {} };
-    }) as never);
-    browser.ready = Promise.resolve(browser.registration);
-
-    store.getState().setAuth({ token: 'tok-A', user: user('a') });
-    const first = hook.subscribePush();
-    const second = hook.subscribePush();
-    await settle();
-    signOut();
-    answers[0].resolve(); // the first is answered; the second is still on the wire
-    await settle();
-    await settle();
-    expect(order).toEqual(['subscribe-1-answered']);
-
-    answers[1].resolve();
-    await Promise.all([first, second]);
-    await settle();
-    await settle();
-    expect(order).toEqual(['subscribe-1-answered', 'subscribe-2-answered', 'unsubscribe-sent']);
-  });
-
-  it('a registration that FAILS is still removed from the tracked set: the release is not held back by it', async () => {
+  it('a registration that fails still lets the release go out, once', async () => {
     const { hook, store, signOut, apiPost } = await load();
     const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     apiPost.mockRejectedValue(new Error('500'));
@@ -459,8 +405,8 @@ describe('a registration that is in flight when its account signs out', () => {
     expect(unsubscribePost).toHaveBeenCalledTimes(1);
   });
 
-  it('a request that settles long before sign-out is not waited for', async () => {
-    const { hook, store, signOut } = await load();
+  it('a request that settled long before sign-out: the release still goes out once, with a higher sequence', async () => {
+    const { hook, store, signOut, apiPost } = await load();
     const unsubscribePost = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} });
     browser.ready = Promise.resolve(browser.registration);
     store.getState().setAuth({ token: 'tok-A', user: user('a') });
@@ -471,6 +417,20 @@ describe('a registration that is in flight when its account signs out', () => {
     await settle();
     await settle();
     expect(unsubscribePost).toHaveBeenCalledTimes(1);
+    expect(bodyOf(unsubscribePost.mock.calls[0])!.seq).toBeGreaterThan(bodyOf(apiPost.mock.calls[0])!.seq);
+  });
+
+  it('the sequence only grows: in the same millisecond, and when the clock goes backwards', async () => {
+    const { hook } = await load();
+    vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
+    const a = hook.nextPushSequence();
+    expect(a).toBe(Date.parse('2030-01-01T00:00:00Z')); // wall-clock milliseconds, so tabs of one profile order consistently
+    const b = hook.nextPushSequence();
+    vi.setSystemTime(new Date('2029-12-31T00:00:00Z')); // clock set back
+    const c = hook.nextPushSequence();
+    expect(b).toBe(a + 1);
+    expect(c).toBe(b + 1);
+    expect(Number.isSafeInteger(c)).toBe(true);
   });
 
   it('a registration whose session does not change still completes', async () => {
@@ -478,6 +438,6 @@ describe('a registration that is in flight when its account signs out', () => {
     browser.ready = Promise.resolve(browser.registration);
     store.getState().setAuth({ token: 'tok-A', user: user('a') });
     expect(await hook.subscribePush()).toBe(true);
-    expect(apiPost).toHaveBeenCalledWith('/api/push/subscribe', { endpoint: 'https://push.example/1' });
+    expect(apiPost).toHaveBeenCalledWith('/api/push/subscribe', { endpoint: 'https://push.example/1', seq: expect.any(Number) });
   });
 });
