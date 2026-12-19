@@ -62,7 +62,7 @@ describe('releasePushOnSignOut', () => {
     expect(post).toHaveBeenCalledTimes(1);
     const [url, body, config] = post.mock.calls[0] as [string, unknown, Record<string, unknown>];
     expect(url).toBe('/api/push/unsubscribe');
-    expect(body).toEqual({ endpoint: ENDPOINT });
+    expect(body).toEqual({ endpoint: ENDPOINT, seq: expect.any(Number) });
     expect(config.headers).toEqual({ Authorization: 'Bearer tok-A' });
     expect(config.baseURL).toBe(apiClient.defaults.baseURL);
     expect(config.timeout).toBe(SIGN_OUT_PUSH_RELEASE_TIMEOUT_MS);

@@ -16,6 +16,8 @@ import { Schema, model, models } from 'mongoose';
 const pushEndpointOwnerSchema = new Schema({
   endpointHash: { type: String, required: true, minlength: 64, maxlength: 64 },
   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  /** The client sequence of the request that set this owner (P8a ordering). Absent on records written before it or by a client that sends none. */
+  seq: { type: Number },
   updatedAt: { type: Date, required: true },
 });
 

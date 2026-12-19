@@ -8,6 +8,9 @@ const pushSubscriptionSchema = new Schema(
       type: String,
       required: true,
     },
+    // The client sequence of the request that stored this copy (P8a ordering). Absent on copies stored before it or by a client
+    // that sends none. An older release removes a copy only if it is older than the release (see controllers/push.controller.ts).
+    seq: { type: Number },
     expirationTime: {
       type: Number,
       default: null,
