@@ -1637,6 +1637,12 @@ Groundwork for server-initiated notifications; changes personal push (authorized
 
 ### December 2026
 
+#### P8b real-MongoDB test: respect the ProjectActivity write guard (P8b fix 2)
+
+**2026-12-19 · Bugfix · completed · Priority: high**
+
+CI run 125 failed 13 tests in projectNotifications.realmongo.test.ts: the suite cleared the activity feed with ProjectActivity.deleteMany, which the model's create-only guard rejects (only services/projectActivityOutbox.ts writes entries). The suite now creates and clears entries with the native collection (insertOne, collection.deleteMany), exactly as the existing projectActivity*.realmongo tests do. Test-only change: the production guard and all source files are unchanged. Known limit: the real-MongoDB suite cannot run in the authoring sandbox (MongoDB binary download blocked), so it is typechecked only and CI is the gate.
+
 #### Project notifications: retry failures that happen before any send (P8b fix 1)
 
 **2026-12-18 · Bugfix · completed · Priority: high**

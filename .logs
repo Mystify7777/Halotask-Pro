@@ -17,6 +17,17 @@
   ],
   "entries": [
     {
+      "date": "2026-12-19",
+      "category": "Bugfix",
+      "title": "P8b real-MongoDB test: respect the ProjectActivity write guard (P8b fix 2)",
+      "description": "CI run 125 failed 13 tests in projectNotifications.realmongo.test.ts: the suite cleared the activity feed with ProjectActivity.deleteMany, which the model's create-only guard rejects (only services/projectActivityOutbox.ts writes entries). The suite now creates and clears entries with the native collection (insertOne, collection.deleteMany), exactly as the existing projectActivity*.realmongo tests do. Test-only change: the production guard and all source files are unchanged. Known limit: the real-MongoDB suite cannot run in the authoring sandbox (MongoDB binary download blocked), so it is typechecked only and CI is the gate.",
+      "files": [
+        "halotasks-server/tests/projectNotifications.realmongo.test.ts"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-18",
       "category": "Bugfix",
       "title": "Project notifications: retry failures that happen before any send (P8b fix 1)",
@@ -3000,5 +3011,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-18T16:48:05.989Z"
+  "lastUpdated": "2026-12-19T05:59:21.874Z"
 }

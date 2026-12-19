@@ -7,6 +7,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 // claim and one send; the hourly counter never exceeds the cap at the last slot and never wrongly refuses concurrent first
 // reservations in a new bucket; a settle only touches a still-claimed row. tests/projectNotifications.test.ts covers the rules
 // against in-memory doubles. Push delivery and the read helpers are stand-ins here (tests/pushDelivery.test.ts covers the sender).
+// ProjectActivity has a create-only model guard (no Mongoose delete/update, by design): this suite creates and clears entries with the native
+// collection, as the other projectActivity*.realmongo tests do, and the production guard is not touched.
 // Needs a MongoDB binary (like the other *.realmongo tests); it is not skipped without one. Dates are relative to now: the activity
 // feed has a TTL index, and a fixed date in the past would be deleted by the monitor mid-test.
 
@@ -63,7 +65,7 @@ beforeAll(async () => {
   await Promise.all([ProjectNotification.init(), NotificationCounter.init(), ProjectActivity.init()]);
 });
 beforeEach(async () => {
-  await Promise.all([ProjectNotification.deleteMany({}), NotificationCounter.deleteMany({}), ProjectActivity.deleteMany({}), Project.deleteMany({}), User.deleteMany({})]);
+  await Promise.all([ProjectNotification.deleteMany({}), NotificationCounter.deleteMany({}), ProjectActivity.collection.deleteMany({}), Project.deleteMany({}), User.deleteMany({})]);
   h.sends.length = 0;
   h.assignedEventId = undefined;
   h.findAssignmentFails = false;
@@ -118,7 +120,7 @@ describe('materialization under concurrency', () => {
       const results = await Promise.all(Array.from({ length: 8 }, () => materialize({}, new Date(), Date.now() + 30_000)));
       expect(await ProjectNotification.countDocuments({})).toBe(1);
       expect(results.reduce((total, r) => total + r.created, 0)).toBe(1); // exactly one caller created it
-      await ProjectActivity.deleteMany({});
+      await ProjectActivity.collection.deleteMany({});
     }
   });
 
@@ -134,7 +136,7 @@ describe('materialization under concurrency', () => {
 describe('claims', () => {
   it('simultaneous workers on one pending row: exactly one claims and sends, repeated', async () => {
     for (let round = 0; round < 20; round += 1) {
-      await Promise.all([ProjectNotification.deleteMany({}), ProjectActivity.deleteMany({}), NotificationCounter.deleteMany({})]);
+      await Promise.all([ProjectNotification.deleteMany({}), ProjectActivity.collection.deleteMany({}), NotificationCounter.deleteMany({})]);
       h.sends.length = 0;
       const eventId = await entry();
       h.assignedEventId = eventId;
