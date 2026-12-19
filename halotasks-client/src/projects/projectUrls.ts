@@ -22,3 +22,6 @@ export const activityUrl = (projectId: string, limit: number, before?: string): 
 
 /** The My Work URL exactly as the server echoes it in its route-missing answer (no query string: the route takes none). */
 export const ME_WORK_URL = '/api/me/work';
+
+/** The project notification preference URL (P8c). No query string: the route takes none. */
+export const ME_NOTIFICATIONS_URL = '/api/me/notifications';
