@@ -3,10 +3,15 @@ import { useAuthStore } from '../store/authStore';
 import type { CSSProperties } from 'react';
 import TimeZoneSetting from '../components/settings/TimeZoneSetting';
 import ChangePasswordForm from '../components/settings/ChangePasswordForm';
+import ProjectNotificationSettings from '../components/settings/ProjectNotificationSettings';
+import { featureStatusFor, useFeatureStore } from '../projects/projectsFeature';
 
 export default function SettingsPage() {
   const { theme, isOverridden, isAdaptive, setThemeOverride, setAdaptive, themes } = useTheme();
   const user = useAuthStore((s) => s.user);
+  // Passive read: AppLayout asks the server once per session; this page never starts that request itself.
+  const generation = useAuthStore((s) => s.sessionGeneration);
+  const projectsEnabled = useFeatureStore((s) => featureStatusFor(s, generation)) === 'enabled';
 
   const currentThemeConfig = themes.find((t) => t.name === theme);
 
@@ -100,6 +105,8 @@ export default function SettingsPage() {
       </section>
 
       <TimeZoneSetting />
+
+      {projectsEnabled && <ProjectNotificationSettings />}
 
       <section className="settings-section panel">
         <h2>Account</h2>

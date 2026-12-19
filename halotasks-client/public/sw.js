@@ -40,6 +40,26 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(caches.match(request).then((cached) => cached || fetch(request)));
 });
 
+/**
+ * Where a notification click may go (P8c). The payload's `url` is accepted ONLY when it parses and is on this app's own origin; the
+ * result is the path, query and fragment of the PARSED address, never the candidate text (so `/\\evil.example`, `//evil.example`,
+ * other schemes and malformed values are parsed, not pattern-matched). Anything else, and any path that could be read as a
+ * protocol-relative address (it starts with two slashes, as `/.//evil.example` does after the dot segment is resolved), becomes '/'.
+ */
+function safeTarget(candidate) {
+  if (typeof candidate !== 'string' || candidate === '') return '/';
+  let parsed;
+  try {
+    parsed = new URL(candidate, self.location.origin);
+  } catch {
+    return '/';
+  }
+  if (parsed.origin !== self.location.origin) return '/';
+  const target = parsed.pathname + parsed.search + parsed.hash;
+  if (target.startsWith('//')) return '/';
+  return target;
+}
+
 self.addEventListener('push', (event) => {
   if (!event.data) {
     return;
@@ -61,7 +81,7 @@ self.addEventListener('push', (event) => {
       icon: '/icon-192.png',
       badge: '/icon-192.png',
       renotify: true,
-      data: { url: '/' },
+      data: { url: safeTarget(payload.url) },
     }),
   );
 });

@@ -1,0 +1,22 @@
+{
+  "_about": "GET and PUT /api/me/notifications (the project notification preference), as the P8b server answers it and the P8c client relies on it. Test-only canonical contract: read by tests/projectNotificationPrefs.routes.test.ts (the real app must produce exactly this) and by halotasks-client/src/projects/notificationPrefs.contract.test.ts (the real client must send and read exactly this). Change it only when the server contract changes. A response that matches none of these shapes is UNKNOWN to the client and is never shown as a setting.",
+  "urls": { "prefs": "/api/me/notifications" },
+  "operations": {
+    "read": { "method": "GET", "queryKeys": [], "bodyKeys": [] },
+    "write": { "method": "PUT", "queryKeys": [], "bodyKeys": ["push"] }
+  },
+  "response": { "keys": ["push"], "defaults": { "push": false } },
+  "messages": {
+    "query": "No query parameters can be sent",
+    "body": "Send exactly { \"push\": true } or { \"push\": false }",
+    "bodyMustBeObject": "Request body must be a JSON object."
+  },
+  "statuses": {
+    "200": "{ push: boolean } for both GET and PUT; Cache-Control: no-store. An account that never chose reads { push: false }.",
+    "400": "any query parameter (queryMessage), or a body that is not exactly { push: boolean } (bodyMessage), or no JSON object (bodyMustBeObject)",
+    "401": "no or an invalid token, or the account no longer exists",
+    "404": "the standard route-missing answer when projects are not enabled on the server: { message: 'Route /api/me/notifications not found' }",
+    "429": "the per-user limiter: { message: 'Too many requests. Please try again later.' }"
+  },
+  "routeMissing": "Route /api/me/notifications not found"
+}

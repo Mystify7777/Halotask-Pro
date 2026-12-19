@@ -18,6 +18,23 @@
   "entries": [
     {
       "date": "2026-12-19",
+      "category": "Frontend",
+      "title": "Project notifications, client (P8c): settings switch and notification click-through",
+      "description": "Client slice of the assignment push notifications (the server slice is P8b). Settings gets a Project notifications section, shown only when projects are enabled on the server, with one switch, off by default, backed by GET/PUT /api/me/notifications. It shows only what the server confirmed (the body is exactly { push: boolean }, anything else is not believed), is online only and never cached, binds every request to the session that asked, and never asks for notification permission or subscribes: it can be turned on only where push is supported and permission is already granted, and can always be turned off. There is no email control. The service worker now honours the push payload's url: it is accepted only when it parses to the app's own origin, the worker uses the parsed path, query and fragment, and anything else, including a path that would read as another host after dot-segment resolution (/.//evil.example), goes to the root; personal reminders carry no url and behave exactly as before. A test-only canonical contract, tests/contracts/notificationPrefs.json, is read by the real-app server test and by a client contract test; a drift test reads the server source for the route, the body validator and the payload. Tests: the worker script run in a fake scope (every URL case, unchanged personal payloads, focus or open on click), the component against the real API client with a fake server (default off, confirmed values only, permission and offline states, failed and unconfirmed saves, late answers after an account change), the settings page (absent unless projects are enabled, no request of its own), source guards, 18 mutants run outside the repo. Not proven here: a real browser service worker, a real push service and notification click, a real server and MongoDB (CI). Known limits: the permission is read when the section renders; a click opens a new window when none shows the destination. No server behaviour changed.",
+      "files": [
+        "docs/context.md",
+        "halotasks-client/public/sw.js",
+        "halotasks-client/src/components/settings/ProjectNotificationSettings.tsx",
+        "halotasks-client/src/pages/SettingsPage.tsx",
+        "halotasks-client/src/projects/notificationPrefs.ts",
+        "halotasks-client/src/projects/projectUrls.ts",
+        "halotasks-server/tests/contracts/notificationPrefs.json"
+      ],
+      "priority": "high",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-19",
       "category": "Security",
       "title": "Push ordering: a sequence-less subscribe cannot strip the sequence from a stored copy (PR 96 review, round 2)",
       "description": "Second review of PR 96 found that the stored-copy write of a request WITHOUT a client sequence (storeForCaller) still refreshed an existing copy unconditionally, so it could remove the seq of a newer copy stored by a sequenced subscribe that had not yet written ownership; an older release could then remove that copy and leave a newer owner record without a stored subscription (the relay skips it silently). The legacy refresh is now conditional inside the update (it matches only a copy with no seq, via $elemMatch), the append still refuses an endpoint that already exists, and when the endpoint already has a sequenced copy the request is answered 200 applied false, not 401 (a missing account is still the only 401). The function moved to utils/pushStoredCopies.ts next to the ordered writes. This closes the limit the previous patch had documented. Tests: a route test that pauses an ordered subscribe after its stored-copy write, runs a sequence-less subscribe, completes the ordered one and releases with an older sequence (copy, owner and relay survive), a test that unsequenced copies are still refreshed and new endpoints still appended, real-MongoDB cases (the conditional refresh, the same interleaving, and a sequenced store racing a sequence-less one 40 times) which are CI-gated; the old ownership test doubles understand the new filter. 4 mutants run outside the repo, all caught. Known limits: the real-MongoDB suite could not run in the authoring sandbox (MongoDB download blocked); the earlier limits about old-bundle tabs (tombstone for 7 days, cannot unsubscribe sequenced state) are unchanged.",
@@ -3067,5 +3084,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-19T13:42:59.061Z"
+  "lastUpdated": "2026-12-19T19:01:16.414Z"
 }
