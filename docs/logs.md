@@ -1683,6 +1683,12 @@ Closes the documented residual of the P8a sign-out release: a subscribe request 
 
 ### December 2026
 
+#### Header greeting follows the local time, not the selected theme (Issue #78)
+
+**2026-12-20 · Bugfix · completed · Priority: low**
+
+The greeting in the header was chosen from the theme name, so picking the Night theme at noon showed "Good night". It now comes from the local clock only: new utils/greeting.ts maps the hour to the morning (5-10), afternoon (10-16), evening (16-21) and night (21-5) ranges the adaptive theme documents, written out so the file imports no theme name. useTimeGreeting recalculates at each top of the hour and when the tab becomes visible again, with no reload and no theme change needed; AppLayout no longer reads the theme at all. Greeting text, format and styling are unchanged. Tests (utils/greeting.test.tsx, 15): every boundary hour, the time to the next hour, the hour rolling over while mounted, a tab coming back visible, and the regression that the Night theme applied at noon still gives "Good afternoon" and a daytime theme at 23:00 still gives "Good night". Client suite 170 files / 3611 tests passed, tsc clean. Not run here: a real browser, and no server code changed. Known limit: the hour is read from the browser clock, not the account time zone setting.
+
 #### Notification click focuses only a window that really shows the destination (PR 97 review)
 
 **2026-12-20 · Bugfix · completed · Priority: high**
