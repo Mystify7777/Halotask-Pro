@@ -265,7 +265,7 @@ describe('choosing and saving', () => {
 });
 
 describe('accessibility', () => {
-  it('the selector has a visible label and a description, and is the first control reached by Tab', async () => {
+  it('the selector has a visible label and a description, and is reached by Tab right after the search box', async () => {
     const user = userEvent.setup();
     signIn('Asia/Kolkata');
     api.getPreferences.mockResolvedValue({ timeZone: 'Asia/Kolkata' });
@@ -274,6 +274,8 @@ describe('accessibility', () => {
 
     expect(screen.getByRole('combobox', { name: 'Time zone for task times' })).toBe(select());
     expect(select()).toHaveAccessibleDescription(/Due times and start times are read in this zone/);
+    await user.tab();
+    expect(screen.getByRole('searchbox', { name: 'Search time zones' })).toHaveFocus(); // Issue #80: search comes first
     await user.tab();
     expect(select()).toHaveFocus();
   });

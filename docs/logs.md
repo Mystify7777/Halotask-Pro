@@ -1683,6 +1683,12 @@ Closes the documented residual of the P8a sign-out release: a subscribe request 
 
 ### December 2026
 
+#### Search box for the time zone selector (Issue #80)
+
+**2026-12-21 · Frontend · completed · Priority: low**
+
+The Settings time zone list holds every zone the runtime knows (about 420), grouped by region, which is hard to scan. A search box above the selector now narrows it as the person types, locally and with no request. A zone matches when every typed word appears in its identifier ("asia/kolkata"), its identifier with underscores read as spaces ("new york"), or the runtime's own long name ("india standard time", which is how "India" finds Asia/Kolkata); words match in any order and case is ignored. Many runtimes still list renamed zones (Asia/Calcutta, Europe/Kiev, Asia/Saigon and seven more), so a small table of modern spellings is added to the SEARCH text only (timeZone.ts MODERN_NAME_ALIASES): typing Kolkata finds the zone the list calls Calcutta, and what is listed, selected and saved is unchanged. The currently selected zone and the "Use this device" option always stay in the list, so filtering can never change or drop the choice; a draft picked from one search survives changing the search text. A polite live region says how many zones match, or that none do and the selection is unchanged. Clear and Escape restore the full list; the search box comes before the selector in tab order. New in utils/timeZone.ts: timeZoneSearchText and timeZoneMatchesQuery (cached per zone). Tests: components/settings/TimeZoneSetting.search.test.tsx (26 cases: identifier, city, country name, no match, selecting a filtered result and saving it, selection kept while filtering, clear restores, grouping, keyboard) and one existing accessibility test updated for the new tab order; 4 mutants run outside the repo, all caught. Client suite 173 files / 3646 tests passed, tsc clean, also run under two other process time zones. Not run here: a real browser, and the search is not wired into any selector other than Settings. Known limit: Intl.supportedValuesOf still lists the old spellings, so the list itself still shows "Asia/Calcutta" even when you search "Kolkata".
+
 #### Typing a tag is no longer lost when a preset tag is added (Issue #81)
 
 **2026-12-21 · Bugfix · completed · Priority: low**
