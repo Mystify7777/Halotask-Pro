@@ -18,6 +18,18 @@
   "entries": [
     {
       "date": "2026-12-21",
+      "category": "Frontend",
+      "title": "WIP: floating controls primitive and persistence helpers (Issue #51)",
+      "description": "Added DraggableFloatingControl component and per-user localStorage persistence/clamping helpers for floating controls. Not yet wired into AppLayout or SettingsPage.",
+      "files": [
+        "halotasks-client/src/components/shared/DraggableFloatingControl.tsx",
+        "halotasks-client/src/utils/floatingControls.ts"
+      ],
+      "priority": "medium",
+      "status": "in-progress"
+    },
+    {
+      "date": "2026-12-21",
       "category": "Refactor",
       "title": "cleanup of accidentally committed changelog and patch file.",
       "description": "Cleaned accidentally committed patch and changelog file for issue 80 by deleting them.",
