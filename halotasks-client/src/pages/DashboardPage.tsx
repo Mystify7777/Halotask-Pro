@@ -220,7 +220,6 @@ export default function DashboardPage() {
         taskPanel={
           <>
             <h2>Task Panel</h2>
-            <p>Fast capture first, polish later.</p>
             <TaskCreateForm
               title={tasksHook.title}
               priority={tasksHook.priority}
@@ -248,6 +247,18 @@ export default function DashboardPage() {
               onSubtasksChange={tasksHook.setCreateSubtasks}
               subtasksError={tasksHook.createSubtasksError}
               inputRef={titleInputRef}
+              aiPhase={ai.aiPhase}
+              aiPrompt={ai.aiPrompt}
+              aiDrafts={ai.aiDrafts}
+              aiError={ai.aiError}
+              aiCreatedCount={ai.aiCreatedCount}
+              aiTotalDrafts={ai.aiTotalDrafts}
+              onAiOpen={ai.openAi}
+              onAiClose={ai.closeAi}
+              onAiPromptChange={ai.setAiPrompt}
+              onAiParse={ai.parsePrompt}
+              onAiRemoveDraft={ai.removeDraft}
+              onAiConfirm={ai.createAll}
             />
           </>
         }

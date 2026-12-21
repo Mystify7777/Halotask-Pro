@@ -19,6 +19,8 @@ type TaskFormFieldsProps = {
   tagInput: string;
   tagSuggestions: string[];
   autoFocus?: boolean;
+  /** id of the help text that explains the title rule (Issue #79); set by the create form while the title is empty. */
+  titleDescribedBy?: string;
   inputRef?: RefObject<HTMLInputElement | null>;
   onTitleChange: (value: string) => void;
   onPriorityChange: (value: Priority) => void;
@@ -53,6 +55,7 @@ export default function TaskFormFields({
   tagInput,
   tagSuggestions,
   autoFocus,
+  titleDescribedBy,
   inputRef,
   onTitleChange,
   onPriorityChange,
@@ -76,13 +79,15 @@ export default function TaskFormFields({
       <div className="title-input-row">
         <input
           type="text"
-          placeholder="Add a task title"
+          placeholder="Task title (required)"
           value={title}
           onChange={(event) => onTitleChange(event.target.value)}
           ref={inputRef}
           autoFocus={autoFocus}
           aria-label="Task title"
           required
+          aria-required="true"
+          aria-describedby={titleDescribedBy}
         />
         {aiButton}
       </div>

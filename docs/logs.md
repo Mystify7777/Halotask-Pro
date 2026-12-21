@@ -1715,6 +1715,12 @@ Client slice of the assignment push notifications (the server slice is P8b). Set
 
 ### December 2026
 
+#### Task creation: required title, a reason for the disabled button, and the AI button in the sidebar (Issue #79)
+
+**2026-12-21 · Bugfix · completed · Priority: low**
+
+Three gaps in the sidebar Task Panel. (1) The subheading "Fast capture first, polish later." said nothing useful about creating a task and is removed; the form itself now carries the guidance. (2) The title was required in practice (an empty title kept Add Task disabled) but nothing said so. The field is now announced as required (aria-required) and its placeholder reads "Task title (required)". While the title is empty, or only spaces, a plain-text line above the button says "Task title is required. Enter one to enable Add Task." and is tied to both the title field and the button with aria-describedby, so the reason is read out and does not depend on colour. Typing a real title removes the line and the descriptions and enables the button. The id comes from useId, because the sidebar form and the mobile sheet can be mounted together. (3) The AI button was only wired into the mobile New Task sheet: DashboardPage now passes the same existing useAiTaskCreation handlers to the sidebar form, so the sparkle button appears there and opens the same AI panel in place of the manual fields, with Close returning them. No second AI implementation, and no change to who may use AI (the hook still checks online state when parsing). Submit behaviour, the Add Task wording and Saving… state are unchanged. Tests: components/dashboard/TaskCreateForm.requirements.test.tsx (12: required semantics, spaces-only title, valid title, clearing it again, an empty title cannot be submitted, unique hint ids, AI button present/absent/click, AI panel replaces the fields) and pages/DashboardPage.taskPanel.test.tsx (4, the real page: subheading gone, required title, hint, AI button, open and close the AI panel, manual creation enabled by a title); 4 mutants run outside the repo, all caught. Client suite 175 files / 3662 tests passed, tsc clean. Not run here: a real browser, and a real AI parse request. Known limit: the edit form shares the title field, so it also reads "(required)" and aria-required, but it has no hint line (its Save button is unchanged).
+
 #### cleanup of accidentally committed changelog and patch file.
 
 **2026-12-21 · Refactor · completed · Priority: low**
