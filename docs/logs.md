@@ -1712,3 +1712,11 @@ Review of PR 97 found that the service worker decided which open window already 
 **2026-12-19 · Frontend · completed · Priority: high**
 
 Client slice of the assignment push notifications (the server slice is P8b). Settings gets a Project notifications section, shown only when projects are enabled on the server, with one switch, off by default, backed by GET/PUT /api/me/notifications. It shows only what the server confirmed (the body is exactly { push: boolean }, anything else is not believed), is online only and never cached, binds every request to the session that asked, and never asks for notification permission or subscribes: it can be turned on only where push is supported and permission is already granted, and can always be turned off. There is no email control. The service worker now honours the push payload's url: it is accepted only when it parses to the app's own origin, the worker uses the parsed path, query and fragment, and anything else, including a path that would read as another host after dot-segment resolution (/.//evil.example), goes to the root; personal reminders carry no url and behave exactly as before. A test-only canonical contract, tests/contracts/notificationPrefs.json, is read by the real-app server test and by a client contract test; a drift test reads the server source for the route, the body validator and the payload. Tests: the worker script run in a fake scope (every URL case, unchanged personal payloads, focus or open on click), the component against the real API client with a fake server (default off, confirmed values only, permission and offline states, failed and unconfirmed saves, late answers after an account change), the settings page (absent unless projects are enabled, no request of its own), source guards, 18 mutants run outside the repo. Not proven here: a real browser service worker, a real push service and notification click, a real server and MongoDB (CI). Known limits: the permission is read when the section renders; a click opens a new window when none shows the destination. No server behaviour changed.
+
+### December 2026
+
+#### cleanup of accidentally committed changelog and patch file.
+
+**2026-12-21 · Refactor · completed · Priority: low**
+
+Cleaned accidentally committed patch and changelog file for issue 80 by deleting them.
