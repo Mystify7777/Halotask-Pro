@@ -1683,6 +1683,12 @@ Closes the documented residual of the P8a sign-out release: a subscribe request 
 
 ### December 2026
 
+#### Typing a tag is no longer lost when a preset tag is added (Issue #81)
+
+**2026-12-21 · Bugfix · completed · Priority: low**
+
+In the task forms, clicking a preset tag chip while a tag was half typed emptied the tag box, because the chip went through the same commit path as the typed text, which always clears the box. The edit form had the same loss from a second place: addEditTag in useDashboardTasks reset tagInput on every add. Now the box is cleared only by committing the typed tag itself (Enter, comma, or picking a dropdown suggestion that completes it): TagInput.commitTag takes a clearInput flag that preset chips pass as false, and addEditTag no longer touches tagInput. Adding or removing any other tag (preset chip, selected-tag x button, Backspace on an empty box) leaves the text alone, and a refused typed tag (for example over the 5-tag limit) keeps its text, as the create form already did. Task creation still resets the box and a reload starts empty, unchanged. Tests: components/shared/TagInput.test.tsx (7, stateful parent like the dashboard) and hooks/useDashboardTasks.tagInput.test.ts (2, create and edit state through the real hook); with the fix reverted, 2 of the 9 fail (preset add and edit-form add). Client suite 172 files / 3620 tests passed, tsc clean. Not run here: a real browser. Behaviour change to note: in the edit form a refused typed tag now keeps its text instead of clearing it.
+
 #### Header greeting follows the local time, not the selected theme (Issue #78)
 
 **2026-12-20 · Bugfix · completed · Priority: low**

@@ -256,7 +256,6 @@ export function useDashboardTasks({
         ? {
             ...current,
             tags: result.tags,
-            tagInput: '',
           }
         : current,
     );

@@ -48,9 +48,10 @@ export default function TagInput({
     });
   }, [filteredSuggestions]);
 
-  const commitTag = (rawTag: string) => {
+  // `clearInput` is false for a preset chip: it adds a tag but has nothing to do with the text being typed (Issue #81).
+  const commitTag = (rawTag: string, clearInput = true) => {
     const result = onAddTag(rawTag);
-    if (!result.message) onInputValueChange('');
+    if (clearInput && !result.message) onInputValueChange('');
     return result;
   };
 
@@ -115,7 +116,7 @@ export default function TagInput({
     if (selectedTags.includes(normalized)) {
       onRemoveTag(normalized);
     } else {
-      commitTag(normalized);
+      commitTag(normalized, false);
     }
   };
 
