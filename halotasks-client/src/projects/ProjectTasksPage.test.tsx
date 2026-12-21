@@ -209,12 +209,12 @@ describe('the poll (Q11)', () => {
 
   it('sends the version it holds after 45 seconds, and "unchanged" changes nothing and saves nothing', async () => {
     await start();
+    // The initial response is rendered before its IndexedDB write necessarily settles. Wait for the cache write before advancing the poll clock.
+    await waitFor(async () => expect(await readProjectCache('a', projectKeys.tasks('a', PID))).toBeTruthy());
+    const before = (await readProjectCache('a', projectKeys.tasks('a', PID)))?.savedAt;
     svc.tasksKnown.mockResolvedValue({ status: 200, data: { unchanged: true, version: 'v1' } });
     await tick(TASK_POLL_MS - 1);
     expect(svc.tasksKnown).not.toHaveBeenCalled();
-    // The first answer is saved asynchronously: wait until it is there, or `before` can be read too early and differ from the later read.
-    await waitFor(async () => expect(await readProjectCache('a', projectKeys.tasks('a', PID))).toBeTruthy());
-    const before = (await readProjectCache('a', projectKeys.tasks('a', PID)))?.savedAt;
     await tick(1);
     expect(svc.tasksKnown).toHaveBeenCalledTimes(1);
     expect(svc.tasksKnown).toHaveBeenCalledWith(PID, 'v1');
