@@ -19,6 +19,19 @@
     {
       "date": "2026-12-20",
       "category": "Bugfix",
+      "title": "Header greeting follows the local time, not the selected theme (Issue #78)",
+      "description": "The greeting in the header was chosen from the theme name, so picking the Night theme at noon showed \"Good night\". It now comes from the local clock only: new utils/greeting.ts maps the hour to the morning (5-10), afternoon (10-16), evening (16-21) and night (21-5) ranges the adaptive theme documents, written out so the file imports no theme name. useTimeGreeting recalculates at each top of the hour and when the tab becomes visible again, with no reload and no theme change needed; AppLayout no longer reads the theme at all. Greeting text, format and styling are unchanged. Tests (utils/greeting.test.tsx, 15): every boundary hour, the time to the next hour, the hour rolling over while mounted, a tab coming back visible, and the regression that the Night theme applied at noon still gives \"Good afternoon\" and a daytime theme at 23:00 still gives \"Good night\". Client suite 170 files / 3611 tests passed, tsc clean. Not run here: a real browser, and no server code changed. Known limit: the hour is read from the browser clock, not the account time zone setting.",
+      "files": [
+        "halotasks-client/src/utils/greeting.ts",
+        "halotasks-client/src/utils/greeting.test.tsx",
+        "halotasks-client/src/components/AppLayout.tsx"
+      ],
+      "priority": "low",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-20",
+      "category": "Bugfix",
       "title": "Notification click focuses only a window that really shows the destination (PR 97 review)",
       "description": "Review of PR 97 found that the service worker decided which open window already showed a notification's destination with client.url.includes(targetUrl), a substring test, so a notification for /projects/abc/tasks could focus a tab at /dashboard?next=/projects/abc/tasks or /projects/abc/tasks-archive instead of opening the task page. The comparison is now made on parsed addresses (showsDestination in public/sw.js): the window must be on the app's own origin and on the same route (one trailing slash ignored), and a query or fragment is compared only when the destination has one; a substring never counts. The root destination used by every personal reminder is still shown by any window of the app. Tests: misleading substrings in a query, a fragment, a longer route, a sub-route, a prefixed route and other origins (including a look-alike) open the destination instead of focusing, a trailing slash, an extra query or an extra fragment still count as the same page, a destination with its own query or fragment needs the same one, the first real match wins over an earlier misleading window, and the personal reminder path is unchanged; 8 mutants run outside the repo, all caught. Not proven here: a real browser service worker and a real notification click. Known limit: a click opens a new window when none shows the destination; it does not navigate an existing window.",
       "files": [
@@ -3097,5 +3110,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-19T19:21:18.823Z"
+  "lastUpdated": "2026-12-20T12:00:10.380Z"
 }

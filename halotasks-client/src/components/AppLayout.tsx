@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { signOut } from '../auth/signOut';
 import { useAuthStore } from '../store/authStore';
 import { useProjectsFeature } from '../projects/projectsFeature';
-import { useTheme } from '../App';
+import { useTimeGreeting } from '../utils/greeting';
 import LaunchStatusLine from './LaunchStatusLine';
 import styles from './AppLayout.module.css';
 
@@ -65,7 +65,6 @@ export default function AppLayout({ children }: AppLayoutProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const user = useAuthStore((s) => s.user);
-  const { theme } = useTheme();
   // Shown only once the server has said projects exist (or this account has a saved project list): see projectsFeature.ts.
   const projectsEnabled = useProjectsFeature() === 'enabled';
 
@@ -110,12 +109,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
     setTooltipTimer(id);
   };
 
-  const greeting = (() => {
-    if (theme === 'sunrise') return 'Good morning';
-    if (theme === 'midday') return 'Good afternoon';
-    if (theme === 'sunset') return 'Good evening';
-    return 'Good night';
-  })();
+  const greeting = useTimeGreeting();
 
   return (
     <OrbContext.Provider value={orbContextValue}>
