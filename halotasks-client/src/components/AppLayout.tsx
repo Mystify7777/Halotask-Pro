@@ -4,6 +4,8 @@ import { signOut } from '../auth/signOut';
 import { useAuthStore } from '../store/authStore';
 import { useProjectsFeature } from '../projects/projectsFeature';
 import { useTimeGreeting } from '../utils/greeting';
+import { useFloatingControls } from '../hooks/useFloatingControls';
+import DraggableFloatingControl from './shared/DraggableFloatingControl';
 import LaunchStatusLine from './LaunchStatusLine';
 import styles from './AppLayout.module.css';
 
@@ -110,6 +112,13 @@ export default function AppLayout({ children }: AppLayoutProps) {
   };
 
   const greeting = useTimeGreeting();
+  const { controls, setPosition, setHidden } = useFloatingControls();
+  const orbPrefs = controls['growth-orb'];
+  const fabPrefs = controls['quick-add'];
+  const orbOnRight =
+    orbPrefs.position !== null &&
+    typeof window !== 'undefined' &&
+    orbPrefs.position.x > window.innerWidth / 2;
 
   return (
     <OrbContext.Provider value={orbContextValue}>
@@ -159,7 +168,15 @@ export default function AppLayout({ children }: AppLayoutProps) {
 
       <main className={`main-grid ${styles.main}`}>{children}</main>
 
-      <div className={`orb-wrap ${styles.orbWrap}`}>
+      <DraggableFloatingControl
+        id="growth-orb"
+        label="Growth Tree"
+        className={`orb-wrap ${styles.orbWrap}${orbOnRight ? ' orb-wrap--flip' : ''}`}
+        position={orbPrefs.position}
+        hidden={orbPrefs.hidden}
+        onPositionChange={(pos) => setPosition('growth-orb', pos)}
+        onHide={() => setHidden('growth-orb', true)}
+      >
         <button
           type="button"
           className="orb"
@@ -181,20 +198,30 @@ export default function AppLayout({ children }: AppLayoutProps) {
             </div>
           </div>
         </div>
-      </div>
+      </DraggableFloatingControl>
 
-      <button
-        type="button"
-        className={`fab ${styles.fab}${activeNav === 'tasks' ? ` ${styles.fabHiddenOnDesktop}` : ''}`}
-        aria-label="Add new task"
-        onClick={() => {
-          navigate('/dashboard', { state: { openCreate: true } });
-        }}
+      <DraggableFloatingControl
+        id="quick-add"
+        label="Quick Add"
+        className={`fab-wrap ${styles.fabWrap}${activeNav === 'tasks' ? ` ${styles.fabHiddenOnDesktop}` : ''}`}
+        position={fabPrefs.position}
+        hidden={fabPrefs.hidden}
+        onPositionChange={(pos) => setPosition('quick-add', pos)}
+        onHide={() => setHidden('quick-add', true)}
       >
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <path d="M10 3v14M3 10h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </button>
+        <button
+          type="button"
+          className={`fab ${styles.fab}`}
+          aria-label="Add new task"
+          onClick={() => {
+            navigate('/dashboard', { state: { openCreate: true } });
+          }}
+        >
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M10 3v14M3 10h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      </DraggableFloatingControl>
 
       <nav className="bottom-nav" aria-label="Main navigation">
         {NAV_ITEMS.map((item) => (

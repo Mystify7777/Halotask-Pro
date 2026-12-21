@@ -19,14 +19,20 @@
     {
       "date": "2026-12-21",
       "category": "Frontend",
-      "title": "WIP: floating controls primitive and persistence helpers (Issue #51)",
-      "description": "Added DraggableFloatingControl component and per-user localStorage persistence/clamping helpers for floating controls. Not yet wired into AppLayout or SettingsPage.",
+      "title": "Draggable, hideable, and persistent floating controls (Issue #51)",
+      "description": "Made both the Growth Tree orb and Quick Add (+) FAB independently draggable, hideable, and persistent per user account. Added a reusable DraggableFloatingControl primitive with pointer-event dragging, a 6px drag-vs-click threshold so drags never trigger underlying clicks, touch-action: none, Alt+Arrow keyboard nudging, viewport clamping on mount/resize, and tooltip side flipping when the Growth Tree orb is dragged to the right half of the screen. Added per-user localStorage persistence via useFloatingControls and wired visibility toggles, Show all, and Reset positions into SettingsPage under Appearance (preserving existing h2 headings). Verified with 6 new tests in FloatingControls.test.tsx and full client verify (174 test files, 3652 tests, tsc -b && vite build).",
       "files": [
+        "halotasks-client/src/utils/floatingControls.ts",
+        "halotasks-client/src/hooks/useFloatingControls.ts",
         "halotasks-client/src/components/shared/DraggableFloatingControl.tsx",
-        "halotasks-client/src/utils/floatingControls.ts"
+        "halotasks-client/src/components/AppLayout.tsx",
+        "halotasks-client/src/components/AppLayout.module.css",
+        "halotasks-client/src/pages/SettingsPage.tsx",
+        "halotasks-client/src/styles/app.css",
+        "halotasks-client/src/components/shared/FloatingControls.test.tsx"
       ],
       "priority": "medium",
-      "status": "in-progress"
+      "status": "completed"
     },
     {
       "date": "2026-12-21",

@@ -1,7 +1,8 @@
-import { type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { clampFloatingPosition, type FloatingPosition } from '../../utils/floatingControls';
 
 const DRAG_THRESHOLD_PX = 6;
+const KEYBOARD_NUDGE_PX = 16;
 const DEFAULT_FALLBACK_SIZE = { width: 64, height: 64 };
 
 type DraggableFloatingControlProps = {
@@ -165,6 +166,29 @@ export default function DraggableFloatingControl({
     }
   };
 
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!event.altKey) return;
+    const step = event.shiftKey ? KEYBOARD_NUDGE_PX * 2 : KEYBOARD_NUDGE_PX;
+    let dx = 0;
+    let dy = 0;
+    if (event.key === 'ArrowLeft') dx = -step;
+    else if (event.key === 'ArrowRight') dx = step;
+    else if (event.key === 'ArrowUp') dy = -step;
+    else if (event.key === 'ArrowDown') dy = step;
+    else return;
+
+    event.preventDefault();
+    const rect = rootRef.current?.getBoundingClientRect();
+    const originLeft = position?.x ?? rect?.left ?? 0;
+    const originTop = position?.y ?? rect?.top ?? 0;
+    const next = clampFloatingPosition(
+      { x: originLeft + dx, y: originTop + dy },
+      measureSize(),
+    );
+    setLivePosition(next);
+    onPositionChange(next);
+  };
+
   const activePosition = livePosition
     ? clampFloatingPosition(livePosition, measureSize())
     : null;
@@ -188,6 +212,7 @@ export default function DraggableFloatingControl({
       onPointerMove={handlePointerMove}
       onPointerUp={(e) => finishDrag(e, true)}
       onPointerCancel={(e) => finishDrag(e, false)}
+      onKeyDown={handleKeyDown}
       onClickCapture={(event) => {
         if (suppressNextClickRef.current) {
           suppressNextClickRef.current = false;

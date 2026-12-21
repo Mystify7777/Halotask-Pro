@@ -933,8 +933,52 @@ button:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
 .date-today   { color: var(--color-warning); }
 .date-muted   { color: var(--color-text-tertiary); }
 
+/* ─── Floating controls (Issue #51) ────────────────────────── */
+.floating-control {
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.floating-control.is-dragging {
+  cursor: grabbing;
+  opacity: 1;
+}
+.floating-control-hide {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  border: 1.5px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font-size: 13px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+  z-index: 1;
+}
+.floating-control:hover .floating-control-hide,
+.floating-control:focus-within .floating-control-hide,
+.floating-control-hide:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .floating-control-hide { opacity: 0.85; }
+}
+.floating-control-hide:hover {
+  background: var(--color-surface-raised);
+  border-color: var(--color-border-strong);
+}
+
 /* ─── FAB ─────────────────────────────────────────────────── */
-.fab {
+.fab-wrap {
   position: fixed;
   bottom: var(--fab-offset-bottom);
   /* Mirror of orb — anchor to the right edge of the app-shell */
@@ -942,19 +986,24 @@ button:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
     var(--fab-offset-right),
     calc(50vw - var(--desktop-max-width, 1280px) / 2 + var(--fab-offset-right))
   );
+  z-index: var(--z-orb);
+  transition: opacity var(--duration-normal) var(--ease-out);
+}
+.fab {
+  position: relative;
   width: var(--fab-size); height: var(--fab-size);
   border-radius: var(--radius-full); background: var(--color-fab-bg);
   color: var(--color-fab-text); border: none; box-shadow: var(--shadow-fab);
-  z-index: var(--z-orb);
   display: grid; place-items: center; /* more reliable centering for SVGs on iOS */
-  transition: background-color var(--duration-theme) var(--ease-in-out), transform var(--duration-fast) var(--ease-spring), box-shadow var(--duration-fast), opacity var(--duration-normal) var(--ease-out);
+  cursor: pointer;
+  transition: background-color var(--duration-theme) var(--ease-in-out), transform var(--duration-fast) var(--ease-spring), box-shadow var(--duration-fast);
 }
 
 /* Floating buttons sit over the content, so at rest they fade back; they come fully forward on hover, keyboard focus,
    press, and (orb) while its tooltip is open. */
-.fab, .orb-wrap { opacity: 0.5; }
+.fab-wrap, .orb-wrap { opacity: 0.5; }
 .orb-wrap { transition: opacity var(--duration-normal) var(--ease-out); }
-.fab:hover, .fab:focus-visible, .fab:active,
+.fab-wrap:hover, .fab-wrap:focus-within, .fab-wrap:active,
 .orb-wrap:hover, .orb-wrap:focus-within, .orb-wrap:has(.orb-tooltip.visible) { opacity: 1; }
 .fab:hover { filter: brightness(1.06); transform: scale(1.06); box-shadow: var(--shadow-fab), 0 0 0 6px color-mix(in srgb, var(--color-fab-bg) 22%, transparent); }
 .fab:active { filter: brightness(0.95); transform: scale(0.92); box-shadow: var(--shadow-fab); }
@@ -991,6 +1040,11 @@ button:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
   opacity: 0; transform: translateX(-4px);
   transition: opacity var(--duration-normal) var(--ease-out), transform var(--duration-normal) var(--ease-out);
 }
+.orb-wrap--flip .orb-tooltip {
+  left: auto;
+  right: calc(var(--orb-size) + var(--space-3));
+  transform: translateX(4px);
+}
 .orb-tooltip.visible { opacity: 1; transform: translateX(0); pointer-events: auto; }
 .orb-tooltip::before {
   content: ''; position: absolute; left: -7px; bottom: var(--space-4);
@@ -998,9 +1052,24 @@ button:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
   border-left: 1.5px solid var(--color-border); border-bottom: 1.5px solid var(--color-border);
   transform: rotate(45deg);
 }
+.orb-wrap--flip .orb-tooltip::before {
+  left: auto;
+  right: -7px;
+  border-left: none;
+  border-bottom: none;
+  border-right: 1.5px solid var(--color-border);
+  border-top: 1.5px solid var(--color-border);
+}
 .orb-ttl { font-size: var(--text-sm); font-weight: var(--weight-bold); color: var(--color-text-primary); }
 .orb-sub { font-size: var(--text-xs); color: var(--color-text-secondary); margin-top: var(--space-1); }
 .orb-prog { margin-top: var(--space-2); }
+
+.setting-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.setting-actions-row .btn-sm { width: auto; }
 
 /* ─── Reminders panel ─────────────────────────────────────── */
 .reminder-settings-wrap { position: relative; }
