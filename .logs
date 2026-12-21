@@ -18,6 +18,33 @@
   "entries": [
     {
       "date": "2026-12-21",
+      "category": "Refactor",
+      "title": "cleanup of accidentally committed changelog and patch file.",
+      "description": "Cleaned accidentally committed patch and changelog file for issue 80 by deleting them.",
+      "files": [
+        "changelog-issue-80.js",
+        "issue-80-timezone-search.patch"
+      ],
+      "priority": "low",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-21",
+      "category": "Frontend",
+      "title": "Search box for the time zone selector (Issue #80)",
+      "description": "The Settings time zone list holds every zone the runtime knows (about 420), grouped by region, which is hard to scan. A search box above the selector now narrows it as the person types, locally and with no request. A zone matches when every typed word appears in its identifier (\"asia/kolkata\"), its identifier with underscores read as spaces (\"new york\"), or the runtime's own long name (\"india standard time\", which is how \"India\" finds Asia/Kolkata); words match in any order and case is ignored. Many runtimes still list renamed zones (Asia/Calcutta, Europe/Kiev, Asia/Saigon and seven more), so a small table of modern spellings is added to the SEARCH text only (timeZone.ts MODERN_NAME_ALIASES): typing Kolkata finds the zone the list calls Calcutta, and what is listed, selected and saved is unchanged. The currently selected zone and the \"Use this device\" option always stay in the list, so filtering can never change or drop the choice; a draft picked from one search survives changing the search text. A polite live region says how many zones match, or that none do and the selection is unchanged. Clear and Escape restore the full list; the search box comes before the selector in tab order. New in utils/timeZone.ts: timeZoneSearchText and timeZoneMatchesQuery (cached per zone). Tests: components/settings/TimeZoneSetting.search.test.tsx (26 cases: identifier, city, country name, no match, selecting a filtered result and saving it, selection kept while filtering, clear restores, grouping, keyboard) and one existing accessibility test updated for the new tab order; 4 mutants run outside the repo, all caught. Client suite 173 files / 3646 tests passed, tsc clean, also run under two other process time zones. Not run here: a real browser, and the search is not wired into any selector other than Settings. Known limit: Intl.supportedValuesOf still lists the old spellings, so the list itself still shows \"Asia/Calcutta\" even when you search \"Kolkata\".",
+      "files": [
+        "halotasks-client/src/components/settings/TimeZoneSetting.tsx",
+        "halotasks-client/src/utils/timeZone.ts",
+        "halotasks-client/src/styles/app.css",
+        "halotasks-client/src/components/settings/TimeZoneSetting.search.test.tsx",
+        "halotasks-client/src/components/settings/TimeZoneSetting.test.tsx"
+      ],
+      "priority": "low",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-21",
       "category": "Bugfix",
       "title": "Typing a tag is no longer lost when a preset tag is added (Issue #81)",
       "description": "In the task forms, clicking a preset tag chip while a tag was half typed emptied the tag box, because the chip went through the same commit path as the typed text, which always clears the box. The edit form had the same loss from a second place: addEditTag in useDashboardTasks reset tagInput on every add. Now the box is cleared only by committing the typed tag itself (Enter, comma, or picking a dropdown suggestion that completes it): TagInput.commitTag takes a clearInput flag that preset chips pass as false, and addEditTag no longer touches tagInput. Adding or removing any other tag (preset chip, selected-tag x button, Backspace on an empty box) leaves the text alone, and a refused typed tag (for example over the 5-tag limit) keeps its text, as the create form already did. Task creation still resets the box and a reload starts empty, unchanged. Tests: components/shared/TagInput.test.tsx (7, stateful parent like the dashboard) and hooks/useDashboardTasks.tagInput.test.ts (2, create and edit state through the real hook); with the fix reverted, 2 of the 9 fail (preset add and edit-form add). Client suite 172 files / 3620 tests passed, tsc clean. Not run here: a real browser. Behaviour change to note: in the edit form a refused typed tag now keeps its text instead of clearing it.",
@@ -3124,5 +3151,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-21T10:30:37.731Z"
+  "lastUpdated": "2026-12-21T12:39:11.218Z"
 }

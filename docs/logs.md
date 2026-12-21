@@ -1683,6 +1683,12 @@ Closes the documented residual of the P8a sign-out release: a subscribe request 
 
 ### December 2026
 
+#### Search box for the time zone selector (Issue #80)
+
+**2026-12-21 · Frontend · completed · Priority: low**
+
+The Settings time zone list holds every zone the runtime knows (about 420), grouped by region, which is hard to scan. A search box above the selector now narrows it as the person types, locally and with no request. A zone matches when every typed word appears in its identifier ("asia/kolkata"), its identifier with underscores read as spaces ("new york"), or the runtime's own long name ("india standard time", which is how "India" finds Asia/Kolkata); words match in any order and case is ignored. Many runtimes still list renamed zones (Asia/Calcutta, Europe/Kiev, Asia/Saigon and seven more), so a small table of modern spellings is added to the SEARCH text only (timeZone.ts MODERN_NAME_ALIASES): typing Kolkata finds the zone the list calls Calcutta, and what is listed, selected and saved is unchanged. The currently selected zone and the "Use this device" option always stay in the list, so filtering can never change or drop the choice; a draft picked from one search survives changing the search text. A polite live region says how many zones match, or that none do and the selection is unchanged. Clear and Escape restore the full list; the search box comes before the selector in tab order. New in utils/timeZone.ts: timeZoneSearchText and timeZoneMatchesQuery (cached per zone). Tests: components/settings/TimeZoneSetting.search.test.tsx (26 cases: identifier, city, country name, no match, selecting a filtered result and saving it, selection kept while filtering, clear restores, grouping, keyboard) and one existing accessibility test updated for the new tab order; 4 mutants run outside the repo, all caught. Client suite 173 files / 3646 tests passed, tsc clean, also run under two other process time zones. Not run here: a real browser, and the search is not wired into any selector other than Settings. Known limit: Intl.supportedValuesOf still lists the old spellings, so the list itself still shows "Asia/Calcutta" even when you search "Kolkata".
+
 #### Typing a tag is no longer lost when a preset tag is added (Issue #81)
 
 **2026-12-21 · Bugfix · completed · Priority: low**
@@ -1706,3 +1712,11 @@ Review of PR 97 found that the service worker decided which open window already 
 **2026-12-19 · Frontend · completed · Priority: high**
 
 Client slice of the assignment push notifications (the server slice is P8b). Settings gets a Project notifications section, shown only when projects are enabled on the server, with one switch, off by default, backed by GET/PUT /api/me/notifications. It shows only what the server confirmed (the body is exactly { push: boolean }, anything else is not believed), is online only and never cached, binds every request to the session that asked, and never asks for notification permission or subscribes: it can be turned on only where push is supported and permission is already granted, and can always be turned off. There is no email control. The service worker now honours the push payload's url: it is accepted only when it parses to the app's own origin, the worker uses the parsed path, query and fragment, and anything else, including a path that would read as another host after dot-segment resolution (/.//evil.example), goes to the root; personal reminders carry no url and behave exactly as before. A test-only canonical contract, tests/contracts/notificationPrefs.json, is read by the real-app server test and by a client contract test; a drift test reads the server source for the route, the body validator and the payload. Tests: the worker script run in a fake scope (every URL case, unchanged personal payloads, focus or open on click), the component against the real API client with a fake server (default off, confirmed values only, permission and offline states, failed and unconfirmed saves, late answers after an account change), the settings page (absent unless projects are enabled, no request of its own), source guards, 18 mutants run outside the repo. Not proven here: a real browser service worker, a real push service and notification click, a real server and MongoDB (CI). Known limits: the permission is read when the section renders; a click opens a new window when none shows the destination. No server behaviour changed.
+
+### December 2026
+
+#### cleanup of accidentally committed changelog and patch file.
+
+**2026-12-21 · Refactor · completed · Priority: low**
+
+Cleaned accidentally committed patch and changelog file for issue 80 by deleting them.

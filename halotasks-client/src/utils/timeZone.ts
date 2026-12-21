@@ -209,3 +209,56 @@ export const describeTimeZone = (timeZone: string, at: number = Date.now()): str
   const name = timeZone.replace(/_/g, ' ');
   return offset ? `${name} (${offset})` : name;
 };
+
+// ── Searching zones (Settings, Issue #80) ─────────────────────────────────────
+
+const searchTextCache = new Map<string, string>();
+
+/**
+ * Many runtimes still list the names IANA has since replaced ("Asia/Calcutta", "Europe/Kiev"), so a person typing today's
+ * name would find nothing. These modern spellings are added to the zone's SEARCH text only; the list, the saved value and
+ * every conversion keep using the identifier the runtime gave.
+ */
+const MODERN_NAME_ALIASES: Readonly<Record<string, string>> = {
+  'Asia/Calcutta': 'Asia/Kolkata',
+  'Asia/Katmandu': 'Asia/Kathmandu',
+  'Asia/Rangoon': 'Asia/Yangon',
+  'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+  'Atlantic/Faeroe': 'Atlantic/Faroe',
+  'America/Buenos_Aires': 'America/Argentina/Buenos_Aires',
+  'America/Godthab': 'America/Nuuk',
+  'Europe/Kiev': 'Europe/Kyiv',
+  'Pacific/Enderbury': 'Pacific/Kanton',
+  'Pacific/Truk': 'Pacific/Chuuk',
+};
+
+/**
+ * Lower-case text a person might type to find `timeZone`: the identifier ("asia/kolkata"), the same with underscores read
+ * as spaces ("america/new york"), and the runtime's own long name ("india standard time"), which is how "India" finds
+ * Asia/Kolkata. Cached, because the selector asks for every zone on every keystroke.
+ */
+export const timeZoneSearchText = (timeZone: string): string => {
+  const cached = searchTextCache.get(timeZone);
+  if (cached !== undefined) return cached;
+  let longName = '';
+  try {
+    longName =
+      new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'long' })
+        .formatToParts(new Date())
+        .find((part) => part.type === 'timeZoneName')?.value ?? '';
+  } catch {
+    longName = '';
+  }
+  const modern = MODERN_NAME_ALIASES[timeZone] ?? '';
+  const text = `${timeZone} ${timeZone.replace(/_/g, ' ')} ${modern} ${modern.replace(/_/g, ' ')} ${longName}`.toLowerCase();
+  searchTextCache.set(timeZone, text);
+  return text;
+};
+
+/** True when every whitespace-separated word of `query` appears in the zone's search text. An empty query matches all. */
+export const timeZoneMatchesQuery = (timeZone: string, query: string): boolean => {
+  const words = query.toLowerCase().replace(/_/g, ' ').split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const text = timeZoneSearchText(timeZone);
+  return words.every((word) => text.includes(word));
+};

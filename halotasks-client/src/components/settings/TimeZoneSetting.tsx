@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { getApiErrorMessage } from '../../services/api';
 import { userService } from '../../services/userService';
 import { useAuthStore } from '../../store/authStore';
-import { describeTimeZone, getDeviceTimeZone, listTimeZones } from '../../utils/timeZone';
+import { describeTimeZone, getDeviceTimeZone, listTimeZones, timeZoneMatchesQuery } from '../../utils/timeZone';
 
 type LoadState = 'loading' | 'ready' | 'failed';
 
@@ -27,6 +27,8 @@ export default function TimeZoneSetting() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  // Only narrows the list below; never changes the draft or the saved zone (Issue #80).
+  const [query, setQuery] = useState('');
 
   const userId = user?.id;
 
@@ -73,6 +75,22 @@ export default function TimeZoneSetting() {
     return [...byArea.entries()];
   }, [saved, deviceZone]);
 
+  // The zone currently selected always stays listed, so typing in the search can never make the select drop or change it.
+  const { visibleGroups, matchCount } = useMemo(() => {
+    let count = 0;
+    const filtered: [string, string[]][] = [];
+    for (const [area, zones] of groups) {
+      const kept = zones.filter((zone) => {
+        const matches = timeZoneMatchesQuery(zone, query);
+        if (matches) count += 1;
+        return matches || zone === selected;
+      });
+      if (kept.length) filtered.push([area, kept]);
+    }
+    return { visibleGroups: filtered, matchCount: count };
+  }, [groups, query, selected]);
+  const searching = query.trim() !== '';
+
   const save = async () => {
     if (!dirty || saving || !userId) return;
     setSaving(true);
@@ -108,6 +126,37 @@ export default function TimeZoneSetting() {
         </span>
       </div>
 
+      <div className="timezone-search">
+        <input
+          type="search"
+          className="timezone-search-input"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && query) {
+              event.preventDefault();
+              setQuery('');
+            }
+          }}
+          placeholder="Search by city, region or name, e.g. Kolkata"
+          aria-label="Search time zones"
+          aria-controls="timezone-select"
+          autoComplete="off"
+        />
+        {searching && (
+          <button type="button" className="btn-secondary btn-sm" onClick={() => setQuery('')}>
+            Clear
+          </button>
+        )}
+      </div>
+      <p className="setting-status timezone-search-status" aria-live="polite">
+        {searching
+          ? matchCount === 0
+            ? `No time zones match "${query.trim()}". Your current selection is unchanged.`
+            : `${matchCount} time zone${matchCount === 1 ? '' : 's'} match.`
+          : ''}
+      </p>
+
       <div className="timezone-controls">
         <select
           id="timezone-select"
@@ -124,7 +173,7 @@ export default function TimeZoneSetting() {
           <option value={DEVICE_VALUE}>
             {deviceZone ? `Use this device (${describeTimeZone(deviceZone)})` : 'Use this device'}
           </option>
-          {groups.map(([area, zones]) => (
+          {visibleGroups.map(([area, zones]) => (
             <optgroup key={area} label={area}>
               {zones.map((zone) => (
                 <option key={zone} value={zone}>
