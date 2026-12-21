@@ -1,4 +1,4 @@
-import { FormEvent, RefObject } from 'react';
+import { FormEvent, RefObject, useId } from 'react';
 import { Priority, Subtask } from '../../types/task';
 import TaskFormFields from './TaskFormFields';
 import AiTaskInput from './AiTaskInput';
@@ -91,6 +91,9 @@ export default function TaskCreateForm({
   onAiRemoveDraft,
   onAiConfirm,
 }: TaskCreateFormProps) {
+  // useId: the sidebar and the mobile sheet can both be mounted, so the hint id must be unique per form.
+  const titleHintId = useId();
+  const titleMissing = !title.trim();
   const hasAi = Boolean(onAiOpen);
   const aiActive = hasAi && aiPhase !== 'idle' && aiPhase !== undefined;
 
@@ -135,6 +138,7 @@ export default function TaskCreateForm({
             tagInput={tagInput}
             tagSuggestions={tagSuggestions}
             autoFocus={autoFocus}
+            titleDescribedBy={titleMissing ? titleHintId : undefined}
             inputRef={inputRef}
             aiButton={aiButton}
             onTitleChange={onTitleChange}
@@ -152,11 +156,17 @@ export default function TaskCreateForm({
             onSubtasksChange={onSubtasksChange}
             subtasksError={subtasksError}
           />
+          {titleMissing && (
+            <p id={titleHintId} className="task-title-hint">
+              Task title is required. Enter one to enable Add Task.
+            </p>
+          )}
           <button
             type="submit"
             className="btn-primary"
-            disabled={creatingTask || !title.trim()}
+            disabled={creatingTask || titleMissing}
             aria-busy={creatingTask}
+            aria-describedby={titleMissing ? titleHintId : undefined}
           >
             {creatingTask ? 'Saving…' : 'Add Task'}
           </button>
