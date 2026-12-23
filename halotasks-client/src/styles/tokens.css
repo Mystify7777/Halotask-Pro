@@ -1,16 +1,180 @@
 /* ============================================================
   HALOTASK PRO — DESIGN TOKENS
-  Adaptive theme system: sunrise · midday · sunset · night
-  Applied via data-theme attribute on <html> element.
-  Theme is set automatically based on local time, or manually
-  overridden via user preference stored in localStorage.
+  Applied via the data-theme attribute on the <html> element.
+  Fixed looks:        light-mono · dark-mono   (System, Light, Dark)
+  Time-based palettes: sunrise · midday · sunset · night
+  Which one applies is decided in src/theme.ts; see docs/theme-model.md.
+  Without JavaScript the :root fallback is light-mono.
   ============================================================ */
+
+/* ----------------------------------------------------------
+  MONOCHROME  (Light and Dark)  -  Issues #82, #83
+  The fixed looks behind System, Light Monochrome and Dark Monochrome.
+  Each theme supplies only SEED colours (--mono-*); ONE shared rule below
+  maps the seeds onto every --color-* token, so the two themes cannot drift
+  apart and no token list is copied. Status colours keep their hue (they
+  carry meaning) but nothing else is saturated.
+  ---------------------------------------------------------- */
+:root,
+[data-theme='light-mono'] {
+  color-scheme: light;
+
+  --mono-bg:            #F5F5F5;
+  --mono-surface:       #FFFFFF;
+  --mono-raised:        #EFEFEF;
+  --mono-sunken:        #EAEAEA;
+  --mono-border:        #D4D4D4;
+  --mono-border-strong: #8F8F8F;
+  --mono-border-subtle: #E5E5E5;
+  --mono-text:          #1A1A1A;
+  --mono-text-2:        #4A4A4A;
+  --mono-text-3:        #666666;
+  --mono-link:          #1A1A1A;
+  --mono-accent:        #262626;
+  --mono-accent-strong: #000000;
+  --mono-on-accent:     #FFFFFF;
+  --mono-header:        #262626;
+  --mono-on-header:     #F5F5F5;
+  --mono-sky:           #D9D9D9;
+  --mono-sky-body:      #FFFFFF;
+
+  --mono-danger:        #C0392B;  --mono-danger-bg:  #FDF2F2;  --mono-danger-border:  #F5C6C0;
+  --mono-warning:       #B45309;  --mono-warning-bg: #FFFBEB;  --mono-warning-border: #FCD34D;
+  --mono-success:       #1E7E4A;  --mono-success-bg: #F0FDF4;  --mono-success-border: #A7F3D0;
+  --mono-info:          #1565C0;  --mono-info-bg:    #EFF8FF;  --mono-info-border:    #BFDBFE;
+}
+
+[data-theme='dark-mono'] {
+  color-scheme: dark;
+
+  --mono-bg:            #121212;
+  --mono-surface:       #1C1C1C;
+  --mono-raised:        #242424;
+  --mono-sunken:        #0C0C0C;
+  --mono-border:        #3A3A3A;
+  --mono-border-strong: #6B6B6B;
+  --mono-border-subtle: #2A2A2A;
+  --mono-text:          #EDEDED;
+  --mono-text-2:        #BDBDBD;
+  --mono-text-3:        #9A9A9A;
+  --mono-link:          #EDEDED;
+  --mono-accent:        #E0E0E0;
+  --mono-accent-strong: #FFFFFF;
+  --mono-on-accent:     #121212;
+  --mono-header:        #0A0A0A;
+  --mono-on-header:     #EDEDED;
+  --mono-sky:           #262626;
+  --mono-sky-body:      #D0D0D0;
+
+  --mono-danger:        #EF9A9A;  --mono-danger-bg:  rgba(239, 154, 154, 0.15);  --mono-danger-border:  rgba(239, 154, 154, 0.35);
+  --mono-warning:       #FFCC80;  --mono-warning-bg: rgba(255, 204, 128, 0.15);  --mono-warning-border: rgba(255, 204, 128, 0.35);
+  --mono-success:       #A5D6A7;  --mono-success-bg: rgba(165, 214, 167, 0.15);  --mono-success-border: rgba(165, 214, 167, 0.35);
+  --mono-info:          #90CAF9;  --mono-info-bg:    rgba(144, 202, 249, 0.15);  --mono-info-border:    rgba(144, 202, 249, 0.35);
+}
+
+/* The one shared seed -> token mapping. :root is listed so the no-JavaScript fallback gets tokens too; the later
+   time-of-day blocks override it with equal specificity. */
+:root,
+[data-theme='light-mono'],
+[data-theme='dark-mono'] {
+  --color-primary:              var(--mono-accent);
+  --color-primary-dark:         var(--mono-accent-strong);
+  --color-primary-light:        var(--mono-raised);
+  --color-primary-xlight:       var(--mono-bg);
+  --color-bg:                   var(--mono-bg);
+  --color-surface:              var(--mono-surface);
+  --color-surface-raised:       var(--mono-raised);
+  --color-surface-sunken:       var(--mono-sunken);
+  --color-surface-overlay:      color-mix(in srgb, var(--mono-bg) 95%, transparent);
+  --color-border:               var(--mono-border);
+  --color-border-strong:        var(--mono-border-strong);
+  --color-border-subtle:        var(--mono-border-subtle);
+  --color-text-primary:         var(--mono-text);
+  --color-text-secondary:       var(--mono-text-2);
+  --color-text-tertiary:        var(--mono-text-3);
+  --color-text-on-primary:      var(--mono-on-accent);
+  --color-text-on-dark:         var(--mono-on-header);
+  --color-text-link:            var(--mono-link);
+  --color-header-bg:            var(--mono-header);
+  --color-header-text:          var(--mono-on-header);
+  --color-header-subtext:       color-mix(in srgb, var(--mono-on-header) 75%, transparent);
+  --color-header-border:        color-mix(in srgb, var(--mono-on-header) 20%, transparent);
+  --color-nav-bg:               var(--mono-surface);
+  --color-nav-border:           var(--mono-border);
+  --color-nav-active:           var(--mono-accent);
+  --color-nav-inactive:         var(--mono-text-3);
+  --color-orb-bg:               var(--mono-raised);
+  --color-orb-border:           var(--mono-border-strong);
+  --color-orb-xp-bg:            var(--mono-accent);
+  --color-orb-xp-text:          var(--mono-on-accent);
+  --color-orb-tooltip-bg:       var(--mono-surface);
+  --color-sky-bg:               var(--mono-sky);
+  --color-sky-horizon:          var(--mono-raised);
+  --color-sky-body:             var(--mono-sky-body);
+  --color-sky-cloud:            color-mix(in srgb, var(--mono-text) 14%, transparent);
+  --color-danger:               var(--mono-danger);
+  --color-danger-bg:            var(--mono-danger-bg);
+  --color-danger-border:        var(--mono-danger-border);
+  --color-warning:              var(--mono-warning);
+  --color-warning-bg:           var(--mono-warning-bg);
+  --color-warning-border:       var(--mono-warning-border);
+  --color-success:              var(--mono-success);
+  --color-success-bg:           var(--mono-success-bg);
+  --color-success-border:       var(--mono-success-border);
+  --color-info:                 var(--mono-info);
+  --color-info-bg:              var(--mono-info-bg);
+  --color-info-border:          var(--mono-info-border);
+  --color-priority-high:        var(--mono-danger);
+  --color-priority-high-bg:     var(--mono-danger-bg);
+  --color-priority-med:         var(--mono-warning);
+  --color-priority-med-bg:      var(--mono-warning-bg);
+  --color-priority-low:         var(--mono-success);
+  --color-priority-low-bg:      var(--mono-success-bg);
+  --color-sync-synced:          var(--mono-success);
+  --color-sync-syncing:         var(--mono-warning);
+  --color-sync-cached:          var(--mono-info);
+  --color-sync-offline:         var(--mono-warning);
+  --color-sync-error:           var(--mono-danger);
+  --color-fab-bg:               var(--mono-accent);
+  --color-fab-text:             var(--mono-on-accent);
+  --color-fab-shadow:           color-mix(in srgb, var(--mono-text) 30%, transparent);
+  --color-streak-bg:            color-mix(in srgb, var(--mono-on-header) 18%, transparent);
+  --color-streak-text:          var(--mono-on-header);
+  --color-feat-bg:              var(--mono-raised);
+  --color-feat-border:          var(--mono-border);
+  --color-feat-title:           var(--mono-text);
+  --color-feat-desc:            var(--mono-text-2);
+  --color-btn-primary-bg:       var(--mono-accent);
+  --color-btn-primary-text:     var(--mono-on-accent);
+  --color-btn-secondary-border: var(--mono-border-strong);
+  --color-btn-secondary-text:   var(--mono-text);
+  --color-btn-ghost-text:       var(--mono-text);
+  --color-btn-danger-bg:        var(--mono-danger);
+  --color-task-bg:              var(--mono-surface);
+  --color-task-border:          var(--mono-border);
+  --color-task-done-bg:         var(--mono-sunken);
+  --color-task-done-text:       var(--mono-text-3);
+  --color-task-check:           var(--mono-accent);
+  --color-input-bg:             var(--mono-surface);
+  --color-input-border:         var(--mono-border-strong);
+  --color-input-border-focus:   var(--mono-accent);
+  --color-input-text:           var(--mono-text);
+  --color-input-placeholder:    var(--mono-text-3);
+  --color-insight-bg:           var(--mono-raised);
+  --color-insight-border:       var(--mono-border);
+  --color-progress-track:       var(--mono-border);
+  --color-progress-fill:        var(--mono-accent);
+  --color-tag-bg:               var(--mono-raised);
+  --color-tag-text:             var(--mono-text-2);
+  --color-tag-border:           var(--mono-border);
+  --color-tag-active-bg:        var(--mono-accent);
+  --color-tag-active-text:      var(--mono-on-accent);
+}
 
 /* ----------------------------------------------------------
   SUNRISE  (05:00 – 09:59)
   Warm peach-coral. Soft morning light, gentle contrast.
   ---------------------------------------------------------- */
-:root,
 [data-theme='sunrise'] {
   color-scheme: light;
 

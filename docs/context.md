@@ -57,42 +57,19 @@ This means unauthenticated users are redirected consistently instead of reaching
 
 ## Theme System
 
-The app uses an adaptive theme system with four themes:
-- sunrise
-- midday
-- sunset
-- night
+Two independent saved choices: Mode (System, Light Monochrome, Dark Monochrome; default System) and Time-based (off by default, uses the Sunrise, Midday, Sunset and Night palettes by local hour). A session-only preview on the Home page beats both. Full model, precedence, storage keys and migration: `docs/theme-model.md`.
 
-Theme logic lives in `src/theme.ts`.
-
-Important behaviors:
-- Theme is applied to the document via `data-theme`
-- Theme choice is persisted in localStorage
-- Adaptive mode can be turned on or off
-- Manual theme overrides are supported
-- The Settings page exposes controls for both adaptive mode and override selection
-
-The adaptive theme store tracks:
-- `theme`
-- `isOverridden`
-- `isAdaptive`
-- `setThemeOverride()`
-- `setAdaptive()`
-- `themes`
+Theme logic lives in `src/theme.ts`; `index.html` has a matching pre-paint script. The hook `useAdaptiveTheme` returns `theme`, `mode`, `timeBased`, `systemDark`, `setMode()`, `setTimeBased()`, `previewTheme`, `setPreviewTheme()` and `themes`.
 
 ## Settings Page Behavior
 
 The Settings page is now a real settings surface, not a stub.
 
-Appearance section:
-- Adaptive theme toggle is a custom CSS switch using a hidden checkbox and styled track/thumb
-- Toggling adaptive mode updates localStorage and restarts auto-theme behavior
-- Manual override banner appears only when an override is active
-- Reset to auto clears the override and returns control to adaptive logic
-- Theme cards show all four themes with dynamic accent dots
-- Clicking the active manual override clears it
-- Clicking another theme sets that theme as the override
-- Status text at the bottom always explains the active mode
+Appearance section (Issues #82, #83):
+- A "Theme" radio group (System, Light Monochrome, Dark Monochrome). System shows the device's current light/dark setting
+- A separate "Time-based theme" switch, off by default. While on, it overrides the Theme choice, which is kept for when it is turned off
+- A schedule list shows the four palettes and their hours; a status line states which theme is active and why
+- Home page palette dots are a session-only preview and do not change what is saved
 
 Time zone section (Issue #41, `components/settings/TimeZoneSetting.tsx`):
 - A labelled `<select>` ("Time zone for task times") whose options come from the runtime's own zone data (`Intl.supportedValuesOf`), grouped by region, plus a first option "Use this device (<zone>)" that saves no choice. A saved or device zone the runtime does not list (for example `UTC`, or an alias) is still offered so the control can always show it

@@ -7,7 +7,7 @@
 
     <!-- PWA -->
     <link rel="manifest" href="/manifest.json" />
-    <meta name="theme-color" content="#C8623A" />
+    <meta name="theme-color" content="#262626" />
     <meta name="mobile-web-app-capable" content="yes" />
 
     <!-- iOS Safari PWA -->
@@ -19,6 +19,43 @@
     <!-- Description / OG basics -->
     <meta name="description" content="Your adaptive task manager that grows with you." />
     <link rel="icon" href="/favicon64.png" />
+    <!--
+      Sets <html data-theme> before the first paint so the app never flashes the wrong theme. It must make exactly the
+      same choice as readStoredThemePreference + resolveTheme in src/theme.ts (src/theme.bootstrap.test.ts enforces it).
+      Read-only: it never writes storage; the app saves the migrated choice once it starts.
+    -->
+    <script>
+      (function () {
+        try {
+          var get = function (key) {
+            try { return localStorage.getItem(key); } catch (e) { return null; }
+          };
+          var mode = get('halotasks:theme_mode');
+          var timed = get('halotasks:theme_time_based');
+          if (mode === null && timed === null) {
+            var pinned = get('halotasks:theme_override');
+            if (pinned === 'night') { mode = 'dark'; timed = 'false'; }
+            else if (pinned === 'sunrise' || pinned === 'midday' || pinned === 'sunset') { mode = 'light'; timed = 'false'; }
+            else { mode = 'system'; timed = get('halotasks:theme_adaptive') === 'true' ? 'true' : 'false'; }
+          }
+          var theme;
+          if (timed === 'true') {
+            var h = new Date().getHours();
+            theme = h >= 5 && h < 10 ? 'sunrise' : h >= 10 && h < 16 ? 'midday' : h >= 16 && h < 21 ? 'sunset' : 'night';
+          } else if (mode === 'light') {
+            theme = 'light-mono';
+          } else if (mode === 'dark') {
+            theme = 'dark-mono';
+          } else {
+            theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark-mono' : 'light-mono';
+          }
+          document.documentElement.setAttribute('data-theme', theme);
+          var colors = { 'light-mono': '#262626', 'dark-mono': '#0A0A0A', sunrise: '#C8623A', midday: '#1565C0', sunset: '#6D2610', night: '#0D0D22' };
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', colors[theme]);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

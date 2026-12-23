@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+import {
+  getThemeForHour,
+  LEGACY_KEY_ADAPTIVE,
+  LEGACY_KEY_OVERRIDE,
+  readStoredThemePreference,
+  resolveTheme,
+  STORAGE_KEY_MODE,
+  STORAGE_KEY_TIME_BASED,
+  THEMES,
+  type ThemeMode,
+} from './theme';
+
+// Issues #82 and #83 — the pure parts of the theme model: precedence, the hour table, and reading saved choices.
+
+const store = (entries: Record<string, string>) => ({ getItem: (key: string) => (key in entries ? entries[key] : null) });
+
+describe('resolveTheme precedence', () => {
+  const hours = [0, 4, 5, 9, 10, 15, 16, 20, 21, 23];
+
+  it.each([true, false])('System follows the OS (dark=%s) and ignores the clock', (systemDark) => {
+    for (const hour of hours) {
+      expect(resolveTheme({ mode: 'system', timeBased: false, systemDark, hour })).toBe(systemDark ? 'dark-mono' : 'light-mono');
+    }
+  });
+
+  it('Light and Dark are fixed whatever the OS and the clock say', () => {
+    for (const systemDark of [true, false]) {
+      for (const hour of hours) {
+        expect(resolveTheme({ mode: 'light', timeBased: false, systemDark, hour })).toBe('light-mono');
+        expect(resolveTheme({ mode: 'dark', timeBased: false, systemDark, hour })).toBe('dark-mono');
+      }
+    }
+  });
+
+  it('Time-based, when on, wins over every mode and over the OS', () => {
+    for (const mode of ['system', 'light', 'dark'] as ThemeMode[]) {
+      for (const systemDark of [true, false]) {
+        expect(resolveTheme({ mode, timeBased: true, systemDark, hour: 12 })).toBe('midday');
+        expect(resolveTheme({ mode, timeBased: true, systemDark, hour: 23 })).toBe('night');
+      }
+    }
+  });
+
+  it('Time-based off, daytime and night: the fixed choice stays authoritative', () => {
+    expect(resolveTheme({ mode: 'dark', timeBased: false, systemDark: false, hour: 12 })).toBe('dark-mono');
+    expect(resolveTheme({ mode: 'light', timeBased: false, systemDark: true, hour: 23 })).toBe('light-mono');
+  });
+});
+
+describe('time-of-day palettes', () => {
+  it.each([
+    [4, 'night'], [5, 'sunrise'], [9, 'sunrise'], [10, 'midday'], [15, 'midday'],
+    [16, 'sunset'], [20, 'sunset'], [21, 'night'], [0, 'night'],
+  ])('hour %i -> %s', (hour, expected) => {
+    expect(getThemeForHour(hour)).toBe(expected);
+  });
+
+  it('covers all 24 hours exactly once', () => {
+    const all = THEMES.flatMap((theme) => [...theme.hours]).sort((a, b) => a - b);
+    expect(all).toEqual(Array.from({ length: 24 }, (_, hour) => hour));
+  });
+});
+
+describe('readStoredThemePreference', () => {
+  it('a new user (nothing saved) gets System with Time-based OFF', () => {
+    expect(readStoredThemePreference(store({}))).toEqual({ mode: 'system', timeBased: false });
+  });
+
+  it('saved choices are returned as saved', () => {
+    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'dark', [STORAGE_KEY_TIME_BASED]: 'true' }))).toEqual({ mode: 'dark', timeBased: true });
+    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'light', [STORAGE_KEY_TIME_BASED]: 'false' }))).toEqual({ mode: 'light', timeBased: false });
+  });
+
+  it('an unknown or half-saved value falls back safely', () => {
+    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'purple' }))).toEqual({ mode: 'system', timeBased: false });
+    expect(readStoredThemePreference(store({ [STORAGE_KEY_TIME_BASED]: 'true' }))).toEqual({ mode: 'system', timeBased: true });
+    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'dark' }))).toEqual({ mode: 'dark', timeBased: false });
+  });
+
+  describe('returning users (legacy keys, no new keys)', () => {
+    it.each([
+      ['night', { mode: 'dark', timeBased: false }],
+      ['sunrise', { mode: 'light', timeBased: false }],
+      ['midday', { mode: 'light', timeBased: false }],
+      ['sunset', { mode: 'light', timeBased: false }],
+    ])('pinned %s -> %j', (pinned, expected) => {
+      expect(readStoredThemePreference(store({ [LEGACY_KEY_OVERRIDE]: pinned }))).toEqual(expected);
+    });
+
+    it('a pin wins over an explicit adaptive=true, as it always did', () => {
+      expect(readStoredThemePreference(store({ [LEGACY_KEY_OVERRIDE]: 'night', [LEGACY_KEY_ADAPTIVE]: 'true' }))).toEqual({ mode: 'dark', timeBased: false });
+    });
+
+    it('never touched Settings (no keys) -> System, not silently time-based', () => {
+      expect(readStoredThemePreference(store({}))).toEqual({ mode: 'system', timeBased: false });
+    });
+
+    it('explicit adaptive=true (they switched it on themselves) -> Time-based stays on', () => {
+      expect(readStoredThemePreference(store({ [LEGACY_KEY_ADAPTIVE]: 'true' }))).toEqual({ mode: 'system', timeBased: true });
+    });
+
+    it('adaptive=false without a pin -> System, Time-based off', () => {
+      expect(readStoredThemePreference(store({ [LEGACY_KEY_ADAPTIVE]: 'false' }))).toEqual({ mode: 'system', timeBased: false });
+    });
+
+    it('an unknown pinned value is ignored', () => {
+      expect(readStoredThemePreference(store({ [LEGACY_KEY_OVERRIDE]: 'day' }))).toEqual({ mode: 'system', timeBased: false });
+    });
+
+    it('new keys take priority over legacy ones', () => {
+      expect(
+        readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'light', [STORAGE_KEY_TIME_BASED]: 'false', [LEGACY_KEY_OVERRIDE]: 'night' })),
+      ).toEqual({ mode: 'light', timeBased: false });
+    });
+  });
+
+  it('survives storage that throws', () => {
+    const broken = { getItem: () => { throw new Error('denied'); } };
+    expect(readStoredThemePreference(broken)).toEqual({ mode: 'system', timeBased: false });
+  });
+});

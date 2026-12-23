@@ -7,12 +7,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('../App', () => ({
   useTheme: () => ({
-    theme: 'day',
-    isOverridden: false,
-    isAdaptive: true,
-    setThemeOverride: vi.fn(),
-    setAdaptive: vi.fn(),
-    themes: [{ name: 'day', label: 'Day', emoji: '☀️', dotColor: '#fff', timeRange: '6am–6pm' }],
+    theme: 'light-mono',
+    mode: 'system',
+    timeBased: false,
+    systemDark: false,
+    setMode: vi.fn(),
+    setTimeBased: vi.fn(),
+    themes: [{ name: 'midday', label: 'Midday', emoji: '☀️', dotColor: '#fff', timeRange: '10am–4pm' }],
   }),
 }));
 vi.mock('../services/userService', () => ({
@@ -41,10 +42,11 @@ describe('SettingsPage', () => {
     expect(await screen.findByLabelText('Time zone for task times')).toBeInTheDocument();
   });
 
-  it('keeps the existing appearance and account controls', () => {
+  it('keeps the appearance (Theme, Time-based theme) and account controls', () => {
     render(<SettingsPage />);
 
-    expect(screen.getByLabelText('Adaptive theme')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Theme' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Time-based theme')).toBeInTheDocument();
     expect(screen.getByText('Alice')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Change password' })).toBeInTheDocument();
   });

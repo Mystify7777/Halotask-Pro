@@ -1,12 +1,14 @@
+import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../App';
 import { THEMES } from '../theme';
 import styles from './HomePage.module.css';
 
 function SkyScene({ theme }: { theme: string }) {
-  const isNight = theme === 'night';
+  // The two monochrome looks reuse the midday and night scenes; the sky colours themselves come from the tokens.
+  const isNight = theme === 'night' || theme === 'dark-mono';
   const isSunset = theme === 'sunset';
-  const isMidday = theme === 'midday';
+  const isMidday = theme === 'midday' || theme === 'light-mono';
 
   const bodyX = isSunset ? 58 : isMidday ? 190 : 270;
   const bodyY = isMidday ? 36 : isSunset ? 90 : 60;
@@ -107,19 +109,22 @@ function FeatureCard({ emoji, title, desc }: FeatureCardProps) {
 }
 
 function ThemeDots() {
-  const { theme, setThemeOverride } = useTheme();
+  const { previewTheme, setPreviewTheme } = useTheme();
+
+  // A preview only: it is never saved and never touches the Theme or Time-based settings. Leaving the page ends it.
+  useEffect(() => () => setPreviewTheme(null), [setPreviewTheme]);
 
   return (
-    <div className={styles.themeDots} role="group" aria-label="Preview a theme">
+    <div className={styles.themeDots} role="group" aria-label="Preview a colour palette (not saved)">
       {THEMES.map((t) => (
         <button
           key={t.name}
-          className={`${styles.themeDot} ${theme === t.name ? styles.themeDotActive : ''}`}
+          className={`${styles.themeDot} ${previewTheme === t.name ? styles.themeDotActive : ''}`}
           style={{ background: t.dotColor }}
-          onClick={() => setThemeOverride(theme === t.name ? null : t.name)}
-          aria-label={`${t.emoji} ${t.label} (${t.timeRange})`}
-          aria-pressed={theme === t.name}
-          title={`${t.label} - ${t.timeRange}`}
+          onClick={() => setPreviewTheme(previewTheme === t.name ? null : t.name)}
+          aria-label={`Preview ${t.label} (${t.timeRange})`}
+          aria-pressed={previewTheme === t.name}
+          title={`Preview ${t.label} - ${t.timeRange}`}
         />
       ))}
     </div>
