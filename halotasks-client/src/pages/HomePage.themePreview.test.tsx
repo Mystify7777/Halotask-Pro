@@ -43,6 +43,14 @@ describe('landing page palette preview', () => {
     expect(screen.getByRole('group', { name: 'Preview a colour palette (not saved)' })).toBeInTheDocument();
   });
 
+  it('the caption says previews are not saved and does not claim the page adjusts to local time by itself', () => {
+    mount();
+    const caption = screen.getByText(/Tap a dot to preview a colour palette/);
+    expect(caption).toHaveTextContent('Previews are not saved');
+    expect(caption).toHaveTextContent('Time-based theme in Settings');
+    expect(caption).not.toHaveTextContent(/auto-adjusts/i);
+  });
+
   it('clicking a dot shows that palette without saving or changing any setting', () => {
     mount();
     expect(applied()).toBe('light-mono');

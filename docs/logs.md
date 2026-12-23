@@ -1715,6 +1715,12 @@ Client slice of the assignment push notifications (the server slice is P8b). Set
 
 ### December 2026
 
+#### Home page: palette preview caption no longer says it auto-adjusts to local time (follow-up to Issues #82 and #83)
+
+**2026-12-23 · Bugfix · completed · Priority: low**
+
+After #82 and #83 the Home page palette dots are a manual, session-only preview and Time-based switching is a separate opt-in setting in Settings, but the caption above the dots still read "Tap a dot to preview a theme - Auto-adjusts to your local time", which described the old behaviour. It now reads "Tap a dot to preview a colour palette. Previews are not saved; turn on Time-based theme in Settings to follow your local time." Copy only: no logic, styling or behaviour changed. Test added to pages/HomePage.themePreview.test.tsx (the caption says previews are not saved, points to Time-based theme in Settings, and no longer says auto-adjusts); it fails against the old text. Not run in a browser.
+
 #### Theme: System, Light and Dark monochrome modes, and Time-based as a separate switch (Issues #82, #83)
 
 **2026-12-22 · Feature · completed · Priority: medium**

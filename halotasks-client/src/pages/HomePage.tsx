@@ -180,7 +180,7 @@ export default function HomePage() {
       </section>
 
       <section className={styles.themePreview} aria-label="Theme preview">
-        <p className={styles.themePreviewLabel}>Tap a dot to preview a theme - Auto-adjusts to your local time</p>
+        <p className={styles.themePreviewLabel}>Tap a dot to preview a colour palette. Previews are not saved; turn on Time-based theme in Settings to follow your local time.</p>
         <ThemeDots />
       </section>
     </main>
