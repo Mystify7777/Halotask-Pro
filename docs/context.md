@@ -61,6 +61,12 @@ Two independent saved choices: Mode (System, Light Monochrome, Dark Monochrome; 
 
 Theme logic lives in `src/theme.ts`; `index.html` has a matching pre-paint script. The hook `useAdaptiveTheme` returns `theme`, `mode`, `timeBased`, `systemDark`, `setMode()`, `setTimeBased()`, `previewTheme`, `setPreviewTheme()` and `themes`.
 
+## Content Width (Issue #53)
+
+- Settings, Reminders and Insights share `.settings-page`, whose width is the `--content-width` token in `styles/tokens.css`: 60vw up to 960px, never narrower than 640px (or the full width of a smaller screen), so phones are unchanged
+- The Login, Register, Forgot password and Reset password cards share `AuthPages.module.css` and are capped by `--auth-card-max-width` (560px) and centred; at 360px and below they stay edge to edge
+- Change a width in the token, not per page
+
 ## Settings Page Behavior
 
 The Settings page is now a real settings surface, not a stub.

@@ -764,6 +764,11 @@
   --mobile-max-width:   430px;
   /* The app fills the screen up to this width; the dashboard grid adds columns as it grows. Beyond it the app is centred. */
   --desktop-max-width: 1920px;
+  /* Issue #53: one readable column for Insights, Reminders and Settings. 60vw up to 960px, never narrower than 640px
+     (or the full width when the screen is smaller than that), so phones and tablets are unchanged. */
+  --content-width: max(min(60vw, 960px), min(100%, 640px));
+  /* Issue #53: the sign-in / register / forgot / reset cards. */
+  --auth-card-max-width: 560px;
   --header-height:      112px;   /* status bar + header */
   --nav-height:         72px;
   --orb-size:           64px;

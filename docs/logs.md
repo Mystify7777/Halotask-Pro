@@ -1715,6 +1715,12 @@ Client slice of the assignment push notifications (the server slice is P8b). Set
 
 ### December 2026
 
+#### Layout: one shared content width for Settings, Reminders and Insights, and a readable width for the auth cards (Issue #53)
+
+**2026-12-23 · Enhancement · completed · Priority: medium**
+
+Before: Insights was fixed at 440px, Settings and Reminders had no cap of their own (they filled the app shell, up to 1920px), and the Login, Register, Forgot password and Reset password cards had no maximum width, so they stretched across a wide desktop window. Now Settings, Reminders and Insights share the .settings-page column, whose width is one token, --content-width: max(min(60vw, 960px), min(100%, 640px)), i.e. 60vw up to 960px but never narrower than 640px, or the full width of a screen smaller than that, so phones and small tablets are unchanged. Insights lost its own narrower rule and the insights-page class. The four auth cards share AuthPages.module.css and are capped by --auth-card-max-width (560px) and centred; at 360px and below they stay edge to edge as before, and between 361px and 559px they keep their 20px side margins. Layout only: no change to auth behaviour, validation, routing or accessibility semantics. Measured in headless Chrome against the real tokens.css, app.css and AuthPages.module.css on a static page: content column 640px at 768, 768 at 1280, 864 at 1440, 960 at 2560; auth card 560px at 768 and above; at 320px, 360px, 361px and 400px both fit with no horizontal scroll and the same widths as before. Tests: styles/contentWidth.test.ts (7; reads the CSS from disk because Vitest blanks CSS imports); 4 mutants run outside the repo, all caught. Client suite 182 files / 3779 tests passed, tsc clean. Not run: the live app (the real pages, with sign-in, real content and the bottom nav), and no check of long Insights charts or the Reminders list at the new width. Known limits: the dashboard and other pages are untouched; at 361-559px the auth card margins are unchanged, and the issue's 1280/1440/wide checks used a static page, not the app.
+
 #### Home page: palette preview caption no longer says it auto-adjusts to local time (follow-up to Issues #82 and #83)
 
 **2026-12-23 · Bugfix · completed · Priority: low**

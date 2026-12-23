@@ -76,6 +76,10 @@
   flex: 1;
   background: var(--color-surface);
   margin: var(--space-5) var(--space-5) var(--space-8);
+  /* Issue #53: a readable card, centred, instead of filling a wide desktop window. */
+  align-self: center;
+  width: calc(100% - 2 * var(--space-5));
+  max-width: var(--auth-card-max-width);
   border-radius: var(--radius-2xl);
   border: 1.5px solid var(--color-border);
   padding: var(--space-6);
@@ -90,6 +94,8 @@
 
 @media (max-width: 360px) {
   .card {
+    width: 100%;
+    max-width: none;
     margin-left: 0;
     margin-right: 0;
     border-radius: var(--radius-xl);
