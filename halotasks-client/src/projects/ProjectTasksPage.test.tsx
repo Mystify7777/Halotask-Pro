@@ -27,6 +27,20 @@ const renderPage = () =>
     </MemoryRouter>,
   );
 const visibility = (state: 'visible' | 'hidden') => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+// Waits for an assertion that depends on IndexedDB. Testing Library's waitFor re-checks on setInterval, which the poll tests fake, so a
+// check that is not true the first time would never run again and the test would time out. This re-checks on a real setTimeout.
+const eventually = async (check: () => Promise<void>, timeoutMs = 5000) => {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      await check();
+      return;
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    }
+  }
+};
 const tick = (ms = TASK_POLL_MS) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const projectKeysNow = async () => {
   const seen: string[] = [];
@@ -209,8 +223,8 @@ describe('the poll (Q11)', () => {
 
   it('sends the version it holds after 45 seconds, and "unchanged" changes nothing and saves nothing', async () => {
     await start();
-    // The initial response is rendered before its IndexedDB write necessarily settles. Wait for the cache write before advancing the poll clock.
-    await waitFor(async () => expect(await readProjectCache('a', projectKeys.tasks('a', PID))).toBeTruthy());
+    // The initial response is rendered before its IndexedDB write necessarily settles. Wait for the cache write (on real timers, see eventually) before advancing the poll clock.
+    await eventually(async () => expect(await readProjectCache('a', projectKeys.tasks('a', PID))).toBeTruthy());
     const before = (await readProjectCache('a', projectKeys.tasks('a', PID)))?.savedAt;
     svc.tasksKnown.mockResolvedValue({ status: 200, data: { unchanged: true, version: 'v1' } });
     await tick(TASK_POLL_MS - 1);
@@ -228,7 +242,7 @@ describe('the poll (Q11)', () => {
     svc.tasksKnown.mockResolvedValueOnce(openAnswer([makeTask({ title: 'One' }), makeTask({ id: taskId(2), title: 'Two' })], 'v2'));
     await tick();
     expect(await screen.findByText('Two')).toBeTruthy();
-    await waitFor(async () => expect((await readProjectCache<{ version: string }>('a', projectKeys.tasks('a', PID)))?.data.version).toBe('v2'));
+    await eventually(async () => expect((await readProjectCache<{ version: string }>('a', projectKeys.tasks('a', PID)))?.data.version).toBe('v2'));
     svc.tasksKnown.mockResolvedValue({ status: 200, data: { unchanged: true, version: 'v2' } });
     await tick();
     expect(svc.tasksKnown).toHaveBeenLastCalledWith(PID, 'v2');
