@@ -1715,6 +1715,12 @@ Client slice of the assignment push notifications (the server slice is P8b). Set
 
 ### December 2026
 
+#### Tests: fix flaky "sends the version it holds after 45 seconds" in ProjectTasksPage.test.tsx
+
+**2026-12-23 · Bugfix · completed · Priority: low**
+
+The test failed intermittently ("expected null to be truthy" at the cache check). Cause: the poll tests fake setInterval, and Testing Library's waitFor re-checks on setInterval, so when the IndexedDB write for the first response had not finished at the first check, the check was never run again and the test timed out after 1 second. Fix: a small eventually() helper in the test file re-checks on a real setTimeout (10 ms steps, 5 s limit), used for the two cache waits inside the poll tests that run with the faked interval; the other waitFor calls run on real timers and are unchanged. Test-only change: no application code touched. Before: the test failed 6 of 6 isolated runs on current main in the sandbox. After: 0 of 10 isolated runs failed, the whole file passed 3 runs in a row, and the full client suite passed (181 files / 3773 tests), tsc clean. Not applicable: no real-MongoDB suites involved.
+
 #### Layout: one shared content width for Settings, Reminders and Insights, and a readable width for the auth cards (Issue #53)
 
 **2026-12-23 · Enhancement · completed · Priority: medium**
