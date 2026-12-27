@@ -18,8 +18,8 @@ At its heart, HaloTaskPro blends clean task management, smart reminders, resilie
 - **Backend API (Render):** https://halotask-pro.onrender.com
 - **Backend API (Railway backup):** https://halotask-pro-production.up.railway.app
 - **Repository:** https://github.com/Mystify7777/Halotask-Pro
-- **Deployment Guide:** [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
-- **CORS Guide:** [docs/CORS.md](docs/CORS.md)
+- **Documentation:** [docs index](docs/HaloTaskPro-Documentation-Index.md)
+- **Deployment and CORS:** [Production Build](#production-build), [Environment Variables](#-environment-variables) and [CORS in docs/context.md](docs/context.md#server-lifecycle-cors-and-request-limits-backend)
 
 ---
 
@@ -142,7 +142,7 @@ HaloTaskPro was built with real production thinking:
 - **Offline-first sync** — Queue-based recovery that survives network flakiness
 - **Secure auth** — Hashed tokens, single-use recovery, rate limiting
 - **Responsive design** — Works on phone, tablet, desktop
-- **Production-ready** — Strict TypeScript, error handling, CORS security
+- **Production-minded** — Strict TypeScript, error handling, CORS that fails closed, CI on every pull request
 
 Built like a product, not a tutorial.
 
@@ -197,7 +197,7 @@ cd halotasks-client && npm run build
 - **CI:** `.github/workflows/ci.yml` sets a non-secret placeholder origin for the verify step only so the build can run. Nothing built there is deployed.
 - It is a public value, not a secret: never put credentials or tokens in a `VITE_*` variable. The backend's `CLIENT_ORIGIN` must also allow the deployed frontend origin (CORS).
 
-See [**docs/DEPLOYMENT.md**](docs/DEPLOYMENT.md) for full production deployment, CORS setup, and email configuration.
+For CORS behaviour see [docs/context.md](docs/context.md#server-lifecycle-cors-and-request-limits-backend); for email configuration see [Email Delivery](docs/context.md#email-delivery-issue-29) and [docs/ops/email-reminder-cron.md](docs/ops/email-reminder-cron.md). The variables are listed under [Environment Variables](#-environment-variables) below.
 
 ---
 
@@ -256,40 +256,54 @@ VITE_API_BASE_URL=http://localhost:5000
 
 ## 📚 Documentation
 
-### Canonical Docs Index
+Start at the **[Documentation Index](docs/HaloTaskPro-Documentation-Index.md)**. It lists every document that exists in `docs/`.
 
-1. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) - Production setup, envs, release checklist
-2. [docs/CORS.md](docs/CORS.md) - Cross-origin configuration and troubleshooting
-3. [docs/06_API_Contract.md](docs/06_API_Contract.md) - Backend request/response contract
-4. [docs/PASSWORD_RESET_FLOW.md](docs/PASSWORD_RESET_FLOW.md) - Token reset flow and security model
-5. [docs/context.md](docs/context.md) ("Email Delivery") and [docs/ops/email-reminder-cron.md](docs/ops/email-reminder-cron.md) - SMTP primary, Brevo fallback, email reminders
+- [docs/context.md](docs/context.md) is the main technical reference. Useful sections:
+  [Auth Architecture](docs/context.md#auth-architecture),
+  [Task API Contract (Backend)](docs/context.md#task-api-contract-backend),
+  [Server Lifecycle, CORS, and Request Limits](docs/context.md#server-lifecycle-cors-and-request-limits-backend),
+  [Session Invalidation After Password Reset](docs/context.md#session-invalidation-after-password-reset-issue-27),
+  [Rate Limiting](docs/context.md#rate-limiting-issue-23) and
+  [Email Delivery](docs/context.md#email-delivery-issue-29)
+- [docs/ops/email-reminder-cron.md](docs/ops/email-reminder-cron.md) - the email reminder trigger and its operation
+- [docs/ops/](docs/ops/) - operational notes
+- [docs/theme-model.md](docs/theme-model.md) - how the theme choices work
+- [docs/DEMO_ACCESS.md](docs/DEMO_ACCESS.md) - how visitors try the live app
 
-- Product docs in [docs/product/](docs/product/) directory
-- Operational docs in [docs/ops/](docs/ops/) directory
-- API reference in [docs/06_API_Contract.md](docs/06_API_Contract.md)
+Older standalone guides (deployment, CORS, API contract, password reset flow, product docs) were removed in May 2026 as outdated; their current replacements are the sections above.
 
 ---
 
 ## 🗺 Current Status & Roadmap
 
+Each item is in one group. "Delivered" means implemented and covered by automated tests in this repository. It does not mean checked against the live deployment today.
+
 ### ✅ Delivered
 
-- Full auth system with password recovery
-- Task CRUD with real-time sync
+- Register, sign in, sign out, and changing your password while signed in
+- Task CRUD with offline-first sync (local queue, batched sync, conflict handling)
 - Search, filters, sorting, bulk actions
 - Smart sections (overdue, due today, upcoming, completed today, workload)
-- Offline-first architecture with IndexedDB cache
-- Sync queue with auto-reconnect
-- Reminder engine with quiet hours
-- Growth Tree progression system
+- Offline-first architecture with an IndexedDB cache
+- Reminder engine with quiet hours and a time zone preference
+- Growth Tree progression, stored on the server (the server is the source of truth)
+- Insights page, and a landing page with smart entry routing
+- Themes: System, Light Monochrome and Dark Monochrome, plus an optional Time-based theme
+- AI task creation (optional: needs `GROQ_API_KEY`)
+
+### ⚠️ Implemented, not verified in production
+
+- **Password recovery.** The server implements a single-use 6-digit code, stored hashed, valid for 20 minutes by default, rate limited, with older sessions invalidated after a reset, and tests cover it. Delivery depends on the deployment's SMTP / Brevo configuration, which this README does not confirm for the live app.
+- **Opt-in task reminder emails.** Same email configuration dependency.
+- **Projects (team mode).** Implemented behind the `PROJECTS_ENABLED` server flag. Whether it is on in production is tracked in Issue #85.
+- **Railway backup API.** Listed under Live Links; its proxy setting (`TRUST_PROXY_HOPS`) is marked unverified in [docs/context.md](docs/context.md#rate-limiting-issue-23).
 
 ### 🎯 Planned
 
-- Landing page with smart entry routing
-- Analytics & usage insights
-- Cloud sync for Growth Tree state
-- Shared/team productivity mode
-- Dark mode theme
+- Unified Personal and Projects experience (Issue #84)
+- OAuth for remote MCP clients (Issue #77)
+- Background synchronization of queued changes (Issue #63)
+- Growth Tree progression changes (Issues #54, #55, #56)
 
 ---
 
@@ -299,10 +313,10 @@ HaloTaskPro is a full-stack portfolio project showcasing:
 
 - **Full-stack development** — React to database, end-to-end
 - **Offline-first architecture** — Complex sync patterns that feel seamless
-- **Secure auth flows** — Production-grade password recovery
+- **Secure auth flows** — Hashed, single-use, rate-limited password recovery
 - **Real UX thinking** — Features designed for actual use, not just feature lists
 - **Scalable patterns** — Clean separation of concerns, modular design
-- **DevOps readiness** — Docker-ready, multi-environment config, deployment docs
+- **DevOps readiness** — Multi-environment config, CI verification on every pull request, documented operations
 
 ---
 

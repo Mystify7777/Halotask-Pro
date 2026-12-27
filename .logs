@@ -17,6 +17,18 @@
   ],
   "entries": [
     {
+      "date": "2026-12-24",
+      "category": "Documentation",
+      "title": "README and docs index: fix dead links, remove false claims, state what is delivered vs unverified (Issue #38)",
+      "description": "The README linked to docs/DEPLOYMENT.md, docs/CORS.md, docs/06_API_Contract.md, docs/PASSWORD_RESET_FLOW.md and docs/product/, none of which exist (they were deleted in May 2026 as outdated, commit d837f9d), and docs/HaloTaskPro-Documentation-Index.md pointed at those same files plus ops/todo.md, bugs.md, metrics.md and master-ai-prompt.md. Fixed by repointing, not restoring: links now go to the current sections of docs/context.md (Auth Architecture, Task API Contract, Server Lifecycle/CORS/Request Limits, Session Invalidation After Password Reset, Rate Limiting, Email Delivery), docs/ops/email-reminder-cron.md, docs/theme-model.md, docs/DEMO_ACCESS.md and the README's own Production Build and Environment Variables sections. The docs index was rewritten to list only files that exist, with a short note on what was removed and where its replacement is, and it is now the one canonical entry point; the README links to it. Status section reconciled against the code: three groups (Delivered, Implemented but not verified in production, Planned). Moved out of Planned because they exist: landing page with smart entry routing, Insights page, dark mode (System / Light / Dark Monochrome), and Growth Tree state, which is server-authoritative since Issue #24 (so \"Cloud sync for Growth Tree state\" was wrong). Projects (team mode) is now listed as implemented behind PROJECTS_ENABLED with production status tracked in Issue #85, not as planned. Password recovery is described once, consistently, as implemented and tested (single-use 6-digit code, hashed, 20 minutes by default, rate limited, older sessions invalidated) with delivery depending on the deployment's SMTP / Brevo configuration. Removed the \"Docker-ready\" claim (the repo has no Dockerfile) and the \"Production-ready\" and \"Production-grade\" wording; added the real CI claim. The \"password recovery is currently broken\" warning named in the issue was no longer in the README. Checked: every internal link and anchor in README.md and docs/HaloTaskPro-Documentation-Index.md resolves (scripted check of files and heading anchors); claims checked against the code (JWT 7 days, 6-digit code via crypto.randomInt, 20-minute default, forgot-password limits, no Docker files, tree.controller). Server tests passwordResetEmail, authInput, rateLimitRoutes and sessionInvalidation: 144 passed. Not done: password recovery and email delivery were NOT tested against the live deployment (no network access from the sandbox), so they are listed as unverified; the automated link check the issue mentions for CI was deliberately skipped by decision. Documentation only: no application code changed.",
+      "files": [
+        "README.md",
+        "docs/HaloTaskPro-Documentation-Index.md"
+      ],
+      "priority": "medium",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-23",
       "category": "Bugfix",
       "title": "Tests: fix flaky \"sends the version it holds after 45 seconds\" in ProjectTasksPage.test.tsx",
@@ -3232,5 +3244,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-24T05:44:45.987Z"
+  "lastUpdated": "2026-12-27T13:35:46.481Z"
 }
