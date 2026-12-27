@@ -1715,6 +1715,12 @@ Client slice of the assignment push notifications (the server slice is P8b). Set
 
 ### December 2026
 
+#### Projects: shared brand header with a Personal | Projects workspace switcher (Issue #84, step 1)
+
+**2026-12-27 · Enhancement · completed · Priority: medium**
+
+The Projects pages sat in a bare top bar (a few text links and an unstyled Sign out button) that looked like a different app from the Personal workspace. ProjectLayout now uses the same brand-coloured header as the dashboard (logo, name, account, Sign out) with contents of its own: a Personal | Projects workspace switcher (Personal goes to /dashboard; Projects is marked aria-current=true), and Projects navigation (All projects, My Work) with the current one marked aria-current=page. It still has no sync status line, because that line says changes are saved and sync later, which is false for projects (the earlier decision to keep a layout of its own stands). The brand name is a span so each page keeps the only h1. The page column now uses the shared --content-width token (Issue #53) instead of a fixed 48rem, so switching workspace does not change the column. At 767px and below the switcher and navigation each take a full row under the brand and account. All colours come from theme tokens (header-bg, header-text, header-subtext); no fixed colours. Layout and styling only: routes, data, and the pages inside the shell are unchanged. Tests: new projects/ProjectLayout.test.tsx (11: switcher, return to Personal, navigation current-state on list/My Work/single project, one h1, no sync status, sign out, no-name case, and three style-contract checks); 7 mutants run outside the repo, all caught. Client suite 183 files / 3791 tests passed, tsc clean. Checked visually in headless Chrome from the real tokens.css, app.css and projects.module.css on a static page, at 1280px (Sunrise) and 390px (Light and Dark Monochrome). Not run: the live app, the Projects pages inside the new shell, tablet widths between 390 and 1280, or screen-reader behaviour. Next steps (separate patches, one page at a time): projects list, project overview, tasks, members, activity, My Work. Docs: docs/context.md section Projects Shell and Header.
+
 #### Server tests: retry a MongoDB port conflict at startup (flaky "Port already in use" in *.realmongo suites)
 
 **2026-12-27 · Bugfix · completed · Priority: medium**

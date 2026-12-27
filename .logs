@@ -18,6 +18,20 @@
   "entries": [
     {
       "date": "2026-12-27",
+      "category": "Enhancement",
+      "title": "Projects: shared brand header with a Personal | Projects workspace switcher (Issue #84, step 1)",
+      "description": "The Projects pages sat in a bare top bar (a few text links and an unstyled Sign out button) that looked like a different app from the Personal workspace. ProjectLayout now uses the same brand-coloured header as the dashboard (logo, name, account, Sign out) with contents of its own: a Personal | Projects workspace switcher (Personal goes to /dashboard; Projects is marked aria-current=true), and Projects navigation (All projects, My Work) with the current one marked aria-current=page. It still has no sync status line, because that line says changes are saved and sync later, which is false for projects (the earlier decision to keep a layout of its own stands). The brand name is a span so each page keeps the only h1. The page column now uses the shared --content-width token (Issue #53) instead of a fixed 48rem, so switching workspace does not change the column. At 767px and below the switcher and navigation each take a full row under the brand and account. All colours come from theme tokens (header-bg, header-text, header-subtext); no fixed colours. Layout and styling only: routes, data, and the pages inside the shell are unchanged. Tests: new projects/ProjectLayout.test.tsx (11: switcher, return to Personal, navigation current-state on list/My Work/single project, one h1, no sync status, sign out, no-name case, and three style-contract checks); 7 mutants run outside the repo, all caught. Client suite 183 files / 3791 tests passed, tsc clean. Checked visually in headless Chrome from the real tokens.css, app.css and projects.module.css on a static page, at 1280px (Sunrise) and 390px (Light and Dark Monochrome). Not run: the live app, the Projects pages inside the new shell, tablet widths between 390 and 1280, or screen-reader behaviour. Next steps (separate patches, one page at a time): projects list, project overview, tasks, members, activity, My Work. Docs: docs/context.md section Projects Shell and Header.",
+      "files": [
+        "halotasks-client/src/projects/ProjectLayout.tsx",
+        "halotasks-client/src/projects/projects.module.css",
+        "halotasks-client/src/projects/ProjectLayout.test.tsx",
+        "docs/context.md"
+      ],
+      "priority": "medium",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-27",
       "category": "Bugfix",
       "title": "Server tests: retry a MongoDB port conflict at startup (flaky \"Port already in use\" in *.realmongo suites)",
       "description": "A full server run intermittently failed one real-MongoDB suite with: Error: Port \"38640\" already in use (seen in tests/pushOwnership.realmongo.test.ts; the other 115 suites and 4604 tests passed). Cause: mongodb-memory-server picks a free port by briefly listening on port 0 and starts mongod shortly after. Its protection against two instances getting the same port is a cache inside one process, but vitest runs each test file in its own worker process, and about 26 suites start a MongoDB at the same time, so two can be given the same port; the loser fails and the library does not retry. Which suite loses changes from run to run, so the failing file is not the cause. Fix: tests/helpers/mongoMemory.ts exports createMongoMemoryServer and createMongoMemoryReplSet, which call the library and retry up to 5 times, with a short random pause, only when the error is a port conflict (already in use, EADDRINUSE, Max port tries exceeded). Any other startup error, such as a missing binary or a timeout, is thrown at once. All 26 suites that started their own MongoDB now use the helpers (mechanical change: one import and one call per file, no test logic touched). New tests/mongoMemoryHelper.test.ts (9 tests, library mocked): error matching, no retry on success or on other errors, retry then success, random pause bounds, attempt limit and default of 5, and that both wrappers pass their options through and retry. 8 mutants run outside the repo; all caught (one, \"never gives up\", is caught by hanging until the timeout rather than by an assertion). Checked: server tsc and tsconfig.test.json typechecks clean; the 91 server test files that do not start MongoDB passed (4247 tests, run with 2 workers). NOT run: the real-MongoDB suites themselves and tests/api.routes.test.ts, because the MongoDB binary download (fastdl.mongodb.org) is blocked in the sandbox, so the race could not be reproduced here and the fix is proven by the helper tests and by reading the library, not by a repeated full run. CI is the gate for those suites. Test-only change: no application code touched. If a port conflict still fails a suite after 5 attempts, the error is thrown unchanged.",
@@ -3257,5 +3271,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-27T13:50:33.468Z"
+  "lastUpdated": "2026-12-27T14:01:43.485Z"
 }
