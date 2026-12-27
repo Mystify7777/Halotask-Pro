@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMongoMemoryServer } from './helpers/mongoMemory';
 import type { Express } from 'express';
 import { resetAllRateLimiters } from '../src/middleware/rateLimit';
 import Project from '../src/models/Project.model';
@@ -49,7 +50,7 @@ beforeAll(async () => {
   process.env.CLIENT_ORIGIN = 'http://localhost:5173';
   process.env.PROJECTS_ENABLED = 'true';
   app = ((await import('../src/app.js')) as unknown as { default: Express }).default;
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await createMongoMemoryServer();
   await mongoose.connect(mongoServer.getUri());
   await Promise.all([User.init(), Project.init(), ProjectMember.init(), ProjectTask.init(), TaskAssignment.init(), ProjectActivity.init()]);
 }, 120_000);

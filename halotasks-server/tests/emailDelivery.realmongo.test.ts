@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMongoMemoryServer } from './helpers/mongoMemory';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import app from '../src/app';
 import EmailDelivery from '../src/models/EmailDelivery.model';
@@ -29,7 +30,7 @@ const later = (ms: number) => new Date(T0.getTime() + ms);
 
 beforeAll(async () => {
   process.env.JWT_SECRET = TEST_JWT_SECRET;
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await createMongoMemoryServer();
   await mongoose.connect(mongoServer.getUri());
   await EmailDelivery.syncIndexes();
   await User.syncIndexes();

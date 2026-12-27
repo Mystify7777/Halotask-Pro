@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMongoMemoryServer } from './helpers/mongoMemory';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import Task from '../src/models/Task.model';
 import { executeTaskSync, type SyncResult } from '../src/services/taskSync';
@@ -37,7 +38,7 @@ const seedRaw = async (doc: Record<string, unknown>) => {
 const count = (results: SyncResult[], status: string) => results.filter((r) => r.status === status).length;
 
 beforeAll(async () => {
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await createMongoMemoryServer();
   await mongoose.connect(mongoServer.getUri());
   await Task.init();
 });

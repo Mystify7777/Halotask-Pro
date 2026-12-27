@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import request from 'supertest';
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMongoMemoryServer } from './helpers/mongoMemory';
 import app from '../src/app';
 import { resetAllRateLimiters } from '../src/middleware/rateLimit';
 import '../src/middleware/rateLimiters';
@@ -47,7 +48,7 @@ const createTaskForUser = async (token: string, taskPayload: Record<string, unkn
 describe('HaloTasks API routes', () => {
   beforeAll(async () => {
     setTestEnv();
-    mongoServer = await MongoMemoryServer.create();
+    mongoServer = await createMongoMemoryServer();
     await mongoose.connect(mongoServer.getUri());
   });
 

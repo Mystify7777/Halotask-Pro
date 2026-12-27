@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMongoMemoryServer } from './helpers/mongoMemory';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import Task from '../src/models/Task.model';
 import User from '../src/models/User.model';
@@ -31,7 +32,7 @@ beforeAll(async () => {
   process.env.JWT_SECRET = TEST_JWT_SECRET;
   process.env.CLIENT_ORIGIN = 'http://localhost:5173';
   process.env.MCP_ENABLED = 'true';
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await createMongoMemoryServer();
   await mongoose.connect(mongoServer.getUri());
   app = ((await import('../src/app.js')) as unknown as { default: import('express').Express }).default;
 });

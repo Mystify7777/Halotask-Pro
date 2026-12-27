@@ -2,6 +2,7 @@ import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { createMongoMemoryReplSet } from './helpers/mongoMemory';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import app from '../src/app';
 import CompletionRecord from '../src/models/CompletionRecord.model';
@@ -36,7 +37,7 @@ const legacyDay = (userId: string, date: string, tasks: { taskId: string; title:
 
 beforeAll(async () => {
   process.env.JWT_SECRET = TEST_JWT_SECRET;
-  mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  mongoServer = await createMongoMemoryReplSet({ replSet: { count: 1 } });
   await mongoose.connect(mongoServer.getUri());
   await CompletionRecord.syncIndexes();
   await DayHistory.syncIndexes();

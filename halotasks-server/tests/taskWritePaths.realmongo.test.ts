@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMongoMemoryServer } from './helpers/mongoMemory';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import Task from '../src/models/Task.model';
 
@@ -28,7 +29,7 @@ const expectNoOrphanTime = (doc: Raw) => {
 const seed = async (title: string, deadline: { dueDate?: Date; dueTime?: string } = {}) => (await Task.create({ userId, title, ...deadline })).id as string;
 
 beforeAll(async () => {
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await createMongoMemoryServer();
   await mongoose.connect(mongoServer.getUri());
 });
 beforeEach(async () => {

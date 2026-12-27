@@ -3,6 +3,7 @@ import request from 'supertest';
 import { addDays, localDateAt } from '../src/utils/calendarDate';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMongoMemoryServer } from './helpers/mongoMemory';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '../src/app';
 import CompletionRecord from '../src/models/CompletionRecord.model';
@@ -46,7 +47,7 @@ const activeFor = async (taskId: string): Promise<Raw[]> => (await forTask(taskI
 
 beforeAll(async () => {
   process.env.JWT_SECRET = TEST_JWT_SECRET;
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await createMongoMemoryServer();
   await mongoose.connect(mongoServer.getUri());
   // Build the indexes now: autoIndex runs in the background, and the tests depend on the unique ones being there.
   await CompletionRecord.syncIndexes();

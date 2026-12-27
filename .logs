@@ -17,6 +17,19 @@
   ],
   "entries": [
     {
+      "date": "2026-12-27",
+      "category": "Bugfix",
+      "title": "Server tests: retry a MongoDB port conflict at startup (flaky \"Port already in use\" in *.realmongo suites)",
+      "description": "A full server run intermittently failed one real-MongoDB suite with: Error: Port \"38640\" already in use (seen in tests/pushOwnership.realmongo.test.ts; the other 115 suites and 4604 tests passed). Cause: mongodb-memory-server picks a free port by briefly listening on port 0 and starts mongod shortly after. Its protection against two instances getting the same port is a cache inside one process, but vitest runs each test file in its own worker process, and about 26 suites start a MongoDB at the same time, so two can be given the same port; the loser fails and the library does not retry. Which suite loses changes from run to run, so the failing file is not the cause. Fix: tests/helpers/mongoMemory.ts exports createMongoMemoryServer and createMongoMemoryReplSet, which call the library and retry up to 5 times, with a short random pause, only when the error is a port conflict (already in use, EADDRINUSE, Max port tries exceeded). Any other startup error, such as a missing binary or a timeout, is thrown at once. All 26 suites that started their own MongoDB now use the helpers (mechanical change: one import and one call per file, no test logic touched). New tests/mongoMemoryHelper.test.ts (9 tests, library mocked): error matching, no retry on success or on other errors, retry then success, random pause bounds, attempt limit and default of 5, and that both wrappers pass their options through and retry. 8 mutants run outside the repo; all caught (one, \"never gives up\", is caught by hanging until the timeout rather than by an assertion). Checked: server tsc and tsconfig.test.json typechecks clean; the 91 server test files that do not start MongoDB passed (4247 tests, run with 2 workers). NOT run: the real-MongoDB suites themselves and tests/api.routes.test.ts, because the MongoDB binary download (fastdl.mongodb.org) is blocked in the sandbox, so the race could not be reproduced here and the fix is proven by the helper tests and by reading the library, not by a repeated full run. CI is the gate for those suites. Test-only change: no application code touched. If a port conflict still fails a suite after 5 attempts, the error is thrown unchanged.",
+      "files": [
+        "halotasks-server/tests/helpers/mongoMemory.ts",
+        "halotasks-server/tests/mongoMemoryHelper.test.ts",
+        "halotasks-server/tests/*.realmongo.test.ts (24 files) and api.routes.test.ts, projectTransactions.standalone.realmongo.test.ts: use the helpers"
+      ],
+      "priority": "medium",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-24",
       "category": "Documentation",
       "title": "README and docs index: fix dead links, remove false claims, state what is delivered vs unverified (Issue #38)",
@@ -3244,5 +3257,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-27T13:35:46.481Z"
+  "lastUpdated": "2026-12-27T13:50:33.468Z"
 }

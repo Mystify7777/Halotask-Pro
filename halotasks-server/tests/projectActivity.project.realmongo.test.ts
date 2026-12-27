@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { createMongoMemoryReplSet } from './helpers/mongoMemory';
 import type { Express } from 'express';
 import { resetAllRateLimiters } from '../src/middleware/rateLimit';
 import Project from '../src/models/Project.model';
@@ -74,7 +75,7 @@ beforeAll(async () => {
       return { status: 'sent', provider: 'smtp' };
     },
   });
-  mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  mongoServer = await createMongoMemoryReplSet({ replSet: { count: 1 } });
   await mongoose.connect(mongoServer.getUri());
   await Promise.all([User.init(), Project.init(), ProjectMember.init(), ProjectInvite.init(), ProjectActivity.init()]);
 }, 120_000);

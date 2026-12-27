@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMongoMemoryServer } from './helpers/mongoMemory';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // P8b against a REAL MongoDB (MongoMemoryServer): what only the database can prove. The unique indexes exist and reject a
@@ -60,7 +61,7 @@ const entry = async (extra: Row = {}) => {
 };
 
 beforeAll(async () => {
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await createMongoMemoryServer();
   await mongoose.connect(mongoServer.getUri());
   await Promise.all([ProjectNotification.init(), NotificationCounter.init(), ProjectActivity.init()]);
 });

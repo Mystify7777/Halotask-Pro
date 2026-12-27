@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMongoMemoryServer } from './helpers/mongoMemory';
 import app from '../src/app';
 import { resetAllRateLimiters } from '../src/middleware/rateLimit';
 import User from '../src/models/User.model';
@@ -37,7 +38,7 @@ const stored = async (id: string) => (await User.collection.findOne({ _id: new m
 beforeAll(async () => {
   process.env.JWT_SECRET = TEST_JWT_SECRET;
   process.env.CLIENT_ORIGIN = 'http://localhost:5173';
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await createMongoMemoryServer();
   await mongoose.connect(mongoServer.getUri());
   await User.init();
 });

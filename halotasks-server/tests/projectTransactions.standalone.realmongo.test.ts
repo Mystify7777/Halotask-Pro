@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMongoMemoryServer } from './helpers/mongoMemory';
 import Project from '../src/models/Project.model';
 import { TransactionsUnavailableError, withProjectLock } from '../src/services/membershipTransaction';
 
@@ -10,7 +11,7 @@ import { TransactionsUnavailableError, withProjectLock } from '../src/services/m
 let mongoServer: MongoMemoryServer;
 
 beforeAll(async () => {
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await createMongoMemoryServer();
   await mongoose.connect(mongoServer.getUri());
   await Project.init();
 }, 120_000);

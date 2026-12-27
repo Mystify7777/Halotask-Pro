@@ -6,6 +6,7 @@ import { TEST_JWT_SECRET } from './testConfig';
 // BEGIN backend imports
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { createMongoMemoryServer } from './helpers/mongoMemory';
 import app from '../src/app';
 import Task from '../src/models/Task.model';
 import User from '../src/models/User.model';
@@ -224,7 +225,7 @@ const expectConverged = async (owner: Account, ids: string[]) => {
 // BEGIN lifecycle
 beforeAll(async () => {
   setTestEnv();
-  mongoServer = await MongoMemoryServer.create();
+  mongoServer = await createMongoMemoryServer();
   await mongoose.connect(mongoServer.getUri());
   faults = installDriverFaults({ users: User.collection, tasks: Task.collection });
 });
