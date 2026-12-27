@@ -2144,6 +2144,17 @@ Read-only project pages. Client only; no server change. Not in P4a: invitations 
 - Tested locally: client suite (fake-indexeddb, real auth store, HTTP service replaced) and a real-Chromium run against the dev server and a production build with a faked API (enabled, disabled, offline reading, network/503/429, server-beats-cache, account switch, late response, return to a project page, phone width). In the browser a page for A is unmounted by the guard when A signs out, so the late-response protection there rests on the unmount; the `sessionGeneration` guard is exercised by the unit tests with the page kept mounted.
 - Not proven: a real server, Safari/Firefox, screen readers, real offline PWA reload (the app shell is not served offline in the dev run).
 
+## Projects Shell and Header (Issue #84, step 1)
+
+`projects/ProjectLayout.tsx` is still a layout of its own (no dashboard sync status line), but it now looks like the Personal workspace: the global `app-shell` / `top-nav` / `brand` / `user-actions` classes give the same brand-coloured header, and `projects.module.css` adds the rest from theme tokens only (no fixed colours).
+
+- **Workspace switcher** (`nav` named "Workspace"): `Personal` goes to `/dashboard`; `Projects` is marked `aria-current="true"` (it is the workspace you are in, not the current page).
+- **Projects navigation** (`nav` named "Projects navigation"): `All projects` (`/projects`, exact) and `My Work`; `NavLink` marks the one you are on with `aria-current="page"`, and neither on a single project.
+- The brand name is a `span`, not a heading: every page below supplies the one `h1`.
+- Content width is the shared `--content-width` token (Issue #53), the same column as Settings, Reminders and Insights.
+- At 767px and below the switcher and navigation each take a full row under the brand and account.
+- Not part of this step: the pages inside the shell (list, overview, tasks, members, activity, My Work) are restyled one at a time afterwards.
+
 ## Invitation Acceptance, Client (Team/Projects P4b)
 
 The page the invitation e-mail opens. Client only; the P3 API is unchanged (`POST /api/invitations/accept`, token in the body). Not in P4b: a project preview (the server has none, D11), invite/resend/revoke/remove/leave/transfer or other administration (P4c), project tasks.
