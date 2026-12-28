@@ -43,6 +43,17 @@ const nameInput = () => screen.getByLabelText('Name') as HTMLInputElement;
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const submit = async () => { await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Create project|Creating/ })); }); await settle(); };
 const fill = (name = 'Apollo', description = '') => { type('Name', name); if (description) type('Description (optional)', description); };
+/** Once there are projects the fields start closed: open them the way a person would, with the New project button. */
+const openForm = async () => {
+  const toggle = await screen.findByRole('button', { name: 'New project' });
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+  return screen.findByRole('heading', { name: 'New project' });
+};
+/** The form is not offered at all: neither its fields nor the button that opens them (a closed form hides its heading, so the heading alone proves nothing). */
+const expectNoForm = () => {
+  expect(screen.queryByRole('heading', { name: 'New project' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'New project' })).toBeNull();
+};
 
 beforeEach(async () => {
   for (const fn of Object.values(svc)) fn.mockReset();
@@ -66,14 +77,14 @@ describe('where the form is offered', () => {
     svc.list.mockRejectedValue(networkError());
     renderPage();
     expect(await screen.findByText('Apollo')).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'New project' })).toBeNull();
+    expectNoForm();
   });
 
   it('not when the list failed or while it is first loading', async () => {
     svc.list.mockReturnValue(new Promise(() => undefined));
     renderPage();
     await settle();
-    expect(screen.queryByRole('heading', { name: 'New project' })).toBeNull();
+    expectNoForm();
   });
 
   it('offline: the page falls back to its saved copy, so no form is offered and nothing is sent', async () => {
@@ -208,6 +219,7 @@ describe('a lost or unreadable answer is never retried: the same session re-read
     svc.list.mockResolvedValue([old]);
     renderPage();
     await screen.findByText('Apollo');
+    await openForm();
     fill('Apollo');
     await submit();
     expect(screen.queryByText(/Created “Apollo”/)).toBeNull();
@@ -392,7 +404,7 @@ describe('account safety: the page stays mounted while the signed-in account cha
     svc.list.mockReturnValue(new Promise(() => undefined)); // B's list never answers
     signIn('b');
     await settle();
-    expect(screen.queryByRole('heading', { name: 'New project' })).toBeNull();
+    expectNoForm();
     expect(screen.queryByLabelText('Name')).toBeNull();
   });
 
@@ -535,7 +547,7 @@ describe("the baseline and the session of a create are one snapshot (never anoth
     svc.list.mockResolvedValue([makeProject({ id: SHARED, name: 'Apollo', role: 'member' })]);
     signIn('b');
     await screen.findByText('Apollo');
-    await screen.findByRole('heading', { name: 'New project' });
+    await openForm();
 
     svc.create.mockRejectedValue(reply(500, { message: 'x' }));
     fill('Apollo');
@@ -553,7 +565,7 @@ describe("the baseline and the session of a create are one snapshot (never anoth
     const old = makeProject({ id: SHARED, name: 'Apollo', role: 'member' });
     svc.list.mockResolvedValue([old]);
     signIn('b');
-    await screen.findByRole('heading', { name: 'New project' });
+    await openForm();
     svc.create.mockRejectedValue(networkError());
     svc.list.mockResolvedValue([old, mine('c2'.repeat(12), 'Apollo')]);
     fill('Apollo');
@@ -565,7 +577,8 @@ describe("the baseline and the session of a create are one snapshot (never anoth
     const seen: boolean[] = [];
     function Probe() {
       const generation = useAuthStore((st) => st.sessionGeneration);
-      useLayoutEffect(() => { seen.push(Boolean(screen.queryByRole('heading', { name: 'New project' }))); void generation; });
+      // The New project button is shown exactly when the form is offered (its heading is hidden while the fields are closed).
+      useLayoutEffect(() => { seen.push(Boolean(screen.queryByRole('button', { name: 'New project' }))); void generation; });
       return null;
     }
     svc.list.mockResolvedValue([mine('b1'.repeat(12), 'Zeta')]);
@@ -574,7 +587,7 @@ describe("the baseline and the session of a create are one snapshot (never anoth
         <Routes><Route path="/projects" element={<><ProjectsListPage /><Probe /></>} /></Routes>
       </MemoryRouter>,
     );
-    await screen.findByRole('heading', { name: 'New project' });
+    await screen.findByRole('button', { name: 'New project' });
     svc.list.mockReturnValue(new Promise(() => undefined)); // B's list never answers
     seen.length = 0;
     await act(async () => { signIn('b'); });
@@ -590,7 +603,7 @@ describe("the baseline and the session of a create are one snapshot (never anoth
     fill('Apollo');
     await submit();
     await settle();
-    expect(screen.queryByRole('heading', { name: 'New project' })).toBeNull();
+    expectNoForm();
   });
 
   it('a baseline that belongs to another session is no baseline: nothing is sent', async () => {
@@ -611,7 +624,7 @@ describe("the baseline and the session of a create are one snapshot (never anoth
   it('a project this form just made is never mistaken for the next one while the page list has not reloaded', async () => {
     svc.list.mockResolvedValueOnce([]).mockReturnValue(new Promise(() => undefined)); // the reload after the first create never answers
     renderPage();
-    await screen.findByRole('heading', { name: 'New project' });
+    await openForm();
     svc.create.mockResolvedValueOnce(created('Apollo', 'c3'.repeat(12)));
     fill('Apollo');
     await submit();
@@ -620,6 +633,7 @@ describe("the baseline and the session of a create are one snapshot (never anoth
     svc.list.mockReset();
     svc.list.mockResolvedValue([mine('c3'.repeat(12), 'Apollo')]);
     svc.create.mockRejectedValueOnce(reply(500, { message: 'x' }));
+    await openForm(); // a create closes the fields, so the person opens them again
     fill('Apollo');
     await submit();
     expect(screen.queryByText(/Created “Apollo”.*Open it/)).toBeNull();

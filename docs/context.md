@@ -2155,6 +2155,17 @@ Read-only project pages. Client only; no server change. Not in P4a: invitations 
 - At 767px and below the switcher and navigation each take a full row under the brand and account.
 - Not part of this step: the pages inside the shell (list, overview, tasks, members, activity, My Work) are restyled one at a time afterwards.
 
+## Projects List Page (Issue #84, step 2)
+
+`ProjectsListPage` inside the shared shell. Layout and styling only; no API, route or create-logic change.
+
+- **New project is behind a button.** The heading row holds `Projects` and a `New project` toggle (`aria-expanded`, `aria-controls="new-project-panel"`). The fields are closed when there are projects and open when there are none; once the person chooses, their choice is kept. A successful create (the answer, or the reconcile re-read) closes the fields through `onCreated`.
+- **The form is hidden, never unmounted.** `NewProjectForm` keeps its safety state (online only, no retry of an unclear answer, the unresolved lock, the re-read as the same session). Collapsing only sets `hidden` on the fields panel; the created / refused / unresolved notices sit outside that panel and stay on screen. Tests that look for "no form" use `expectNoForm()` (heading AND toggle absent), because a collapsed heading alone proves nothing.
+- **Cards** show name, role badge, a 2-line description (not for archived), and `Updated <time>`; the whole card is the link. Archived cards use a sunken background and an `archived` badge.
+- **Dates** come from `projectDates.formatProjectDate`: `2 Nov`, with the year only when it is not the current year, both decided in the person's effective time zone.
+- **Empty state** is a short explanation, not a bare line. Offline, a saved copy shows no toggle (creating needs the server's own answer).
+- Page-specific classes were added to `projects.module.css`; the shared `.card`, `.badge`, `.notice`, `.list`, `.form` are untouched (71 uses on other pages) and are consolidated page by page in later steps.
+
 ## Invitation Acceptance, Client (Team/Projects P4b)
 
 The page the invitation e-mail opens. Client only; the P3 API is unchanged (`POST /api/invitations/accept`, token in the body). Not in P4b: a project preview (the server has none, D11), invite/resend/revoke/remove/leave/transfer or other administration (P4c), project tasks.

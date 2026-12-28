@@ -43,7 +43,19 @@ const REFUSAL_TEXT: Partial<Record<CreateRefusal, string>> = {
  */
 export type ListBaseline = { generation: number; ids: string[] };
 
-export default function NewProjectForm({ baseline, onChanged }: { baseline: ListBaseline; onChanged: () => void }) {
+export default function NewProjectForm({
+  baseline,
+  onChanged,
+  open = true,
+  onCreated,
+}: {
+  baseline: ListBaseline;
+  onChanged: () => void;
+  /** Whether the fields are shown. The form stays mounted when closed, so a lock after an unclear answer and its notices are never lost. */
+  open?: boolean;
+  /** Called once a project is known to exist (the answer, or the re-read), so the page can close the fields. */
+  onCreated?: () => void;
+}) {
   const online = useOnline();
   const sessionNow = useAuthStore((s) => s.sessionGeneration);
   const [stored, setStored] = useState<FormState>(() => blank(sessionNow));
@@ -90,6 +102,7 @@ export default function NewProjectForm({ baseline, onChanged }: { baseline: List
         remember(found.project.id, requested.current?.generation ?? sessionNow);
         change({ status: { kind: 'created', id: found.project.id, name: found.project.name }, name: '', description: '' });
         onChanged();
+        onCreated?.();
       } else {
         // Absent from the list is NOT "not created". The lock stays; nothing here re-enables creating.
         change({ status: { kind: 'unresolved', name: wanted?.name ?? '', checking: false, listed: 'absent' } });
@@ -129,6 +142,7 @@ export default function NewProjectForm({ baseline, onChanged }: { baseline: List
       remember(outcome.project.id, generation);
       change({ status: { kind: 'created', id: outcome.project.id, name: outcome.project.name }, name: '', description: '' });
       onChanged();
+      onCreated?.();
     } else if (outcome.kind === 'refused') {
       sending.current = null; // proven: nothing was created, so a deliberate new attempt is allowed
       change({ status: { kind: 'refused', message: REFUSAL_TEXT[outcome.reason] ?? outcome.message } });
@@ -149,17 +163,20 @@ export default function NewProjectForm({ baseline, onChanged }: { baseline: List
 
   if (!online) {
     return (
-      <section className={styles.section} aria-labelledby="new-project-heading">
-        <h2 id="new-project-heading">New project</h2>
-        <p className={styles.meta}>You're offline. Creating a project needs a connection.</p>
+      <section className={styles.newProject} aria-labelledby="new-project-heading">
+        <div id="new-project-panel" className={styles.newProjectPanel} hidden={!open}>
+          <h2 id="new-project-heading">New project</h2>
+          <p className={styles.meta}>You're offline. Creating a project needs a connection.</p>
+        </div>
       </section>
     );
   }
 
   return (
-    <section className={styles.section} aria-labelledby="new-project-heading">
+    <section className={styles.newProject} aria-labelledby="new-project-heading">
+      <div id="new-project-panel" className={styles.newProjectPanel} hidden={!open}>
       <h2 id="new-project-heading">New project</h2>
-      <form onSubmit={submit} className={styles.form} noValidate>
+      <form onSubmit={submit} className={styles.newProjectForm} noValidate>
         <label className={styles.field}>
           <span>Name</span>
           <input value={name} onChange={(event) => change({ name: event.target.value })} disabled={locked} maxLength={NAME_MAX + 20} autoComplete="off" />
@@ -168,22 +185,23 @@ export default function NewProjectForm({ baseline, onChanged }: { baseline: List
           <span>Description (optional)</span>
           <textarea value={description} onChange={(event) => change({ description: event.target.value })} disabled={locked} rows={2} />
         </label>
-        <div>
-          <button type="submit" disabled={locked || Boolean(problem)}>
+        <div className={styles.formActions}>
+          <button type="submit" data-variant="primary" className={styles.primaryBtn} disabled={locked || Boolean(problem)}>
             {status.kind === 'creating' ? 'Creating…' : 'Create project'}
           </button>
           {problem && (name || description) ? <span className={styles.meta} role="note"> {problem}</span> : null}
         </div>
       </form>
+      </div>
       <div aria-live="polite">
         {status.kind === 'created' ? (
-          <p className={styles.notice}>
+          <p className={`${styles.notice} ${styles.noticeOk}`}>
             Created “{status.name}”. <Link to={`/projects/${status.id}`}>Open it</Link>
           </p>
         ) : null}
-        {status.kind === 'refused' ? <p className={styles.notice} role="alert">{status.message}</p> : null}
+        {status.kind === 'refused' ? <p className={`${styles.notice} ${styles.noticeWarn}`} role="alert">{status.message}</p> : null}
         {status.kind === 'unresolved' ? (
-          <p className={styles.notice} role="alert">
+          <p className={`${styles.notice} ${styles.noticeWarn}`} role="alert">
             {status.listed === 'absent'
               ? `We asked again and “${status.name}” isn't in your projects, but that doesn't prove it wasn't created: a project can exist without showing up in your list. `
               : `We couldn't confirm whether “${status.name}” was created. `}
