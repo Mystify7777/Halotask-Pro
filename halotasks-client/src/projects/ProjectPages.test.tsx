@@ -116,7 +116,7 @@ describe('one project and its members', () => {
     svc.get.mockResolvedValue(makeProject());
     renderAt(`/projects/${PID}`);
     expect(await screen.findByRole('heading', { name: 'Apollo' })).toBeTruthy();
-    expect(screen.getByText('Your role: owner')).toBeTruthy();
+    expect(screen.getByText('Your role:').parentElement?.textContent).toBe('Your role: owner');
     expect(screen.getByRole('link', { name: 'Members' }).getAttribute('href')).toBe(`/projects/${PID}/members`);
   });
 

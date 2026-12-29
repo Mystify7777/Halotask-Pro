@@ -6,6 +6,8 @@ import LeaveProject from './LeaveProject';
 import ProjectSettings from './ProjectSettings';
 import { projectService } from './projectService';
 import { ACTIVITY_RECENT_SIZE, projectUrl } from './projectUrls';
+import ProjectTabs from './ProjectTabs';
+import DangerZone from './DangerZone';
 import { CachedNotice, ReadProblem } from './ReadNotice';
 import type { Project } from './types';
 import { useProjectRead } from './useProjectRead';
@@ -34,29 +36,38 @@ export default function ProjectDetailPage() {
 
   return (
     <section>
-      <p><Link to="/projects">← All projects</Link></p>
       <CachedNotice state={state} />
       <ReadProblem state={state} what="this project" onRetry={reload} />
       {project ? (
-        <>
-          <h1>
-            {project.name}
-            {project.status === 'archived' ? <span className={styles.badge}>archived</span> : null}
-          </h1>
-          {project.description ? <p>{project.description}</p> : null}
-          <p className={styles.meta}>Your role: {project.role}</p>
-          <p><Link to={`/projects/${project.id}/tasks`}>Tasks</Link> · <Link to={`/projects/${project.id}/members`}>Members</Link> · <Link to={`/projects/${project.id}/activity`}>Activity</Link></p>
-          {fresh !== null && state.kind === 'fresh' ? (
-            <section aria-label="Recent activity">
-              <h2>Recent activity</h2>
-              <ActivityFeed key={project.id} projectId={project.id} limit={ACTIVITY_RECENT_SIZE} recent />
-              <p><Link to={`/projects/${project.id}/activity`}>All activity</Link></p>
-            </section>
-          ) : null}
-        </>
+        <header className={styles.projectHead}>
+          <h1>{project.name}</h1>
+          <span className={styles.roleBadge}>
+            <span className="visually-hidden">Your role: </span>
+            {project.role}
+          </span>
+          {project.status === 'archived' ? <span className={styles.roleBadge}>archived</span> : null}
+        </header>
       ) : null}
-      {owner && fresh ? <ProjectSettings key={fresh.data.id} project={fresh.data} canWrite={state.kind === 'fresh'} onChanged={changed} onReload={reload} /> : null}
-      {(owner || member) && fresh ? <LeaveProject key={`leave:${fresh.data.id}`} project={fresh.data} canWrite={state.kind === 'fresh'} onReload={reload} /> : null}
+      {project?.description ? <p className={styles.projectIntro}>{project.description}</p> : null}
+      <ProjectTabs projectId={projectId} />
+      {project && fresh !== null && state.kind === 'fresh' ? (
+        <section aria-label="Recent activity" className={styles.activityCard}>
+          <div className={styles.sectionHead}>
+            <h2>Recent activity</h2>
+            <Link to={`/projects/${project.id}/activity`}>All activity</Link>
+          </div>
+          <ActivityFeed key={project.id} projectId={project.id} limit={ACTIVITY_RECENT_SIZE} recent />
+        </section>
+      ) : null}
+      {owner && fresh ? (
+        <ProjectSettings key={fresh.data.id} project={fresh.data} canWrite={state.kind === 'fresh'} onChanged={changed} onReload={reload} startOpen={false}>
+          <LeaveProject key={`leave:${fresh.data.id}`} project={fresh.data} canWrite={state.kind === 'fresh'} onReload={reload} />
+        </ProjectSettings>
+      ) : member && fresh ? (
+        <DangerZone>
+          <LeaveProject key={`leave:${fresh.data.id}`} project={fresh.data} canWrite={state.kind === 'fresh'} onReload={reload} />
+        </DangerZone>
+      ) : null}
       {savedOwnerNote ? <p className={styles.notice} role="status">Changes aren't available while this is a saved copy.</p> : null}
     </section>
   );

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { setPreferredTimeZone } from '../utils/timeZone';
-import { formatProjectDate } from './projectDates';
+import { formatActivityTime, formatProjectDate } from './projectDates';
 
 // "Now" is pinned (2026-12-15 10:00 UTC) and the zone is set explicitly: neither the machine's clock nor its zone may matter.
 const NOW = Date.UTC(2026, 11, 15, 10, 0);
@@ -40,5 +40,19 @@ describe('formatProjectDate', () => {
   it('gives an empty string for an unreadable date', () => {
     expect(formatProjectDate('', NOW)).toBe('');
     expect(formatProjectDate('not a date', NOW)).toBe('');
+  });
+});
+
+describe('formatActivityTime', () => {
+  it('shows day, month and the 24-hour time in the person\'s zone, with the year only when it is not the current one', () => {
+    setPreferredTimeZone('UTC');
+    expect(formatActivityTime('2026-11-02T08:05:00.000Z', NOW)).toBe('2 Nov, 08:05');
+    expect(formatActivityTime('2025-11-02T18:30:00.000Z', NOW)).toBe('2 Nov 2025, 18:30');
+    setPreferredTimeZone('Asia/Kolkata');
+    expect(formatActivityTime('2026-11-01T23:30:00.000Z', NOW)).toBe('2 Nov, 05:00');
+  });
+
+  it('gives nothing for an unreadable date', () => {
+    expect(formatActivityTime('not a date', NOW)).toBe('');
   });
 });

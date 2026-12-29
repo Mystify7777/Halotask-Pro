@@ -44,7 +44,7 @@ describe('the Activity tab', () => {
     expect(list.querySelector('li')?.textContent).toMatch(/^Ann assigned “Write” to Bob/);
     expect(list.querySelectorAll('li')).toHaveLength(3);
     expect(list.textContent).toMatch(/Ann closed “Write”[\s\S]*Ann created the project “Apollo”/);
-    expect(screen.getByRole('link', { name: /Project/ }).getAttribute('href')).toBe(`/projects/${PID}`);
+    expect(screen.getByRole('link', { name: 'Overview' }).getAttribute('href')).toBe(`/projects/${PID}`);
     expect(svc.activity).toHaveBeenCalledWith(PID, 30);
   });
 

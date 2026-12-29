@@ -40,7 +40,7 @@
 .form { display: grid; gap: var(--space-3); max-width: 32rem; }
 .field { display: grid; gap: var(--space-1); }
 .field input, .field textarea { font: inherit; padding: var(--space-2); }
-.settings { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid currentColor; display: grid; gap: var(--space-3); max-width: 32rem; }
+.settings { margin-top: var(--space-4); padding: var(--space-4); background: var(--color-surface); border: 1.5px solid var(--color-border); border-radius: var(--radius-xl); display: grid; gap: var(--space-3); }
 
 /* Projects list page (Issue #84, step 2). Page-specific classes: the shared .card/.badge/.notice above are still used by other pages. */
 .pageHead { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); }
@@ -75,3 +75,32 @@ button.primaryBtn[data-variant='primary'] { width: auto; padding: var(--space-2)
 .chevron { position: absolute; right: var(--space-4); top: 50%; transform: translateY(-50%); font-size: var(--text-2xl); line-height: 1; color: var(--color-text-tertiary); }
 .archivedSection { margin-top: var(--space-6); }
 .archivedSection h2 { margin: 0 0 var(--space-3); font-size: var(--text-base); font-weight: var(--weight-semibold); color: var(--color-text-secondary); }
+
+/* Project overview (Issue #84, step 3): header, section tabs, activity card, collapsed settings, danger zone. */
+.projectHead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+.projectHead h1 { margin: 0 var(--space-1) 0 0; font-size: var(--text-2xl); font-weight: var(--weight-bold); color: var(--color-text-primary); overflow-wrap: anywhere; }
+.projectIntro { margin: 0 0 var(--space-3); color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.projectTabs { display: flex; gap: var(--space-1); margin: var(--space-3) 0 var(--space-4); border-bottom: 1.5px solid var(--color-border); overflow-x: auto; }
+.projectTab { padding: var(--space-2) var(--space-3); margin-bottom: -1.5px; border-bottom: 2.5px solid transparent; color: var(--color-text-secondary); font-weight: var(--weight-semibold); font-size: var(--text-sm); text-decoration: none; white-space: nowrap; }
+.projectTab:hover { color: var(--color-text-primary); }
+.projectTab:focus-visible { outline: 2px solid var(--color-text-link); outline-offset: -2px; border-radius: var(--radius-sm); }
+.projectTabActive { color: var(--color-text-primary); border-bottom-color: var(--color-text-primary); }
+.sectionHead { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.sectionHead h2 { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-bold); color: var(--color-text-primary); }
+.sectionHead a { color: var(--color-text-link); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.activityCard { padding: var(--space-4); background: var(--color-surface); border: 1.5px solid var(--color-border); border-radius: var(--radius-xl); display: grid; gap: var(--space-3); }
+.activityList { list-style: none; margin: 0; padding: 0; }
+.activityRow { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-3); padding: var(--space-2) 0; border-top: 1px solid var(--color-border); font-size: var(--text-sm); color: var(--color-text-primary); }
+.activityRow:first-child { border-top: none; }
+.activityTime { color: var(--color-text-tertiary); font-size: var(--text-xs); white-space: nowrap; }
+.secondaryBtn { padding: var(--space-1) var(--space-3); border: 1.5px solid var(--color-btn-secondary-border); background: transparent; color: var(--color-btn-secondary-text); font-size: var(--text-sm); border-radius: var(--radius-md); }
+.settingsPanel[hidden] { display: none; }
+.settingsPanel { max-width: none; }
+.settingsPanel .field input, .settingsPanel .field textarea { width: 100%; box-sizing: border-box; }
+.settingsPanel .field > span { font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--color-text-secondary); }
+.dangerZone { margin-top: var(--space-4); padding: var(--space-4); background: var(--color-surface); border: 1.5px solid var(--color-danger-border); border-radius: var(--radius-xl); display: grid; gap: var(--space-3); }
+.dangerZone h2 { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-bold); color: var(--color-danger); }
+.dangerRow { display: grid; gap: var(--space-2); justify-items: start; }
+.dangerRow .meta { margin: 0; }
+.dangerZone button:not([data-variant]) { padding: var(--space-2) var(--space-4); border: 1.5px solid var(--color-danger-border); background: transparent; color: var(--color-danger); font-size: var(--text-sm); border-radius: var(--radius-md); }
+.dangerZone .noticeWarn p { margin: 0 0 var(--space-2); }

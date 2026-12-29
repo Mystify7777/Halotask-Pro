@@ -13,3 +13,16 @@ export function formatProjectDate(iso: string, now: number = Date.now()): string
   const sameYear = yearOf(instant) === yearOf(new Date(now));
   return new Intl.DateTimeFormat('en-GB', { timeZone, day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) }).format(instant);
 }
+
+/**
+ * "27 Dec, 14:05" for one activity entry, in the person's own time zone, with the year only when it is not the current one.
+ * Fixed locale, so the text is the same on every machine. An unreadable date gives ''.
+ */
+export function formatActivityTime(iso: string, now: number = Date.now()): string {
+  const instant = new Date(iso);
+  if (Number.isNaN(instant.getTime())) return '';
+  const timeZone = getEffectiveTimeZone();
+  const day = formatProjectDate(iso, now);
+  const time = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false }).format(instant);
+  return `${day}, ${time}`;
+}

@@ -6,6 +6,7 @@ import { demoteSavedProject, projectKeys } from './projectCache';
 import { removeOp, transferOp } from './projectMemberOps';
 import { projectService } from './projectService';
 import { projectUrl } from './projectUrls';
+import ProjectTabs from './ProjectTabs';
 import { CachedNotice, ReadProblem } from './ReadNotice';
 import type { Project, ProjectMemberRow } from './types';
 import { useProjectRead } from './useProjectRead';
@@ -88,7 +89,7 @@ export default function ProjectMembersPage() {
 
   return (
     <section>
-      <p><Link to={`/projects/${projectId}`}>← Project</Link></p>
+      <ProjectTabs projectId={projectId} />
       <h1>Members</h1>
       <CachedNotice state={members.state} />
       <ReadProblem state={members.state} what="the members" onRetry={members.reload} />

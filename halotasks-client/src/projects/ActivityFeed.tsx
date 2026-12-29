@@ -1,19 +1,16 @@
 import { activityText } from './activityText';
+import { formatActivityTime } from './projectDates';
 import type { ActivityEntry } from './types';
 import { useProjectActivity } from './useProjectActivity';
 import styles from './projects.module.css';
 
-const when = (iso: string): string => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
-};
-
 function Entries({ entries, label }: { entries: ActivityEntry[]; label: string }) {
   return (
-    <ul className={styles.list} aria-label={label}>
+    <ul className={styles.activityList} aria-label={label}>
       {entries.map((entry) => (
-        <li key={entry.id}>
-          {activityText(entry)} <span className={styles.meta}><time dateTime={entry.at}>{when(entry.at)}</time></span>
+        <li key={entry.id} className={styles.activityRow}>
+          <span>{activityText(entry)}</span>
+          <time className={styles.activityTime} dateTime={entry.at} title={new Date(entry.at).toLocaleString()}>{formatActivityTime(entry.at)}</time>
         </li>
       ))}
     </ul>

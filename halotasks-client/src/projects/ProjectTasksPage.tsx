@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import { useIntentId } from './mutationId';
 import { projectKeys } from './projectCache';
@@ -7,6 +7,7 @@ import { assignmentStatusOp, assignOp, unassignOp } from './projectAssignmentOps
 import { createOp, deleteOp, statusOp, updateOp, type TaskHandlers } from './projectTaskOps';
 import { projectService } from './projectService';
 import { projectUrl } from './projectUrls';
+import ProjectTabs from './ProjectTabs';
 import { CachedNotice, ReadProblem } from './ReadNotice';
 import TaskForm from './TaskForm';
 import { createBody, draftOf, EMPTY_DRAFT, showValue, updateBody, type TaskDraft } from './taskDraft';
@@ -346,7 +347,7 @@ export default function ProjectTasksPage() {
 
   return (
     <section>
-      <p><Link to={`/projects/${projectId}`}>← Project</Link></p>
+      <ProjectTabs projectId={projectId} />
       <h1>Tasks</h1>
       {!write.online ? <p className={styles.notice} role="status">You're offline. Task changes need a connection.</p> : null}
       {archivedNote}

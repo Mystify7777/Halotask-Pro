@@ -27,7 +27,7 @@ export default function LeaveProject({ project, canWrite, onReload }: {
 
   if (project.role === 'owner') {
     return (
-      <section aria-label="Leave project" className={styles.settings}>
+      <section aria-label="Leave project" className={styles.dangerRow}>
         <p className={styles.meta}>You own this project, so you can't leave it. <Link to={`/projects/${project.id}/members`}>Transfer ownership</Link> to another member first.</p>
       </section>
     );
@@ -49,7 +49,7 @@ export default function LeaveProject({ project, canWrite, onReload }: {
 
   const text = writePhaseText(write.phase, { sending: 'Leaving…', done: 'You left the project.' });
   return (
-    <section aria-label="Leave project" className={styles.settings}>
+    <section aria-label="Leave project" className={styles.dangerRow}>
       {!write.online ? <p className={styles.notice} role="status">You're offline. Project changes need a connection.</p> : null}
       {confirming ? (
         <div className={styles.notice} role="group" aria-label="Confirm leaving">

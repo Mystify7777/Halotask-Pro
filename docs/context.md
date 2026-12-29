@@ -2166,6 +2166,17 @@ Read-only project pages. Client only; no server change. Not in P4a: invitations 
 - **Empty state** is a short explanation, not a bare line. Offline, a saved copy shows no toggle (creating needs the server's own answer).
 - Page-specific classes were added to `projects.module.css`; the shared `.card`, `.badge`, `.notice`, `.list`, `.form` are untouched (71 uses on other pages) and are consolidated page by page in later steps.
 
+## Project Overview and Section Tabs (Issue #84, step 3)
+
+The overview (`ProjectDetailPage`) and the four project pages share one tab bar. Layout and styling only: no API, route, role rule or write logic changed.
+
+- **`ProjectTabs`** (`nav` named "Project sections"): Overview | Tasks | Members | Activity, on all four pages. `NavLink` marks the page you are on with `aria-current="page"`; Overview is matched exactly. It replaces the old "← All projects" and "← Project" links (the shell already has All projects).
+- **Header:** the name is the `h1`; your role and "archived" are badges beside it (the role keeps a visually hidden "Your role:" for screen readers); the description sits under it.
+- **Recent activity** is a card with an "All activity" link. Each entry shows the sentence and `formatActivityTime` ("27 Dec, 14:05", the year only when it is not the current one, in the person's effective time zone), with the full local time as the tooltip. The full Activity page uses the same list.
+- **Settings** (owner, on a fresh answer only, as before) are a card with an **Edit details** button (`aria-expanded`, `aria-controls`); the fields start closed on the page (`startOpen={false}`; the component default is open). The draft, the write lock and the result line ("Saved.", "Check again") live in `ProjectSettings` outside the fields, so closing them loses nothing and the result stays on screen.
+- **Danger zone** (`DangerZone`): Archive / Unarchive (inside `ProjectSettings`, one write lock) and Leave are grouped in a warning-toned card. An owner sees Archive and the note that an owner cannot leave (with the Transfer ownership link); a member gets the zone with Leave only. Each action keeps its own confirmation. Not offered on a saved copy.
+- Page-specific classes are in `projects.module.css`; the shared `.card`, `.badge`, `.notice`, `.list`, `.form` are untouched (the Members, Tasks and My Work pages still use them).
+
 ## Invitation Acceptance, Client (Team/Projects P4b)
 
 The page the invitation e-mail opens. Client only; the P3 API is unchanged (`POST /api/invitations/accept`, token in the body). Not in P4b: a project preview (the server has none, D11), invite/resend/revoke/remove/leave/transfer or other administration (P4c), project tasks.

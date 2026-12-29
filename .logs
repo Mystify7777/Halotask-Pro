@@ -17,6 +17,33 @@
   ],
   "entries": [
     {
+      "date": "2026-12-29",
+      "category": "Enhancement",
+      "title": "Projects: overview page, section tabs, collapsed Settings and a Danger zone (Issue #84, step 3)",
+      "description": "The project overview had a bare \"back\" link, text links separated by dots for Tasks / Members / Activity, a bullet list of activity with long locale timestamps, an always-open settings form with a plain border, and Archive / Leave as unstyled buttons in the same flow. New ProjectTabs (a nav named \"Project sections\": Overview | Tasks | Members | Activity, aria-current=\"page\", Overview matched exactly) now sits on all four project pages and replaces the \"All projects\" and \"Project\" back links (the shell already has All projects). The header shows the name as the h1 with role and archived badges (the role keeps a visually hidden \"Your role:\") and the description under it. Recent activity is a card with an \"All activity\" link; each entry shows the sentence and a short time from the new formatActivityTime (\"27 Dec, 14:05\", the year only when not the current one, in the person's effective time zone, full time as the tooltip); the full Activity page uses the same list. Settings (owner, fresh answer only, as before) is a card with an \"Edit details\" button (aria-expanded, aria-controls) and the fields start closed on the page; the draft, the write lock and the result line live in ProjectSettings outside the fields, so closing them loses nothing and \"Saved.\" / \"Check again\" stay on screen. Archive / Unarchive and Leave are grouped in a new DangerZone card with a warning tone: an owner sees Archive and the note that an owner cannot leave (with the Transfer ownership link), a member sees Leave only; each action keeps its own confirmation, and nothing is offered on a saved copy. No API, route, role rule or write logic changed; ProjectSettings gained two optional props (startOpen, children). Page-specific classes were added to projects.module.css from theme tokens only; the shared .card, .badge, .notice, .list and .form are untouched. Tests: new ProjectOverview.test.tsx (13) and 2 formatActivityTime tests; existing tests updated for the collapsed Settings (the shared helper opens it), the header badge and the tab links. Mutants run outside the repo: always-open Settings (42 tests fail), Overview tab not exact, tabs removed from Members, tabs removed from Tasks, Danger zone frame removed, activity time as locale string, year ignored, Leave removed for members were all caught. One mutant, unmounting the Settings fields when closed, is equivalent and passes: the draft and lock live in the parent, so unmounting loses nothing. Client suite 186 files / 3823 tests passed, tsc clean. Checked visually in headless Chrome from the real tokens.css, app.css and projects.module.css on a static page that copies the markup (Light Mono closed, Dark Mono open with Archived badge, a 375px frame); that check found and fixed inputs overflowing the card by 2px and a full-width Archive button. Not run: the live app, the real component in a browser, tablet widths, screen-reader behaviour, and the Tasks page tab bar beyond its test. Next steps (separate patches): tasks, members, activity, My Work. Docs: docs/context.md section Project Overview and Section Tabs.",
+      "files": [
+        "halotasks-client/src/projects/ProjectTabs.tsx",
+        "halotasks-client/src/projects/DangerZone.tsx",
+        "halotasks-client/src/projects/ProjectDetailPage.tsx",
+        "halotasks-client/src/projects/ProjectSettings.tsx",
+        "halotasks-client/src/projects/LeaveProject.tsx",
+        "halotasks-client/src/projects/ActivityFeed.tsx",
+        "halotasks-client/src/projects/ProjectTasksPage.tsx",
+        "halotasks-client/src/projects/ProjectMembersPage.tsx",
+        "halotasks-client/src/projects/ProjectActivityPage.tsx",
+        "halotasks-client/src/projects/projectDates.ts",
+        "halotasks-client/src/projects/projects.module.css",
+        "halotasks-client/src/projects/ProjectOverview.test.tsx",
+        "halotasks-client/src/projects/projectDates.test.ts",
+        "halotasks-client/src/projects/ProjectSettings.test.tsx",
+        "halotasks-client/src/projects/ProjectPages.test.tsx",
+        "halotasks-client/src/projects/ActivityFeed.test.tsx",
+        "docs/context.md"
+      ],
+      "priority": "medium",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-28",
       "category": "Enhancement",
       "title": "Projects: list page with a New project button, richer cards and dates (Issue #84, step 2)",
@@ -3289,5 +3316,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-28T11:42:23.394Z"
+  "lastUpdated": "2026-12-29T07:06:12.135Z"
 }

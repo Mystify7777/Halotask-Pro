@@ -40,6 +40,8 @@ const openOwnerPage = async (over: Record<string, unknown> = {}) => {
   svc.get.mockResolvedValue(owner(over));
   renderPage();
   await screen.findByRole('heading', { name: 'Settings' });
+  // The details are behind an "Edit details" button (closed on the page); most tests are about the fields, so open them here.
+  fireEvent.click(screen.getByRole('button', { name: 'Edit details' }));
 };
 const storageKeys = async () => {
   const keys: string[] = [];
@@ -348,7 +350,8 @@ describe('an unknown answer is never a refusal and never destructive: the same s
       expect(screen.queryByText(/doesn't appear to have been made/)).toBeNull();
       expect(screen.getByText('Saved.')).toBeTruthy();
       expect(svc.update).toHaveBeenCalledTimes(1);
-      expect(await screen.findByRole('heading', { name: /^Gemini\s*archived$/ })).toBeTruthy();
+      expect(await screen.findByRole('heading', { name: 'Gemini' })).toBeTruthy();
+      expect(screen.getByText('archived')).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Unarchive project' })).toBeTruthy(); // the page shows what is now true
     });
 
@@ -538,6 +541,7 @@ describe('account safety', () => {
       </MemoryRouter>,
     );
     await screen.findByRole('heading', { name: 'Settings' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit details' }));
     svc.update.mockRejectedValue(networkError());
     svc.get.mockRejectedValue(networkError());
     type(nameBox(), 'Gemini');
@@ -560,6 +564,7 @@ describe('account safety', () => {
     svc.get.mockResolvedValue(owner({ createdBy: 'b' }));
     await signIn('b');
     await screen.findByRole('heading', { name: 'Settings' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit details' }));
     svc.update.mockResolvedValue(answer({ name: 'Gemini', createdBy: 'b' }));
     type(nameBox(), 'Gemini');
     await click('Save changes');
