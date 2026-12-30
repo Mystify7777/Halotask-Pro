@@ -24,7 +24,7 @@ export default function TaskForm({ initial, submitLabel, locked, onSubmit, onCan
     if (!locked && !problem) onSubmit(draft);
   };
   return (
-    <form className={styles.form} onSubmit={submit} noValidate aria-label={submitLabel}>
+    <form className={`${styles.form} ${styles.taskForm}`} onSubmit={submit} noValidate aria-label={submitLabel}>
       <label className={styles.field}>
         <span>Title</span>
         <input value={draft.title} maxLength={TASK_LIMITS.titleMaxLength + 20} disabled={locked} onChange={(e) => set({ title: e.target.value })} />
@@ -55,9 +55,9 @@ export default function TaskForm({ initial, submitLabel, locked, onSubmit, onCan
       </label>
       <p className={styles.meta}>{TIME_HELP}</p>
       {problem ? <p className={styles.meta} role="status">{problem}</p> : null}
-      <div>
-        <button type="submit" disabled={locked || problem !== null}>{submitLabel}</button>{' '}
-        <button type="button" disabled={locked} onClick={onCancel}>Cancel</button>
+      <div className={styles.formActions}>
+        <button type="submit" data-variant="primary" className={styles.primaryBtn} disabled={locked || problem !== null}>{submitLabel}</button>
+        <button type="button" className={styles.secondaryBtn} disabled={locked} onClick={onCancel}>Cancel</button>
       </div>
     </form>
   );

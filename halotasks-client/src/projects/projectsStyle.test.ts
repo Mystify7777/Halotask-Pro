@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+
+// Style contract of the Projects pages (Issue #84). Vitest blanks CSS imports, so the stylesheet is read as text.
+const read = async (): Promise<string> => {
+  const nodeFs = 'node:fs';
+  const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync: (path: string, encoding: string) => string };
+  return fs.readFileSync('src/projects/projects.module.css', 'utf8');
+};
+const rule = (css: string, selector: string): string => {
+  const start = css.indexOf(`\n${selector} {`);
+  if (start < 0) throw new Error(`no rule for ${selector}`);
+  return css.slice(start, css.indexOf('}', start));
+};
+
+describe('the Projects shape scale', () => {
+  it('is small: 6px for surfaces, 4px for controls and badges', async () => {
+    const css = await read();
+    expect(css).toMatch(/--pr-radius:\s*6px;/);
+    expect(css).toMatch(/--pr-radius-sm:\s*4px;/);
+  });
+
+  it('every border-radius uses that scale: no pills, no global radius tokens, no one-off sizes', async () => {
+    const css = await read();
+    const declared = [...css.matchAll(/border-radius:\s*([^;]+);/g)].map((m) => (m[1] ?? '').trim());
+    expect(declared.length).toBeGreaterThan(20);
+    const allowed = /^(var\(--pr-radius(-sm)?\)|calc\(var\(--pr-radius-sm\) - \d+px\)|0|50%)$/;
+    expect(declared.filter((value) => !allowed.test(value))).toEqual([]);
+  });
+
+  it('the shell makes inputs, selects, textareas and buttons follow it, over the global 12px', async () => {
+    const css = await read();
+    expect(css).toMatch(/\.shell input, \.shell select, \.shell textarea, \.shell button, \.shell button\[data-variant\] \{ border-radius: var\(--pr-radius-sm\); \}/);
+  });
+});
+
+describe('contrast of controls and the high-priority badge', () => {
+  it('controls are outlined with the 3:1 control border, never the faint card hairline', async () => {
+    const css = await read();
+    expect(css).toMatch(/--pr-control-border:\s*color-mix\(in srgb, var\(--color-text-primary\) 55%, var\(--color-surface\)\);/);
+    for (const selector of ['.iconBtn', '.secondaryBtn', '.segmented', '.actionList']) expect(rule(css, selector)).toMatch(/var\(--pr-control-border\)/);
+    expect(css).toMatch(/\.shell input, \.shell select, \.shell textarea \{ border-color: var\(--pr-control-border\); \}/);
+    for (const selector of ['button.chipBtn', '.dangerBtn']) expect(rule(css, selector)).toMatch(/border: 1px solid var\(--color-danger\)/);
+    for (const selector of ['.iconBtn', 'button.chipBtn', '.dangerBtn', '.secondaryBtn']) expect(rule(css, selector)).not.toMatch(/var\(--color-border\)/);
+  });
+
+  it('high priority is the warning colour on the warning tint (a designed pair), not primary text on it', async () => {
+    const high = rule(await read(), '.priorityHigh');
+    expect(high).toMatch(/background: var\(--color-warning-bg\)/);
+    expect(high).toMatch(/\bcolor: var\(--color-warning\)/);
+    expect(high).not.toMatch(/color: var\(--color-text-primary\)/);
+  });
+
+  it('nothing sits in tertiary grey on a sunken surface (4.2:1 in one theme)', async () => {
+    const css = await read();
+    for (const selector of ['.chip', '.chipStatus', '.assignPanel', '.priorityBadge']) expect(rule(css, selector)).not.toMatch(/--color-text-tertiary/);
+  });
+});

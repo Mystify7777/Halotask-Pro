@@ -36,9 +36,36 @@ const deferred = () => {
   const promise = new Promise((res) => { resolve = res; });
   return { promise, resolve };
 };
-const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+// The card actions are behind each card's "…" button, as a person would use them: choosing one opens that menu first.
+const MENU_ITEM = /^(Edit|Close|Reopen|Delete) (.+)$/;
+const openActions = (name: string) => {
+  const match = MENU_ITEM.exec(name);
+  if (!match || screen.queryByRole('button', { name })) return;
+  const trigger = screen.queryByRole('button', { name: `Actions for ${match[2]}` });
+  if (trigger && trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
+};
+const click = (name: string | RegExp) => {
+  if (typeof name === 'string') openActions(name);
+  fireEvent.click(screen.getByRole('button', { name }));
+};
+/** A card action as a button, with its menu opened first. */
+const actionButton = (name: string) => { openActions(name); return screen.getByRole('button', { name }) as HTMLButtonElement; };
+/** Assignment controls are behind each card's Manage / Assign… button. */
+const manage = (title = 'Write plan') => {
+  const toggle = screen.getByRole('button', { name: `Manage assignees of ${title}` });
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+};
+const noAssignControls = (title = 'Write plan') => {
+  expect(screen.queryByRole('button', { name: `Manage assignees of ${title}` })).toBeNull();
+  expect(screen.queryByLabelText(`Assign someone to ${title}`)).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Unassign/ })).toBeNull();
+  expect(screen.queryByLabelText(/^Status of/)).toBeNull();
+};
 const choose = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-const disabled = (name: string | RegExp) => (screen.getByRole('button', { name }) as HTMLButtonElement).disabled;
+const disabled = (name: string | RegExp) => {
+  if (typeof name === 'string') openActions(name);
+  return (screen.getByRole('button', { name }) as HTMLButtonElement).disabled;
+};
 const withTask = (over = {}) => makeTask({ id: taskId(1), title: 'Write plan', createdBy: UID_A, ...over });
 const doneRow = (userId: string) => makeAssignee({ userId, status: 'done', doneAt: DONE_AT });
 
@@ -61,6 +88,8 @@ const open = async (list = tasks) => {
   tasks = list;
   renderPage();
   await screen.findByText('Write plan');
+  await screen.findByRole('button', { name: 'Manage assignees of Write plan' });
+  manage();
   await screen.findByLabelText('Assign someone to Write plan');
 };
 const optionNames = (label: string) => Array.from((screen.getByLabelText(label) as HTMLSelectElement).options).map((o) => o.text);
@@ -187,6 +216,7 @@ describe('everyone is done (a hint, D5.6)', () => {
     tasks = [withTask({ assignees: [doneRow(UID_A)] })];
     renderPage();
     expect(await screen.findByText(/Everyone assigned is done\./)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Manage assignees of Write plan' })).toBeNull();
     expect(screen.queryByLabelText('Assign someone to Write plan')).toBeNull();
   });
 });
@@ -202,6 +232,7 @@ describe('when assignments are not offered', () => {
     renderPage();
     await screen.findByText('Write plan');
     await settle();
+    expect(screen.queryByRole('button', { name: 'Manage assignees of Write plan' })).toBeNull();
     expect(screen.queryByLabelText('Assign someone to Write plan')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Unassign/ })).toBeNull();
     expect(screen.queryByLabelText(/^Status of/)).toBeNull();
@@ -213,6 +244,7 @@ describe('when assignments are not offered', () => {
     renderPage();
     await screen.findByText('Write plan');
     await settle();
+    expect(screen.queryByRole('button', { name: 'Manage assignees of Write plan' })).toBeNull();
     expect(screen.queryByLabelText('Assign someone to Write plan')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Unassign/ })).toBeNull();
   });
@@ -228,6 +260,7 @@ describe('when assignments are not offered', () => {
     renderPage();
     await screen.findByText('Write plan');
     await settle();
+    expect(screen.queryByRole('button', { name: 'Manage assignees of Write plan' })).toBeNull();
     expect(screen.queryByLabelText('Assign someone to Write plan')).toBeNull();
   });
   it('closed tasks show who is assigned but offer no assignment controls', async () => {
@@ -236,6 +269,7 @@ describe('when assignments are not offered', () => {
     click('Closed');
     await screen.findByText('Done one');
     expect(screen.getByText(/Assigned: Bob/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Manage assignees of Done one' })).toBeNull();
     expect(screen.queryByLabelText('Assign someone to Done one')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Unassign/ })).toBeNull();
   });

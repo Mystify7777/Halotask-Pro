@@ -2177,6 +2177,26 @@ The overview (`ProjectDetailPage`) and the four project pages share one tab bar.
 - **Danger zone** (`DangerZone`): Archive / Unarchive (inside `ProjectSettings`, one write lock) and Leave are grouped in a warning-toned card. An owner sees Archive and the note that an owner cannot leave (with the Transfer ownership link); a member gets the zone with Leave only. Each action keeps its own confirmation. Not offered on a saved copy.
 - Page-specific classes are in `projects.module.css`; the shared `.card`, `.badge`, `.notice`, `.list`, `.form` are untouched (the Members, Tasks and My Work pages still use them).
 
+## Project Tasks Page (Issue #84, step 4)
+
+`ProjectTasksPage` inside the shared shell and tab bar. Layout and interaction only: the write queue, the "unconfirmed change" lock, Try again / Discard, the close/reopen rule (`mayClose`), the fresh-answer-only controls and the as-entered due dates are unchanged (the source guards in `projectTasks.structure.test.ts` and `projectTaskWrites.structure.test.ts` now cover `TaskActions.tsx` as well).
+
+- **Heading row:** `Tasks` and the **New task** button (shown only when writing is possible and the form is not open). The create form opens as a card under the filter.
+- **Filter:** Open | Closed as one segmented control; the same `aria-pressed` buttons.
+- **Cards:** title, a priority badge (the word is always shown; only `high` has its own warning tone, so colour is never the only cue), the description, the "Due … · #tags" line exactly as before, assignees, and a closed card is sunken. The Edit form uses the same card look.
+- **Actions** (`TaskActions`): one "…" button per card (`Actions for <title>`) that discloses Edit, Close or Reopen, and Delete (danger tone, last). It is a disclosure of ordinary buttons, not an ARIA menu: Tab and Enter work as everywhere, Escape closes it and returns the focus, so does a click elsewhere or choosing an action. The items keep the names `Edit <title>`, `Close <title>`, `Reopen <title>`, `Delete <title>` and are disabled while a write is out. Delete still asks first; while it asks, the "…" button gives way to the confirmation.
+- **Assignees:** chips with each person's status ("Ada (Doing)"). On a fresh open task a **Manage** button (**Assign…** when nobody is on it) reveals the status select, Unassign and the Assign picker; closed and saved-copy cards show the old read-only text ("Assigned: Bob (done)").
+- Page-specific classes are in `projects.module.css`; shared classes are untouched.
+
+### Projects shape and colour rules (Issue #84, step 4 follow-up)
+
+Applies to every page inside the Projects shell (`projects.module.css`, guarded by `projectsStyle.test.ts`).
+
+- **Radius scale:** `--pr-radius: 6px` for surfaces (cards, panels, popovers, the segmented control), `--pr-radius-sm: 4px` for controls, badges and chips; a nested shape is the outer radius minus the gap between them. No pills, and no global `--radius-*` token in this file. Inside `.shell`, inputs, selects, textareas and buttons are forced onto the same scale over the global 12px.
+- **Separation:** one device per boundary. Whitespace groups related things (title, description and meta sit close); a 1px hairline (`--color-border`) separates a card's content from its assignee zone and the rows of the Manage panel. Cards use 1px borders.
+- **Control outlines:** `--pr-control-border` (55% of the text colour over the surface) is 3.0:1 or better in all six themes, as WCAG 1.4.11 asks for controls. The shared `--color-btn-secondary-border` and `--color-input-border` were measured at only about 1.5-2:1 in Sunrise, Midday, Sunset and Night, so Projects does not use them for outlines (the global inputs elsewhere in the app still do; not changed here).
+- **Colour pairs** (measured with translucent colours composited, in all six themes): high priority is `--color-warning` on `--color-warning-bg` (4.8:1 or better; primary text on that tint had been 1.3:1 in Dark Mono); badge and chip text on the sunken surface is `--color-text-primary` or `--color-text-secondary` (7.3:1 or better), never tertiary (4.2:1 in Sunrise); danger buttons use `--color-danger` (4.5:1 or better on surface and sunken).
+
 ## Invitation Acceptance, Client (Team/Projects P4b)
 
 The page the invitation e-mail opens. Client only; the P3 API is unchanged (`POST /api/invitations/accept`, token in the body). Not in P4b: a project preview (the server has none, D11), invite/resend/revoke/remove/leave/transfer or other administration (P4c), project tasks.

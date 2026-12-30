@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 // reaches for what P5d leaves out (assignments are P5e; there is no restore UI in P5).
 const raw = import.meta.glob('./*.{ts,tsx}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 const read = (name: string) => raw[`./${name}`].replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-const writeSide = ['ProjectTasksPage.tsx', 'projectTaskOps.ts', 'TaskForm.tsx', 'taskDraft.ts', 'taskWriteResponses.ts', 'mutationId.ts', 'projectAssignmentOps.ts', 'assignmentResponses.ts'];
+const writeSide = ['ProjectTasksPage.tsx', 'TaskActions.tsx', 'projectTaskOps.ts', 'TaskForm.tsx', 'taskDraft.ts', 'taskWriteResponses.ts', 'mutationId.ts', 'projectAssignmentOps.ts', 'assignmentResponses.ts'];
 
 describe('the task write side', () => {
   it.each(writeSide)('%s has no offline queue, no storage and no direct HTTP client', (name) => {

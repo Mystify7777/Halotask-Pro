@@ -17,6 +17,41 @@
   ],
   "entries": [
     {
+      "date": "2026-12-30",
+      "category": "Enhancement",
+      "title": "Projects: sharper shapes, a real assignee panel and measured colours (Issue #84, step 4 follow-up)",
+      "description": "The first tasks-page pass left oversized rounded shapes (the global 12px radius on every input and button, pill chips and badges) and an assignee \"Manage\" state that stretched a chip into an oval around a select. Every Projects page now uses one small scale set on the shell: 6px for surfaces (cards, panels, popovers, the segmented control) and 4px for controls, badges and chips, with a nested shape smaller than its container by the gap between them; inside the shell inputs, selects, textareas and buttons follow the same scale over the global radius. Separation now uses one device per boundary: whitespace groups the title, description and meta, and a 1px hairline separates a card from its assignee zone and the rows of the Manage panel; cards use 1px borders. With Manage open the assignees become rows in one bordered panel (name, status select, Unassign) with the picker as its last row; closed, they are small rectangular chips with the status in a quieter tone. Selects use a class (miniSelect) instead of a bare element selector and the :has() rule is gone, so the compact look no longer depends on selector specificity against the global input rule. Colours were measured in all six themes with translucent colours composited, and three real problems were fixed: the high-priority badge was primary text on the warning tint (1.3:1 in Dark Mono) and is now the warning colour on its tint (4.8:1 or better); chip and badge text no longer uses tertiary grey on the sunken surface (4.2:1 in Sunrise); and controls are outlined with a new --pr-control-border (55% text colour over the surface, 3.0:1 or better in every theme) because the shared --color-btn-secondary-border and --color-input-border measured only about 1.5-2:1 in Sunrise, Midday, Sunset and Night; danger buttons are outlined in --color-danger (4.5:1 or better). The global inputs outside Projects are not changed. No behaviour changed: the same 119 task-page tests pass unmodified in meaning, with the chip text (\"Ada (Doing)\") unchanged. Tests: new projectsStyle.test.ts (6) guards the radius scale, the control-border and warning colour pairs and the no-tertiary-on-sunken rule by reading the stylesheet; ProjectTasksPage.layout.test.tsx gained panel structure checks. Mutants run outside the repo: a pill radius returning, high priority back to primary text, a faint icon-button outline, a weakened control-border mix and the shell radius override removed were all caught; moving the picker out of the panel class passes because under vitest the panel is only a CSS class (covered by the visual check instead). Client suite 188 files / 3847 tests passed, tsc clean. Checked visually in headless Chrome from the real stylesheets on a static page that copies the markup (Light Mono desktop; Dark Mono at 375px). Not run: the live app, the other three themes visually (their contrast was measured, not looked at), tablet widths, screen readers. Docs: docs/context.md, section Projects shape and colour rules. Applies on top of the step 4 patch.",
+      "files": [
+        "halotasks-client/src/projects/projects.module.css",
+        "halotasks-client/src/projects/ProjectTasksPage.tsx",
+        "halotasks-client/src/projects/ProjectTasksPage.layout.test.tsx",
+        "halotasks-client/src/projects/projectsStyle.test.ts",
+        "docs/context.md"
+      ],
+      "priority": "medium",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-29",
+      "category": "Enhancement",
+      "title": "Projects: tasks page with a segmented filter, task cards, assignee chips and a \"...\" actions button (Issue #84, step 4)",
+      "description": "The project tasks page showed the plain Open / Closed buttons, a loose New task button, and every task as a shared plain card with inline Edit / Close / Delete buttons that all looked alike, a bare priority word, and assignment selects and buttons on every open card. New task now sits in the heading row (primary button, shown only when writing is possible and the form is not open); the create form opens as a card under the filter. Open | Closed is one segmented control (the same aria-pressed buttons). Each task is a card: title, a priority badge (the word is always shown; only \"high\" has its own warning tone, so colour is never the only cue), the description, the \"Due ... and tags\" line exactly as before, and a sunken look for closed tasks. Edit, Close or Reopen, and Delete moved behind one \"...\" button per card (new TaskActions): a disclosure of ordinary buttons, not an ARIA menu, so Tab and Enter work as elsewhere; Escape closes it and returns the focus, so does a click elsewhere or choosing an action; items keep their accessible names (Edit <title>, Close <title>, Reopen <title>, Delete <title>), Delete is last in the danger tone, items are disabled while a write is out, and Delete still asks first (while it asks, the button gives way to the confirmation, whose wording is unchanged). Assignees show as chips with each status (\"Ada (Doing)\"); on a fresh open task a Manage button (Assign... when nobody is on it) reveals the status select, Unassign and the Assign picker. Closed and saved-copy cards keep the read-only \"Assigned: ...\" text. The create and edit forms got a card look, a primary submit and a secondary Cancel. No write logic changed: the write queue, the unconfirmed-change lock, Try again / Discard, mayClose, fresh-answer-only controls and as-entered due dates are untouched, and the source guards (projectTasks.structure and projectTaskWrites.structure tests) now also cover TaskActions.tsx. Tests: new ProjectTasksPage.layout.test.tsx (15); the write and assign tests now open the actions menu or Manage as a person would, and every \"no controls\" check now asserts the \"...\" or Manage button itself is absent (a closed menu would otherwise make those checks pass for the wrong reason). Mutants run outside the repo and all caught: menu starting open, Escape removed, outside click removed, items never disabled, \"...\" kept during the delete confirmation, Manage open by default, Manage label fixed, New task kept while the form is open, high priority losing its tone, chip status text dropped, Reopen label lost. Client suite 187 files / 3841 tests passed, tsc clean. Checked visually in headless Chrome from the real tokens.css, app.css and projects.module.css on a static page that copies the markup (Light Mono and Dark Mono, with the menu open, Manage open, a closed task, the delete confirmation and the form; a 375px frame); that check found and fixed oversized selects and a pill-shaped chip around a select, and oversized plain Cancel buttons. Not run: the live app, the real component in a browser, tablet widths, screen-reader behaviour, and the menu with a real keyboard beyond the Escape / outside-click tests. Next steps (separate patches): members, activity, My Work. Docs: docs/context.md section Project Tasks Page.",
+      "files": [
+        "halotasks-client/src/projects/TaskActions.tsx",
+        "halotasks-client/src/projects/ProjectTasksPage.tsx",
+        "halotasks-client/src/projects/TaskForm.tsx",
+        "halotasks-client/src/projects/projects.module.css",
+        "halotasks-client/src/projects/ProjectTasksPage.layout.test.tsx",
+        "halotasks-client/src/projects/ProjectTasksPage.write.test.tsx",
+        "halotasks-client/src/projects/ProjectTasksPage.assign.test.tsx",
+        "halotasks-client/src/projects/projectTasks.structure.test.ts",
+        "halotasks-client/src/projects/projectTaskWrites.structure.test.ts",
+        "docs/context.md"
+      ],
+      "priority": "medium",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-29",
       "category": "Enhancement",
       "title": "Projects: overview page, section tabs, collapsed Settings and a Danger zone (Issue #84, step 3)",
@@ -3316,5 +3351,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-29T07:06:12.135Z"
+  "lastUpdated": "2026-12-30T07:29:26.151Z"
 }

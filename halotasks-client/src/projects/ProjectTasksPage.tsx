@@ -9,6 +9,7 @@ import { projectService } from './projectService';
 import { projectUrl } from './projectUrls';
 import ProjectTabs from './ProjectTabs';
 import { CachedNotice, ReadProblem } from './ReadNotice';
+import TaskActions from './TaskActions';
 import TaskForm from './TaskForm';
 import { createBody, draftOf, EMPTY_DRAFT, showValue, updateBody, type TaskDraft } from './taskDraft';
 import type { ConflictAnswer } from './taskWriteResponses';
@@ -56,47 +57,61 @@ export const everyoneDone = (task: ProjectTask): boolean => task.status === 'ope
 
 function Assignees({ task, names, controls }: { task: ProjectTask; names: Map<string, string> | null; controls: Controls | null }) {
   const [chosen, setChosen] = useState('');
+  const [managing, setManaging] = useState(false);
   const team = controls && task.status === 'open' ? controls.team : null;
   const eligible = team ? team.eligible.filter((member) => !task.assignees.some((a) => a.userId === member.userId)) : [];
   const pick = eligible.some((member) => member.userId === chosen) ? chosen : '';
   if (task.assignees.length === 0 && !team) return null;
+  const list =
+    task.assignees.length === 0 ? null : team && controls && names ? (
+      <ul className={styles.chips} aria-label={`Assigned to ${task.title}`}>
+        {task.assignees.map((a) => {
+          const name = names.get(a.userId) || FORMER_MEMBER;
+          const mayStatus = a.userId === controls.me || controls.role === 'owner';
+          return (
+            <li key={a.userId} className={styles.chip}>
+              <span className={managing ? styles.assignName : undefined}>{name}</span>
+              {managing && mayStatus ? (
+                <select className={styles.miniSelect} aria-label={`Status of ${name} on ${task.title}`} value={a.status} disabled={controls.locked} onChange={(event) => team.onStatus(a.userId, event.target.value as AssignmentStatus)}>
+                  {(Object.keys(STATUS_LABEL) as AssignmentStatus[]).map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}
+                </select>
+              ) : (
+                <span className={styles.chipStatus}>{` (${STATUS_LABEL[a.status]})`}</span>
+              )}
+              {managing ? (
+                <button type="button" className={styles.chipBtn} disabled={controls.locked} onClick={() => team.onUnassign(a.userId)} aria-label={`Unassign ${name} from ${task.title}`}>Unassign</button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    ) : names ? (
+      <p className={styles.meta}>{`Assigned: ${task.assignees.map((a) => `${names.get(a.userId) || FORMER_MEMBER} (${a.status})`).join(', ')}`}</p>
+    ) : (
+      <p className={styles.meta}>{`${task.assignees.length} assigned`}</p>
+    );
   return (
-    <div className={styles.meta}>
-      {task.assignees.length > 0 ? (
-        team && controls && names ? (
-          <ul aria-label={`Assigned to ${task.title}`}>
-            {task.assignees.map((a) => {
-              const name = names.get(a.userId) || FORMER_MEMBER;
-              const mayStatus = a.userId === controls.me || controls.role === 'owner';
-              return (
-                <li key={a.userId}>
-                  {name}{' '}
-                  {mayStatus ? (
-                    <select aria-label={`Status of ${name} on ${task.title}`} value={a.status} disabled={controls.locked} onChange={(event) => team.onStatus(a.userId, event.target.value as AssignmentStatus)}>
-                      {(Object.keys(STATUS_LABEL) as AssignmentStatus[]).map((status) => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}
-                    </select>
-                  ) : (
-                    `(${STATUS_LABEL[a.status]})`
-                  )}{' '}
-                  <button type="button" disabled={controls.locked} onClick={() => team.onUnassign(a.userId)} aria-label={`Unassign ${name} from ${task.title}`}>Unassign</button>
-                </li>
-              );
-            })}
-          </ul>
-        ) : names ? (
-          `Assigned: ${task.assignees.map((a) => `${names.get(a.userId) || FORMER_MEMBER} (${a.status})`).join(', ')}`
-        ) : (
-          `${task.assignees.length} assigned`
-        )
-      ) : null}
-      {everyoneDone(task) ? <p role="status">Everyone assigned is done.{controls && mayClose(task, controls.me, controls.role) ? ' You can close this task.' : ''}</p> : null}
+    <div className={styles.assignees}>
+      {team && controls && managing ? (
+        <div className={styles.assignPanel}>
+          {list}
+          <div className={styles.assignRow}>
+            <select className={styles.miniSelect} aria-label={`Assign someone to ${task.title}`} value={pick} disabled={controls.locked || eligible.length === 0} onChange={(event) => setChosen(event.target.value)}>
+              <option value="">{eligible.length === 0 ? 'Everyone is assigned' : 'Assign someone…'}</option>
+              {eligible.map((member) => <option key={member.userId} value={member.userId}>{member.name}</option>)}
+            </select>
+            <button type="button" className={styles.secondaryBtn} disabled={controls.locked || pick === ''} onClick={() => { team.onAssign(pick); setChosen(''); }} aria-label={`Assign to ${task.title}`}>Assign</button>
+          </div>
+        </div>
+      ) : (
+        list
+      )}
+      {everyoneDone(task) ? <p className={styles.meta} role="status">Everyone assigned is done.{controls && mayClose(task, controls.me, controls.role) ? ' You can close this task.' : ''}</p> : null}
       {team && controls ? (
-        <div>
-          <select aria-label={`Assign someone to ${task.title}`} value={pick} disabled={controls.locked || eligible.length === 0} onChange={(event) => setChosen(event.target.value)}>
-            <option value="">{eligible.length === 0 ? 'Everyone is assigned' : 'Assign someone…'}</option>
-            {eligible.map((member) => <option key={member.userId} value={member.userId}>{member.name}</option>)}
-          </select>{' '}
-          <button type="button" disabled={controls.locked || pick === ''} onClick={() => { team.onAssign(pick); setChosen(''); }} aria-label={`Assign to ${task.title}`}>Assign</button>
+        <div className={styles.assignTools}>
+          <button type="button" className={styles.secondaryBtn} aria-expanded={managing} onClick={() => setManaging((value) => !value)} aria-label={`Manage assignees of ${task.title}`}>
+            {task.assignees.length === 0 ? 'Assign…' : 'Manage'}
+          </button>
         </div>
       ) : null}
     </div>
@@ -106,35 +121,38 @@ function Assignees({ task, names, controls }: { task: ProjectTask; names: Map<st
 function TaskRow({ task, names, controls }: { task: ProjectTask; names: Map<string, string> | null; controls: Controls | null }) {
   const due = dueText(task);
   return (
-    <li className={styles.card}>
-      <strong>{task.title}</strong>
-      <span className={styles.badge}>{task.priority}</span>
-      {task.status === 'closed' ? <span className={styles.badge}>closed</span> : null}
-      {task.description ? <div>{task.description}</div> : null}
+    <li className={task.status === 'closed' ? `${styles.taskCard} ${styles.taskCardClosed}` : styles.taskCard}>
+      <div className={styles.taskHead}>
+        <strong className={styles.taskTitle}>{task.title}</strong>
+        <span className={task.priority === 'high' ? `${styles.priorityBadge} ${styles.priorityHigh}` : styles.priorityBadge}>{task.priority}</span>
+        {task.status === 'closed' ? <span className={styles.priorityBadge}>closed</span> : null}
+        {controls && !controls.confirmingDelete ? (
+          <TaskActions
+            title={task.title}
+            locked={controls.locked}
+            actions={[
+              { key: 'edit', label: 'Edit', ariaLabel: `Edit ${task.title}`, onSelect: controls.onEdit },
+              ...(mayClose(task, controls.me, controls.role)
+                ? [{ key: 'toggle', label: task.status === 'open' ? 'Close' : 'Reopen', ariaLabel: `${task.status === 'open' ? 'Close' : 'Reopen'} ${task.title}`, onSelect: controls.onToggle }]
+                : []),
+              { key: 'delete', label: 'Delete', ariaLabel: `Delete ${task.title}`, onSelect: controls.onAskDelete, danger: true },
+            ]}
+          />
+        ) : null}
+      </div>
+      {task.description ? <p className={styles.taskDescription}>{task.description}</p> : null}
       <div className={styles.meta}>
         {due}
         {due && task.tags.length > 0 ? ' · ' : ''}
         {task.tags.map((tag) => `#${tag}`).join(' ')}
       </div>
       <Assignees task={task} names={names} controls={controls} />
-      {controls ? (
-        controls.confirmingDelete ? (
-          <div role="group" aria-label={`Confirm delete ${task.title}`}>
-            <p>Delete “{task.title}”? Only a project owner can bring it back.</p>
-            <button type="button" disabled={controls.locked} onClick={controls.onDelete}>Delete task</button>{' '}
-            <button type="button" disabled={controls.locked} onClick={controls.onCancelDelete}>Cancel</button>
-          </div>
-        ) : (
-          <div>
-            <button type="button" disabled={controls.locked} onClick={controls.onEdit} aria-label={`Edit ${task.title}`}>Edit</button>{' '}
-            {mayClose(task, controls.me, controls.role) ? (
-              <button type="button" disabled={controls.locked} onClick={controls.onToggle} aria-label={`${task.status === 'open' ? 'Close' : 'Reopen'} ${task.title}`}>
-                {task.status === 'open' ? 'Close' : 'Reopen'}
-              </button>
-            ) : null}{' '}
-            <button type="button" disabled={controls.locked} onClick={controls.onAskDelete} aria-label={`Delete ${task.title}`}>Delete</button>
-          </div>
-        )
+      {controls && controls.confirmingDelete ? (
+        <div className={`${styles.notice} ${styles.noticeWarn}`} role="group" aria-label={`Confirm delete ${task.title}`}>
+          <p>Delete “{task.title}”? Only a project owner can bring it back.</p>
+          <button type="button" className={styles.dangerBtn} disabled={controls.locked} onClick={controls.onDelete}>Delete task</button>{' '}
+          <button type="button" className={styles.secondaryBtn} disabled={controls.locked} onClick={controls.onCancelDelete}>Cancel</button>
+        </div>
       ) : null}
     </li>
   );
@@ -348,21 +366,22 @@ export default function ProjectTasksPage() {
   return (
     <section>
       <ProjectTabs projectId={projectId} />
-      <h1>Tasks</h1>
+      <div className={styles.pageHead}>
+        <h1>Tasks</h1>
+        {ready && ui.mode !== 'create' ? (
+          <button type="button" data-variant="primary" className={styles.primaryBtn} disabled={locked} onClick={() => setUi({ mode: 'create' })}><span aria-hidden="true">+ </span>New task</button>
+        ) : null}
+      </div>
       {!write.online ? <p className={styles.notice} role="status">You're offline. Task changes need a connection.</p> : null}
       {archivedNote}
-      <div role="group" aria-label="Which tasks">
-        <button type="button" aria-pressed={!showClosed} onClick={() => setView({ projectId, closed: false })}>Open</button>{' '}
-        <button type="button" aria-pressed={showClosed} onClick={() => setView({ projectId, closed: true })}>Closed</button>
+      <div role="group" aria-label="Which tasks" className={styles.segmented}>
+        <button type="button" className={!showClosed ? `${styles.segment} ${styles.segmentOn}` : styles.segment} aria-pressed={!showClosed} onClick={() => setView({ projectId, closed: false })}>Open</button>
+        <button type="button" className={showClosed ? `${styles.segment} ${styles.segmentOn}` : styles.segment} aria-pressed={showClosed} onClick={() => setView({ projectId, closed: true })}>Closed</button>
       </div>
       {anyTime ? <p className={styles.meta}>{TIME_NOTE}</p> : null}
 
-      {ready || ui.mode === 'create' ? (
-        ui.mode === 'create' ? (
-          <TaskForm initial={EMPTY_DRAFT} submitLabel="Add task" locked={locked} onSubmit={submitCreate} onCancel={() => setUi({ mode: 'none' })} />
-        ) : (
-          <p><button type="button" disabled={locked} onClick={() => setUi({ mode: 'create' })}>New task</button></p>
-        )
+      {ui.mode === 'create' ? (
+        <TaskForm initial={EMPTY_DRAFT} submitLabel="Add task" locked={locked} onSubmit={submitCreate} onCancel={() => setUi({ mode: 'none' })} />
       ) : null}
 
       <p aria-live="polite" role="status">

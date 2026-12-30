@@ -37,7 +37,20 @@ const deferred = () => {
 const answered = (status: number, data: unknown) =>
   new AxiosError('failed', 'ERR_BAD_REQUEST', undefined, undefined, { status, data, statusText: '', headers: {}, config: {} as never });
 const statusText = () => screen.getAllByRole('status').map((n) => n.textContent).join(' | ');
-const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+// The card actions are behind each card's "…" button, as a person would use them: choosing one opens that menu first.
+const MENU_ITEM = /^(Edit|Close|Reopen|Delete) (.+)$/;
+const openActions = (name: string) => {
+  const match = MENU_ITEM.exec(name);
+  if (!match || screen.queryByRole('button', { name })) return;
+  const trigger = screen.queryByRole('button', { name: `Actions for ${match[2]}` });
+  if (trigger && trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger);
+};
+const click = (name: string | RegExp) => {
+  if (typeof name === 'string') openActions(name);
+  fireEvent.click(screen.getByRole('button', { name }));
+};
+/** A card action as a button, with its menu opened first. */
+const actionButton = (name: string) => { openActions(name); return screen.getByRole('button', { name }) as HTMLButtonElement; };
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const T1 = makeTask({ id: taskId(1), title: 'Write plan' });
 
@@ -155,9 +168,9 @@ describe('an unknown outcome', () => {
     expect((screen.getByRole('button', { name: 'Add task' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.submit(screen.getByRole('form', { name: 'Add task' }));
     expect(svc.taskCreate).toHaveBeenCalledTimes(1);
-    expect((screen.getByRole('button', { name: 'Edit Write plan' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Close Write plan' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Delete Write plan' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(actionButton('Edit Write plan').disabled).toBe(true);
+    expect(actionButton('Close Write plan').disabled).toBe(true);
+    expect(actionButton('Delete Write plan').disabled).toBe(true);
   });
 
   it('an unknown edit, close or delete locks the same way and repeats with its own id', async () => {
@@ -167,7 +180,7 @@ describe('an unknown outcome', () => {
     await screen.findByText('Write plan');
     click('Close Write plan');
     await screen.findByRole('group', { name: 'Unconfirmed change' });
-    expect((screen.getByRole('button', { name: 'Edit Write plan' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(actionButton('Edit Write plan').disabled).toBe(true);
     svc.taskClose.mockResolvedValueOnce({ status: 200, data: { task: makeClosed({ id: T1.id, title: 'Write plan' }) } });
     click('Try again');
     await screen.findByText('Task closed.');
@@ -360,7 +373,7 @@ describe('closing, reopening and deleting', () => {
     expect(screen.getByText(/Only a project owner can bring it back/)).toBeTruthy();
     click('Cancel');
     expect(svc.taskDelete).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Edit Write plan' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Actions for Write plan' })).toBeTruthy();
   });
 
   it('delete then sends the request', async () => {
@@ -377,20 +390,23 @@ describe('closing, reopening and deleting', () => {
     tasks = [makeTask({ id: T1.id, title: 'Write plan', createdBy: UID_B, assignees: [makeAssignee({ userId: UID_A, assignedBy: UID_B }), makeAssignee({ userId: OTHER, assignedBy: UID_B })] })];
     renderPage();
     await screen.findByText('Write plan');
-    expect(await screen.findByRole('button', { name: 'Close Write plan' })).toBeTruthy();
+    await screen.findByRole('button', { name: 'Actions for Write plan' });
+    expect(actionButton('Close Write plan')).toBeTruthy();
   });
 
   it('who is offered Close: not a member who is neither creator nor assignee while others are assigned; an owner always', async () => {
     tasks = [makeTask({ id: T1.id, title: 'Write plan', createdBy: UID_B, assignees: [makeAssignee({ userId: UID_B, assignedBy: UID_B })] })];
     const view = renderPage();
     await screen.findByText('Write plan');
-    expect(screen.queryByRole('button', { name: 'Close Write plan' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Edit Write plan' })).toBeTruthy();
+    await screen.findByRole('button', { name: 'Actions for Write plan' });
+    expect(actionButton('Edit Write plan')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Close Write plan' })).toBeNull(); // the menu is open, so this is a real absence
     view.unmount();
     svc.get.mockResolvedValue(makeProject({ role: 'owner' }));
     renderPage();
     await screen.findByText('Write plan');
-    expect(await screen.findByRole('button', { name: 'Close Write plan' })).toBeTruthy();
+    await screen.findByRole('button', { name: 'Actions for Write plan' });
+    expect(actionButton('Close Write plan')).toBeTruthy();
   });
 });
 
@@ -445,8 +461,8 @@ describe('when writing is not offered', () => {
     act(() => { window.dispatchEvent(new Event('offline')); });
     expect(await screen.findByText(/Task changes need a connection/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'New task' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Close Write plan' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit Write plan' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Actions for Write plan' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Actions for Write plan' })).toBeNull();
   });
 
   it('on a saved copy there are no controls at all', async () => {
@@ -457,8 +473,8 @@ describe('when writing is not offered', () => {
     renderPage();
     await screen.findByText('Write plan');
     expect(screen.queryByRole('button', { name: 'New task' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit Write plan' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Actions for Write plan' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
   });
 
   it('with a saved task list but a fresh project answer there are still no controls', async () => {
@@ -469,7 +485,7 @@ describe('when writing is not offered', () => {
     await settle();
     expect(svc.get).toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'New task' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit Write plan' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Actions for Write plan' })).toBeNull();
   });
 
   it('without a fresh project answer (so no role) there are no controls', async () => {
@@ -478,7 +494,7 @@ describe('when writing is not offered', () => {
     await screen.findByText('Write plan');
     await settle();
     expect(screen.queryByRole('button', { name: 'New task' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit Write plan' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Actions for Write plan' })).toBeNull();
   });
 
   it('on an archived project the tasks can be read but not changed', async () => {
@@ -487,7 +503,7 @@ describe('when writing is not offered', () => {
     await screen.findByText('Write plan');
     expect(await screen.findByText(/This project is archived\. Tasks can be read but not changed/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'New task' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit Write plan' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Actions for Write plan' })).toBeNull();
   });
 });
 
