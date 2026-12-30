@@ -163,3 +163,36 @@ button.chipBtn { padding: var(--space-1) var(--space-2); border: 1px solid var(-
 .iconBtn:hover { background: var(--color-surface-sunken); }
 .actionList { position: absolute; z-index: 5; right: 0; top: calc(100% + var(--space-1)); min-width: 9rem; margin: 0; padding: var(--space-1); list-style: none; background: var(--color-surface); border: 1px solid var(--pr-control-border); border-radius: var(--pr-radius); box-shadow: 0 6px 18px color-mix(in srgb, var(--color-text-primary) 25%, transparent); display: grid; }
 .dangerBtn { padding: var(--space-1) var(--space-3); border: 1px solid var(--color-danger); background: transparent; color: var(--color-danger); font-size: var(--text-sm); }
+
+/* Members page (Issue #84, step 5). Members and pending invitations are hairline-separated rows, not stacked cards: one 1px
+   border around the list, one 1px hairline between rows. Owner actions sit behind the same "..." disclosure as the task cards. */
+.rowList { list-style: none; margin: 0; padding: 0; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--pr-radius); }
+.memberRow, .inviteRow { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); }
+.memberRow + .memberRow, .inviteRow + .inviteRow { border-top: 1px solid var(--color-border); }
+.memberMain { display: flex; align-items: center; gap: var(--space-2); flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.memberMeta { font-size: var(--text-sm); color: var(--color-text-secondary); }
+.roleTag { display: inline-block; padding: 0 var(--space-2); border: 1px solid var(--color-border); border-radius: var(--pr-radius-sm); background: transparent; color: var(--color-text-secondary); font-size: var(--text-xs); font-weight: var(--weight-semibold); text-transform: capitalize; line-height: 1.6; }
+.roleOwner { border-color: var(--pr-control-border); color: var(--color-text-primary); }
+/* Confirmation under a row (remove, transfer, resend): a bordered panel the width of the row; the destructive ones use the danger colour. */
+.confirmPanel { flex: 1 1 100%; display: grid; gap: var(--space-3); padding: var(--space-3) var(--space-4); background: var(--color-surface-sunken); border: 1px solid var(--color-border); border-radius: var(--pr-radius); color: var(--color-text-primary); }
+.confirmPanel p { margin: 0; }
+.confirmDanger { border-color: var(--color-danger); }
+.confirmButtons { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.confirmPanel .field input { width: 100%; box-sizing: border-box; }
+.confirmButtons button:not(.dangerBtn), .inviteForm button { border: 1px solid var(--pr-control-border); background: transparent; color: var(--color-text-primary); }
+/* Invitations: one card holding the invite form and the pending rows. */
+.invitePanel { margin-top: var(--space-5); padding: var(--space-4); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--pr-radius); }
+.panelTitle { margin: 0 0 var(--space-3); font-size: var(--text-lg); }
+.inviteForm { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); margin-bottom: var(--space-3); }
+.inviteForm .field { flex: 1 1 14rem; }
+.inviteForm .field input { width: 100%; box-sizing: border-box; }
+.invitePanel .rowList { background: transparent; border: none; border-top: 1px solid var(--color-border); border-radius: 0; }
+.invitePanel .inviteRow { padding-inline: 0; }
+.inviteRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.inviteRow .memberMain { grid-column: 1; }
+.inviteRow .meta { grid-column: 1; margin: 0; opacity: 1; color: var(--color-text-secondary); font-size: var(--text-sm); }
+.inviteRow .confirmPanel { grid-column: 1 / -1; }
+.rowButtons { display: flex; gap: var(--space-2); grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+@media (max-width: 480px) { .inviteRow { grid-template-columns: 1fr; } .rowButtons { grid-column: 1; grid-row: auto; } }
+.smallBtn { padding: var(--space-1) var(--space-3); border: 1px solid var(--pr-control-border); background: transparent; color: var(--color-text-primary); font-size: var(--text-sm); }
+.smallDanger { border-color: var(--color-danger); color: var(--color-danger); }

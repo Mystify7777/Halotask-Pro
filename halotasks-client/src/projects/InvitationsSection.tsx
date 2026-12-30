@@ -39,8 +39,8 @@ const dateText = (iso: string): string => {
 export default function InvitationsSection(props: Props) {
   const generation = useAuthStore((s) => s.sessionGeneration);
   return (
-    <section className={styles.section} aria-labelledby="invitations-heading">
-      <h2 id="invitations-heading">Invitations</h2>
+    <section className={styles.invitePanel} aria-labelledby="invitations-heading">
+      <h2 id="invitations-heading" className={styles.panelTitle}>Invitations</h2>
       {props.archived ? (
         <p className={styles.notice} role="status">
           This project is archived. <Link to={`/projects/${props.projectId}`}>Unarchive it</Link> to invite people.
@@ -148,7 +148,7 @@ function InvitationsPanel({ projectId, disabled, onBusyChange, onReloadProject, 
         <p className={styles.notice} role="status">Inviting isn't set up on this server.</p>
       ) : (
         <form
-          className={styles.form}
+          className={styles.inviteForm}
           onSubmit={(event) => {
             event.preventDefault();
             if (!locked && address.trim() !== '') send(address);
@@ -167,9 +167,7 @@ function InvitationsPanel({ projectId, disabled, onBusyChange, onReloadProject, 
               onChange={(event) => setAddress(event.target.value)}
             />
           </label>
-          <div>
-            <button type="submit" disabled={locked || address.trim() === ''}>Send invitation</button>
-          </div>
+          <button type="submit" disabled={locked || address.trim() === ''}>Send invitation</button>
         </form>
       )}
 
@@ -177,27 +175,31 @@ function InvitationsPanel({ projectId, disabled, onBusyChange, onReloadProject, 
         rows.length === 0 ? (
           <p className={styles.meta}>No pending invitations.</p>
         ) : (
-          <ul className={styles.list} aria-label="Pending invitations">
+          <ul className={styles.rowList} aria-label="Pending invitations">
             {rows.map((invitation) => {
               const isOpen = resend?.id === invitation.id;
               return (
-                <li key={invitation.id} className={styles.card}>
-                  <strong>{invitation.email}</strong>
-                  {invitation.expired ? <span className={styles.badge}>Expired</span> : null}
+                <li key={invitation.id} className={styles.inviteRow}>
+                  <div className={styles.memberMain}>
+                    <strong>{invitation.email}</strong>
+                    {invitation.expired ? <span className={styles.roleTag}>Expired</span> : null}
+                  </div>
                   <div className={styles.meta}>
                     Sent {dateText(invitation.sentAt)}
                     {invitation.expired ? ` · Expired ${dateText(invitation.expiresAt)}` : ` · Expires ${dateText(invitation.expiresAt)}`}
                   </div>
                   {deliveries[invitation.id] ? <div className={styles.meta}>{DELIVERY_TEXT[deliveries[invitation.id]]}</div> : null}
-                  <div>
-                    <button type="button" disabled={locked} onClick={() => setResend(invitation)}>Resend</button>{' '}
-                    <button type="button" disabled={locked} onClick={() => revoke(invitation)}>Revoke</button>
+                  <div className={styles.rowButtons}>
+                    <button type="button" className={styles.smallBtn} disabled={locked} onClick={() => setResend(invitation)}>Resend</button>
+                    <button type="button" className={`${styles.smallBtn} ${styles.smallDanger}`} disabled={locked} onClick={() => revoke(invitation)}>Revoke</button>
                   </div>
                   {isOpen ? (
-                    <div className={styles.notice} role="group" aria-label="Confirm resend" onKeyDown={(event) => { if (event.key === 'Escape' && !write.busy) setResend(null); }}>
+                    <div className={styles.confirmPanel} role="group" aria-label="Confirm resend" onKeyDown={(event) => { if (event.key === 'Escape' && !write.busy) setResend(null); }}>
                       <p>Send the invitation to {invitation.email} again? The previous link will stop working.</p>
-                      <button type="button" disabled={locked} onClick={() => send(invitation.email)}>Send again</button>{' '}
-                      <button type="button" ref={cancelRef} disabled={write.busy} onClick={() => setResend(null)}>Cancel</button>
+                      <div className={styles.confirmButtons}>
+                        <button type="button" disabled={locked} onClick={() => send(invitation.email)}>Send again</button>
+                        <button type="button" ref={cancelRef} disabled={write.busy} onClick={() => setResend(null)}>Cancel</button>
+                      </div>
                     </div>
                   ) : null}
                 </li>

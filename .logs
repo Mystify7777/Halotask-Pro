@@ -19,6 +19,23 @@
     {
       "date": "2026-12-30",
       "category": "Enhancement",
+      "title": "Projects: Members page as compact rows with a \"...\" menu and an invitations card (Issue #84, step 5)",
+      "description": "The Members page used the old stacked cards with unstyled Remove / Make owner buttons. Members are now hairline-separated rows (name, role tag, join date); an owner's Remove and Make owner sit behind the same \"...\" menu as the task cards, and the confirmations stay inline under the row (danger-coloured for remove and transfer). Invitations are one card with an inline email field and pending rows with Resend / Revoke. Layout and styling only: the write locks, owner-only rules, fresh-answer-only controls and confirmations are unchanged. Tests: 3852 client tests passing (188 files), tsc clean; MemberAdmin and Invitations tests updated for the menu, new row, menu and style-contract tests added. Not run: the live app, real MongoDB suites, screen readers.",
+      "files": [
+        "halotasks-client/src/projects/ProjectMembersPage.tsx",
+        "halotasks-client/src/projects/InvitationsSection.tsx",
+        "halotasks-client/src/projects/projects.module.css",
+        "halotasks-client/src/projects/MemberAdmin.test.tsx",
+        "halotasks-client/src/projects/Invitations.test.tsx",
+        "halotasks-client/src/projects/projectsStyle.test.ts",
+        "docs/context.md"
+      ],
+      "priority": "medium",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-30",
+      "category": "Enhancement",
       "title": "Projects: sharper shapes, a real assignee panel and measured colours (Issue #84, step 4 follow-up)",
       "description": "The first tasks-page pass left oversized rounded shapes (the global 12px radius on every input and button, pill chips and badges) and an assignee \"Manage\" state that stretched a chip into an oval around a select. Every Projects page now uses one small scale set on the shell: 6px for surfaces (cards, panels, popovers, the segmented control) and 4px for controls, badges and chips, with a nested shape smaller than its container by the gap between them; inside the shell inputs, selects, textareas and buttons follow the same scale over the global radius. Separation now uses one device per boundary: whitespace groups the title, description and meta, and a 1px hairline separates a card from its assignee zone and the rows of the Manage panel; cards use 1px borders. With Manage open the assignees become rows in one bordered panel (name, status select, Unassign) with the picker as its last row; closed, they are small rectangular chips with the status in a quieter tone. Selects use a class (miniSelect) instead of a bare element selector and the :has() rule is gone, so the compact look no longer depends on selector specificity against the global input rule. Colours were measured in all six themes with translucent colours composited, and three real problems were fixed: the high-priority badge was primary text on the warning tint (1.3:1 in Dark Mono) and is now the warning colour on its tint (4.8:1 or better); chip and badge text no longer uses tertiary grey on the sunken surface (4.2:1 in Sunrise); and controls are outlined with a new --pr-control-border (55% text colour over the surface, 3.0:1 or better in every theme) because the shared --color-btn-secondary-border and --color-input-border measured only about 1.5-2:1 in Sunrise, Midday, Sunset and Night; danger buttons are outlined in --color-danger (4.5:1 or better). The global inputs outside Projects are not changed. No behaviour changed: the same 119 task-page tests pass unmodified in meaning, with the chip text (\"Ada (Doing)\") unchanged. Tests: new projectsStyle.test.ts (6) guards the radius scale, the control-border and warning colour pairs and the no-tertiary-on-sunken rule by reading the stylesheet; ProjectTasksPage.layout.test.tsx gained panel structure checks. Mutants run outside the repo: a pill radius returning, high priority back to primary text, a faint icon-button outline, a weakened control-border mix and the shell radius override removed were all caught; moving the picker out of the panel class passes because under vitest the panel is only a CSS class (covered by the visual check instead). Client suite 188 files / 3847 tests passed, tsc clean. Checked visually in headless Chrome from the real stylesheets on a static page that copies the markup (Light Mono desktop; Dark Mono at 375px). Not run: the live app, the other three themes visually (their contrast was measured, not looked at), tablet widths, screen readers. Docs: docs/context.md, section Projects shape and colour rules. Applies on top of the step 4 patch.",
       "files": [
@@ -3351,5 +3368,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-30T07:29:26.151Z"
+  "lastUpdated": "2026-12-30T09:43:12.138Z"
 }

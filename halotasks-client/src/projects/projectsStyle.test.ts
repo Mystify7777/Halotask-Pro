@@ -55,3 +55,25 @@ describe('contrast of controls and the high-priority badge', () => {
     for (const selector of ['.chip', '.chipStatus', '.assignPanel', '.priorityBadge']) expect(rule(css, selector)).not.toMatch(/--color-text-tertiary/);
   });
 });
+
+describe('the Members page rows', () => {
+  it('members and invitations are hairline rows: one border round the list, one hairline between rows, no per-row boxes', async () => {
+    const css = await read();
+    expect(rule(css, '.rowList')).toMatch(/border: 1px solid var\(--color-border\)/);
+    expect(css).toMatch(/\.memberRow \+ \.memberRow, \.inviteRow \+ \.inviteRow \{ border-top: 1px solid var\(--color-border\); \}/);
+    expect(rule(css, '.memberRow, .inviteRow')).not.toMatch(/border:/);
+  });
+
+  it('the list does not clip, so the "..." menu can open over the next row', async () => {
+    expect(rule(await read(), '.rowList')).not.toMatch(/overflow/);
+  });
+
+  it('buttons are outlined with the control border (danger ones with the danger colour); role tags are text-secondary on the surface, never tertiary', async () => {
+    const css = await read();
+    expect(rule(css, '.smallBtn')).toMatch(/var\(--pr-control-border\)/);
+    expect(rule(css, '.smallDanger')).toMatch(/var\(--color-danger\)/);
+    expect(rule(css, '.confirmDanger')).toMatch(/border-color: var\(--color-danger\)/);
+    for (const selector of ['.roleTag', '.memberMeta']) expect(rule(css, selector)).not.toMatch(/--color-text-tertiary/);
+    expect(rule(css, '.roleTag')).toMatch(/color: var\(--color-text-secondary\)/);
+  });
+});

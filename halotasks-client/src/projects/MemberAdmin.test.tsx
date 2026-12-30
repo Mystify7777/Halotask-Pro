@@ -64,6 +64,15 @@ const detailPage = async (role: 'owner' | 'member' = 'member', over: Record<stri
   await settle();
 };
 const click = async (target: string | RegExp | HTMLElement) => { await act(async () => { fireEvent.click(typeof target === 'string' || target instanceof RegExp ? screen.getByRole('button', { name: target }) : target); }); await settle(); };
+const openMenu = async (who: string) => { await click(within(rowOf(who)).getByRole('button', { name: `Actions for ${who}` })); };
+const choose = async (who: string, name: string) => { await openMenu(who); await click(within(rowOf(who)).getByRole('button', { name })); };
+const triggers = () => screen.queryAllByRole('button', { name: /^Actions for / }) as HTMLButtonElement[];
+/** Opens every member's "..." menu and says whether every Remove / Make owner inside is disabled (and that there are some). */
+const allOwnerActionsDisabled = async () => {
+  for (const trigger of triggers()) await click(trigger);
+  const items = screen.queryAllByRole('button').filter((b) => /^(Remove|Make owner…)$/.test(b.textContent ?? '')) as HTMLButtonElement[];
+  return items.length > 0 && items.every((b) => b.disabled);
+};
 const queryButton = (name: string | RegExp) => screen.queryByRole('button', { name }) as HTMLButtonElement | null;
 const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement;
 const rowOf = (name: string) => screen.getByText(name).closest('li') as HTMLElement;
@@ -91,10 +100,39 @@ beforeEach(async () => {
 describe('members page: who is offered Remove and Make owner (only on the server\'s own answer, never a saved copy)', () => {
   it('a fresh owner on an active project: both actions for every other member, none on their own row', async () => {
     await membersPage('owner');
+    expect(triggers().map((b) => b.getAttribute('aria-label'))).toEqual(['Actions for Bea', 'Actions for Cy']);
+    await openMenu('Bea');
     expect(within(rowOf('Bea')).getByRole('button', { name: 'Remove' })).toBeTruthy();
     expect(within(rowOf('Bea')).getByRole('button', { name: 'Make owner…' })).toBeTruthy();
+    await openMenu('Cy');
     expect(within(rowOf('Cy')).getByRole('button', { name: 'Remove' })).toBeTruthy();
     expect(within(rowOf('Me')).queryAllByRole('button')).toEqual([]);
+  });
+
+  it('each member is one row with a role tag and the join date; the owner row has no menu and a member row has one', async () => {
+    await membersPage('owner');
+    const rows = within(screen.getByRole('list', { name: 'Members' })).getAllByRole('listitem');
+    expect(rows).toHaveLength(3);
+    expect(within(rowOf('Me')).getByText('owner')).toBeTruthy();
+    expect(within(rowOf('Bea')).getByText('member')).toBeTruthy();
+    expect(within(rowOf('Bea')).getByText(/^Joined /)).toBeTruthy();
+    expect(within(rowOf('Me')).queryByRole('button')).toBeNull();
+  });
+
+  it('the "..." menu starts closed, Escape closes it and returns the focus, and choosing an action closes it', async () => {
+    await membersPage('owner');
+    expect(within(rowOf('Bea')).queryByRole('button', { name: 'Remove' })).toBeNull();
+    await openMenu('Bea');
+    const trigger = within(rowOf('Bea')).getByRole('button', { name: 'Actions for Bea' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => { fireEvent.keyDown(within(rowOf('Bea')).getByRole('button', { name: 'Remove' }), { key: 'Escape' }); });
+    expect(within(rowOf('Bea')).queryByRole('button', { name: 'Remove' })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    await choose('Bea', 'Remove');
+    expect(within(rowOf('Bea')).queryByRole('button', { name: 'Make owner…' })).toBeNull(); // the menu closed
+    expect(within(rowOf('Bea')).getByRole('group', { name: 'Confirm removal' })).toBeTruthy(); // the confirmation opens under that row
+    expect(within(rowOf('Cy')).queryByRole('group')).toBeNull();
+    expect(svc.removeMember).not.toHaveBeenCalled(); // choosing from the menu only asks; nothing is sent
   });
 
   it('a member sees the list and no controls', async () => {
@@ -104,7 +142,10 @@ describe('members page: who is offered Remove and Make owner (only on the server
 
   it('an owner on an archived project sees the actions disabled, with the reason and a way to unarchive', async () => {
     await membersPage('owner', archivedOver);
-    const actions = screen.getAllByRole('button');
+    expect(triggers()).toHaveLength(2); // one menu for Bea and one for Cy
+    await openMenu('Bea');
+    await openMenu('Cy');
+    const actions = screen.getAllByRole('button').filter((b) => /^(Remove|Make owner…)$/.test(b.textContent ?? ''));
     expect(actions).toHaveLength(4); // Remove and Make owner for Bea and for Cy
     for (const action of actions) expect((action as HTMLButtonElement).disabled).toBe(true);
     // Two notices say it (the members one and the invitations one); both link back to the project page, where Unarchive is.
@@ -138,13 +179,13 @@ describe('members page: who is offered Remove and Make owner (only on the server
 describe('remove a member', () => {
   it('asks first, naming the person; Cancel has the focus, sends nothing and Escape closes it', async () => {
     await membersPage('owner');
-    await click(within(rowOf('Bea')).getByRole('button', { name: 'Remove' }));
+    await choose('Bea', 'Remove');
     const group = screen.getByRole('group', { name: 'Confirm removal' });
     expect(group.textContent).toMatch(/Remove Bea from “Apollo”/);
     expect(document.activeElement).toBe(within(group).getByRole('button', { name: 'Cancel' }));
     fireEvent.keyDown(group, { key: 'Escape' });
     expect(screen.queryByRole('group', { name: 'Confirm removal' })).toBeNull();
-    await click(within(rowOf('Bea')).getByRole('button', { name: 'Remove' }));
+    await choose('Bea', 'Remove');
     await click('Cancel');
     expect(svc.removeMember).not.toHaveBeenCalled();
   });
@@ -153,7 +194,7 @@ describe('remove a member', () => {
     await membersPage('owner');
     svc.removeMember.mockResolvedValue({ status: 204, data: '' });
     svc.members.mockResolvedValue([me('owner'), cy]);
-    await click(within(rowOf('Bea')).getByRole('button', { name: 'Remove' }));
+    await choose('Bea', 'Remove');
     await click('Remove Bea');
     expect(svc.removeMember).toHaveBeenCalledTimes(1);
     expect(svc.removeMember).toHaveBeenCalledWith(PID, bea.userId, SESSION_A);
@@ -171,7 +212,7 @@ describe('remove a member', () => {
     await membersPage('owner');
     svc.removeMember.mockRejectedValue(error);
     const before = { get: svc.get.mock.calls.length, members: svc.members.mock.calls.length };
-    await click(within(rowOf('Bea')).getByRole('button', { name: 'Remove' }));
+    await choose('Bea', 'Remove');
     await click('Remove Bea');
     expect(screen.getByText(text)).toBeTruthy();
     expect(screen.queryByText('Bea was removed.')).toBeNull();
@@ -185,7 +226,7 @@ describe('remove a member', () => {
     await membersPage('owner');
     svc.removeMember.mockRejectedValue(projectNotFoundError());
     svc.get.mockRejectedValue(projectNotFoundError());
-    await click(within(rowOf('Bea')).getByRole('button', { name: 'Remove' }));
+    await choose('Bea', 'Remove');
     await click('Remove Bea');
     expect(screen.getByText(/no longer a member of this project/)).toBeTruthy();
   });
@@ -194,7 +235,7 @@ describe('remove a member', () => {
     const lost = (error: unknown = networkError()) => svc.removeMember.mockRejectedValue(error);
     const start = async () => {
       await membersPage('owner');
-      await click(within(rowOf('Bea')).getByRole('button', { name: 'Remove' }));
+      await choose('Bea', 'Remove');
       svc.membersAnswer.mockReset();
     };
 
@@ -227,7 +268,7 @@ describe('remove a member', () => {
       await click('Remove Bea');
       expect(screen.getByText(/doesn't appear to have been made/)).toBeTruthy();
       expect(screen.queryByText('Bea was removed.')).toBeNull();
-      await click(within(rowOf('Bea')).getByRole('button', { name: 'Remove' }));
+      await choose('Bea', 'Remove');
       svc.removeMember.mockResolvedValue({ status: 204, data: '' });
       await click('Remove Bea');
       expect(svc.removeMember).toHaveBeenCalledTimes(2); // only the person's own second try
@@ -239,7 +280,7 @@ describe('remove a member', () => {
       svc.membersAnswer.mockRejectedValue(networkError());
       await click('Remove Bea');
       expect(screen.getByText(/couldn't confirm whether the change was made/)).toBeTruthy();
-      for (const b of screen.getAllByRole('button')) if (/Remove|Make owner/.test(b.textContent ?? '')) expect((b as HTMLButtonElement).disabled).toBe(true);
+      expect(await allOwnerActionsDisabled()).toBe(true);
       expect(svc.removeMember).toHaveBeenCalledTimes(1);
       svc.membersAnswer.mockResolvedValue(inList([me('owner'), cy]));
       await click('Check again');
@@ -267,7 +308,7 @@ describe('remove a member', () => {
 
 describe('transfer ownership', () => {
   const openPanel = async (who = 'Bea') => {
-    await click(within(rowOf(who)).getByRole('button', { name: 'Make owner…' }));
+    await choose(who, 'Make owner…');
     return screen.getByRole('group', { name: 'Confirm ownership transfer' });
   };
   const typeName = (value: string) => fireEvent.change(screen.getByLabelText('Type the project name to confirm'), { target: { value } });
@@ -326,6 +367,7 @@ describe('transfer ownership', () => {
       svc.members.mockReturnValue(new Promise(() => undefined));
       await click('Transfer ownership');
       expect(screen.getByText('Ownership passed to Bea. You are now a member.')).toBeTruthy();
+      expect(triggers()).toEqual([]);
       expect(queryButton(/Remove/)).toBeNull();
       expect(queryButton('Make owner…')).toBeNull();
       expect(screen.queryByRole('group')).toBeNull();
@@ -337,6 +379,7 @@ describe('transfer ownership', () => {
       svc.get.mockResolvedValue(project({ role: 'member' }));
       svc.members.mockResolvedValue([makeMember({ userId: 'a', name: 'Me', role: 'member' }), makeMember({ userId: bea.userId, name: 'Bea', role: 'owner' }), cy]);
       await click('Transfer ownership');
+      expect(triggers()).toEqual([]);
       expect(queryButton(/Remove/)).toBeNull();
       expect(queryButton('Make owner…')).toBeNull();
       const list = (await readProjectCache<Array<{ id: string; role: string }>>('a', projectKeys.list('a')))!.data;
@@ -350,10 +393,10 @@ describe('transfer ownership', () => {
       let release!: (value: unknown) => void;
       svc.get.mockReturnValue(new Promise((resolve) => (release = resolve)));
       await click('Transfer ownership');
-      expect(queryButton('Make owner…')).toBeNull();
+      expect(triggers()).toEqual([]);
       await act(async () => { release(project({ role: 'owner' })); });
       await settle();
-      expect(screen.queryAllByRole('button', { name: 'Make owner…' }).length).toBeGreaterThan(0);
+      expect(triggers().length).toBeGreaterThan(0);
     });
   });
 
@@ -391,6 +434,7 @@ describe('transfer ownership', () => {
       await click('Transfer ownership');
       expect(svc.membersAnswer).toHaveBeenLastCalledWith(PID, SESSION_A);
       expect(screen.getByText('Ownership passed to Bea. You are now a member.')).toBeTruthy();
+      expect(triggers()).toEqual([]);
       expect(queryButton('Make owner…')).toBeNull();
       expect(svc.transferOwnership).toHaveBeenCalledTimes(1);
     });
@@ -405,7 +449,7 @@ describe('transfer ownership', () => {
       expect(screen.getByText(/doesn't show the change yet, but it may still arrive/)).toBeTruthy();
       expect(screen.queryByText(/doesn't appear to have been made/)).toBeNull();
       expect(screen.queryByText(/Ownership passed/)).toBeNull();
-      for (const b of screen.getAllByRole('button')) if (/Remove|Make owner/.test(b.textContent ?? '')) expect((b as HTMLButtonElement).disabled).toBe(true);
+      expect(await allOwnerActionsDisabled()).toBe(true);
       expect(svc.transferOwnership).toHaveBeenCalledTimes(1);
     });
 
@@ -604,7 +648,7 @@ describe('account safety', () => {
     await membersPage('owner');
     let release!: (value: unknown) => void;
     svc.transferOwnership.mockReturnValue(new Promise((resolve) => (release = resolve)));
-    await click(within(rowOf('Bea')).getByRole('button', { name: 'Make owner…' }));
+    await choose('Bea', 'Make owner…');
     fireEvent.change(screen.getByLabelText('Type the project name to confirm'), { target: { value: 'Apollo' } });
     await click('Transfer ownership');
     expect(svc.transferOwnership).toHaveBeenCalledTimes(1);
@@ -622,10 +666,10 @@ describe('account safety', () => {
     expect(screen.queryByText(/Ownership passed/)).toBeNull();
     expect(svc.get.mock.calls.length).toBe(reads.get); // A's answer does not invalidate or re-read anything of B's
     expect(svc.members.mock.calls.length).toBe(reads.members);
-    expect(screen.queryAllByRole('button', { name: 'Make owner…' }).length).toBeGreaterThan(0); // B is still the owner on B's own answer
+    expect(triggers().length).toBeGreaterThan(0); // B is still the owner on B's own answer
 
     svc.removeMember.mockResolvedValue({ status: 204, data: '' });
-    await click(within(rowOf('Cy')).getByRole('button', { name: 'Remove' }));
+    await choose('Cy', 'Remove');
     await click('Remove Cy');
     expect(svc.removeMember).toHaveBeenCalledWith(PID, cy.userId, SESSION_B);
   });
@@ -649,7 +693,7 @@ describe('account safety', () => {
     await membersPage('owner');
     const before = await storageKeys();
     svc.removeMember.mockRejectedValue(FORBIDDEN);
-    await click(within(rowOf('Bea')).getByRole('button', { name: 'Remove' }));
+    await choose('Bea', 'Remove');
     await click('Remove Bea');
     const after = await storageKeys();
     expect(after.filter((key) => !key.startsWith('project:'))).toEqual(before.filter((key) => !key.startsWith('project:')));
@@ -660,7 +704,7 @@ describe('account safety', () => {
 describe('a confirmation belongs to its project', () => {
   it('an open confirmation is not shown for another project', async () => {
     await membersPage('owner');
-    await click(within(rowOf('Bea')).getByRole('button', { name: 'Remove' }));
+    await choose('Bea', 'Remove');
     expect(screen.getByRole('group', { name: 'Confirm removal' })).toBeTruthy();
     const other = 'd'.repeat(24);
     svc.get.mockImplementation(async (id: string) => (id === other ? project({ id: other, role: 'owner', name: 'Other' }) : project({ role: 'owner' })));

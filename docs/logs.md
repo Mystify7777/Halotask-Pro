@@ -1715,6 +1715,12 @@ Client slice of the assignment push notifications (the server slice is P8b). Set
 
 ### December 2026
 
+#### Projects: Members page as compact rows with a "..." menu and an invitations card (Issue #84, step 5)
+
+**2026-12-30 · Enhancement · completed · Priority: medium**
+
+The Members page used the old stacked cards with unstyled Remove / Make owner buttons. Members are now hairline-separated rows (name, role tag, join date); an owner's Remove and Make owner sit behind the same "..." menu as the task cards, and the confirmations stay inline under the row (danger-coloured for remove and transfer). Invitations are one card with an inline email field and pending rows with Resend / Revoke. Layout and styling only: the write locks, owner-only rules, fresh-answer-only controls and confirmations are unchanged. Tests: 3852 client tests passing (188 files), tsc clean; MemberAdmin and Invitations tests updated for the menu, new row, menu and style-contract tests added. Not run: the live app, real MongoDB suites, screen readers.
+
 #### Projects: sharper shapes, a real assignee panel and measured colours (Issue #84, step 4 follow-up)
 
 **2026-12-30 · Enhancement · completed · Priority: medium**

@@ -7,6 +7,7 @@ import { removeOp, transferOp } from './projectMemberOps';
 import { projectService } from './projectService';
 import { projectUrl } from './projectUrls';
 import ProjectTabs from './ProjectTabs';
+import TaskActions from './TaskActions';
 import { CachedNotice, ReadProblem } from './ReadNotice';
 import type { Project, ProjectMemberRow } from './types';
 import { useProjectRead } from './useProjectRead';
@@ -96,31 +97,41 @@ export default function ProjectMembersPage() {
       {owner && !write.online ? <p className={styles.notice} role="status">You're offline. Project changes need a connection.</p> : null}
       {owner && archived ? <p className={styles.notice} role="status">This project is archived. <Link to={`/projects/${projectId}`}>Unarchive it</Link> to remove people or transfer ownership.</p> : null}
       {rows ? (
-        <ul className={styles.list} aria-label="Members">
+        <ul className={styles.rowList} aria-label="Members">
           {rows.map((member) => {
             const mine = member.userId === me;
             const actionable = owner && !mine && member.role === 'member';
             const isOpen = open?.member.userId === member.userId;
+            const who = member.name || 'Member';
+            const choose = (kind: Pending['kind']) => { setTyped(''); setPending({ projectId, value: { kind, member } }); };
             return (
-              <li key={member.userId} className={styles.card}>
-                <strong>{member.name || 'Member'}</strong>
-                <span className={styles.badge}>{member.role}</span>
-                <div className={styles.meta}>Joined {new Date(member.joinedAt).toLocaleDateString()}</div>
+              <li key={member.userId} className={styles.memberRow}>
+                <div className={styles.memberMain}>
+                  <strong>{who}</strong>
+                  <span className={member.role === 'owner' ? `${styles.roleTag} ${styles.roleOwner}` : styles.roleTag}>{member.role}</span>
+                </div>
+                <span className={styles.memberMeta}>Joined {new Date(member.joinedAt).toLocaleDateString()}</span>
                 {actionable ? (
-                  <div>
-                    <button type="button" disabled={locked} onClick={() => { setTyped(''); setPending({ projectId, value: { kind: 'remove', member } }); }}>Remove</button>{' '}
-                    <button type="button" disabled={locked} onClick={() => { setTyped(''); setPending({ projectId, value: { kind: 'transfer', member } }); }}>Make owner…</button>
-                  </div>
+                  <TaskActions
+                    title={who}
+                    locked={locked}
+                    actions={[
+                      { key: 'remove', label: 'Remove', ariaLabel: 'Remove', danger: true, onSelect: () => choose('remove') },
+                      { key: 'transfer', label: 'Make owner…', ariaLabel: 'Make owner…', onSelect: () => choose('transfer') },
+                    ]}
+                  />
                 ) : null}
                 {isOpen && open?.kind === 'remove' ? (
-                  <div className={styles.notice} role="group" aria-label="Confirm removal" onKeyDown={(event) => { if (event.key === 'Escape' && !write.busy) close(); }}>
+                  <div className={`${styles.confirmPanel} ${styles.confirmDanger}`} role="group" aria-label="Confirm removal" onKeyDown={(event) => { if (event.key === 'Escape' && !write.busy) close(); }}>
                     <p>Remove {member.name || 'this member'} from “{shown?.name}”? They lose access at once. An owner can invite them again.</p>
-                    <button type="button" disabled={locked} onClick={() => remove(member)}>Remove {member.name || 'member'}</button>{' '}
-                    <button type="button" ref={cancelRef} disabled={write.busy} onClick={close}>Cancel</button>
+                    <div className={styles.confirmButtons}>
+                      <button type="button" className={styles.dangerBtn} disabled={locked} onClick={() => remove(member)}>Remove {member.name || 'member'}</button>
+                      <button type="button" ref={cancelRef} disabled={write.busy} onClick={close}>Cancel</button>
+                    </div>
                   </div>
                 ) : null}
                 {isOpen && open?.kind === 'transfer' && shown ? (
-                  <div className={styles.notice} role="group" aria-label="Confirm ownership transfer" onKeyDown={(event) => { if (event.key === 'Escape' && !write.busy) close(); }}>
+                  <div className={`${styles.confirmPanel} ${styles.confirmDanger}`} role="group" aria-label="Confirm ownership transfer" onKeyDown={(event) => { if (event.key === 'Escape' && !write.busy) close(); }}>
                     <p>
                       Make {member.name || 'this member'} the owner of “{shown.name}”? You will become a member, and only {member.name || 'they'} can give ownership back.
                     </p>
@@ -128,8 +139,10 @@ export default function ProjectMembersPage() {
                       <span>Type the project name to confirm</span>
                       <input value={typed} disabled={write.busy} autoComplete="off" onChange={(event) => setTyped(event.target.value)} />
                     </label>
-                    <button type="button" disabled={locked || !typedMatches} onClick={() => transfer(member)}>Transfer ownership</button>{' '}
-                    <button type="button" ref={cancelRef} disabled={write.busy} onClick={close}>Cancel</button>
+                    <div className={styles.confirmButtons}>
+                      <button type="button" className={styles.dangerBtn} disabled={locked || !typedMatches} onClick={() => transfer(member)}>Transfer ownership</button>
+                      <button type="button" ref={cancelRef} disabled={write.busy} onClick={close}>Cancel</button>
+                    </div>
                   </div>
                 ) : null}
               </li>

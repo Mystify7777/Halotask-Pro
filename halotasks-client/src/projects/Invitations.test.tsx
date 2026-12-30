@@ -547,6 +547,7 @@ describe('the section and the members page share one write at a time', () => {
     await type('ada@x.test');
     await click('Send invitation');
     const row = screen.getByText('Bea').closest('li') as HTMLElement;
+    await click(within(row).getByRole('button', { name: 'Actions for Bea' }));
     expect((within(row).getByRole('button', { name: 'Remove' }) as HTMLButtonElement).disabled).toBe(true);
     expect((within(row).getByRole('button', { name: 'Make owner…' }) as HTMLButtonElement).disabled).toBe(true);
     svc.invitationsAnswer.mockResolvedValue(listOf([inv()]));
@@ -560,6 +561,7 @@ describe('the section and the members page share one write at a time', () => {
     const gate = deferred<{ status: number; data: string }>();
     svc.removeMember.mockReturnValue(gate.promise);
     const row = screen.getByText('Bea').closest('li') as HTMLElement;
+    await click(within(row).getByRole('button', { name: 'Actions for Bea' }));
     await click(within(row).getByRole('button', { name: 'Remove' }));
     await click('Remove Bea');
     for (const control of invitationButtons()) expect((control as HTMLButtonElement).disabled).toBe(true);
@@ -575,6 +577,7 @@ describe('an ownership transfer takes the section away until a fresh read says o
     const gate = deferred<ReturnType<typeof makeProject>>();
     svc.get.mockReturnValue(gate.promise); // the fresh read that would confirm the role has not come back yet
     const row = screen.getByText('Bea').closest('li') as HTMLElement;
+    await click(within(row).getByRole('button', { name: 'Actions for Bea' }));
     await click(within(row).getByRole('button', { name: 'Make owner…' }));
     await act(async () => { fireEvent.change(screen.getByLabelText('Type the project name to confirm'), { target: { value: 'Apollo' } }); });
     await click('Transfer ownership');
