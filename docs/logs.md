@@ -1715,6 +1715,12 @@ Client slice of the assignment push notifications (the server slice is P8b). Set
 
 ### December 2026
 
+#### Projects: Activity page in the shared activity card (Issue #84, step 6)
+
+**2026-12-30 · Enhancement · completed · Priority: low**
+
+The full activity feed now sits in the same card as the Overview's recent activity, with a hairline and an outlined control for "Show older activity" and a muted empty state. Styling only: the feed is still read only, online only and never saved. Tests: 3853 client tests passing (188 files), tsc clean; a style-contract test added. Not run: the live app, other themes, narrow widths, screen readers.
+
 #### Projects: Members page as compact rows with a "..." menu and an invitations card (Issue #84, step 5)
 
 **2026-12-30 · Enhancement · completed · Priority: medium**

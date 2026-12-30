@@ -77,3 +77,13 @@ describe('the Members page rows', () => {
     expect(rule(css, '.roleTag')).toMatch(/color: var\(--color-text-secondary\)/);
   });
 });
+
+describe('the Activity page', () => {
+  it('older-activity row: one hairline, an outlined control, muted empty state (never tertiary on the card)', async () => {
+    const css = await read();
+    expect(rule(css, '.feedMore')).toMatch(/border-top: 1px solid var\(--color-border\)/);
+    expect(css).toMatch(/\.feedMore button \{[^}]*var\(--pr-control-border\)/);
+    expect(rule(css, '.feedEmpty')).toMatch(/--color-text-secondary/);
+    expect(rule(css, '.activityCard')).toMatch(/border: 1px solid var\(--color-border\)/);
+  });
+});

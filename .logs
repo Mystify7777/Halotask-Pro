@@ -19,6 +19,21 @@
     {
       "date": "2026-12-30",
       "category": "Enhancement",
+      "title": "Projects: Activity page in the shared activity card (Issue #84, step 6)",
+      "description": "The full activity feed now sits in the same card as the Overview's recent activity, with a hairline and an outlined control for \"Show older activity\" and a muted empty state. Styling only: the feed is still read only, online only and never saved. Tests: 3853 client tests passing (188 files), tsc clean; a style-contract test added. Not run: the live app, other themes, narrow widths, screen readers.",
+      "files": [
+        "halotasks-client/src/projects/ProjectActivityPage.tsx",
+        "halotasks-client/src/projects/ActivityFeed.tsx",
+        "halotasks-client/src/projects/projects.module.css",
+        "halotasks-client/src/projects/projectsStyle.test.ts",
+        "docs/context.md"
+      ],
+      "priority": "low",
+      "status": "completed"
+    },
+    {
+      "date": "2026-12-30",
+      "category": "Enhancement",
       "title": "Projects: Members page as compact rows with a \"...\" menu and an invitations card (Issue #84, step 5)",
       "description": "The Members page used the old stacked cards with unstyled Remove / Make owner buttons. Members are now hairline-separated rows (name, role tag, join date); an owner's Remove and Make owner sit behind the same \"...\" menu as the task cards, and the confirmations stay inline under the row (danger-coloured for remove and transfer). Invitations are one card with an inline email field and pending rows with Resend / Revoke. Layout and styling only: the write locks, owner-only rules, fresh-answer-only controls and confirmations are unchanged. Tests: 3852 client tests passing (188 files), tsc clean; MemberAdmin and Invitations tests updated for the menu, new row, menu and style-contract tests added. Not run: the live app, real MongoDB suites, screen readers.",
       "files": [
@@ -3368,5 +3383,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-30T09:43:12.138Z"
+  "lastUpdated": "2026-12-30T18:43:55.456Z"
 }

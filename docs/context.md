@@ -2201,6 +2201,10 @@ Applies to every page inside the Projects shell (`projects.module.css`, guarded 
 
 Layout and styling only; no safety logic changed. Members are one hairline-separated row each (name, role tag, join date), not stacked cards. For an owner, a member's Remove and Make owner… sit behind the same "…" disclosure as the task cards (`TaskActions`, labelled "Actions for <name>"); the menu items keep their old accessible names and are disabled by the same `locked` rule. The confirmations (remove, transfer ownership with the typed project name, resend) stay inline under their row, with focus on Cancel and Escape closing them; the destructive ones use a danger-coloured border and a danger button. Invitations are one card: an inline email field and Send invitation, then pending invitations as rows with Resend and Revoke (and an Expired tag). The rows use the Projects shape and colour rules (`--pr-radius`, `--pr-control-border`, secondary text on the surface). Tests that look for owner controls now open the menu first, and "no owner controls" checks assert the "Actions for" triggers are absent, since a closed menu hides the items anyway.
 
+## Projects Activity Page (Issue #84, step 6)
+
+Layout and styling only; the read side is unchanged (online only, never saved, no writes). The full feed now sits in the same `activityCard` as the Overview's recent activity, so the two views match. "Show older activity" gets a hairline above it and an outlined control button, and the empty state is a muted secondary-text line.
+
 ## Invitation Acceptance, Client (Team/Projects P4b)
 
 The page the invitation e-mail opens. Client only; the P3 API is unchanged (`POST /api/invitations/accept`, token in the body). Not in P4b: a project preview (the server has none, D11), invite/resend/revoke/remove/leave/transfer or other administration (P4c), project tasks.

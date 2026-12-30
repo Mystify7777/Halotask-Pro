@@ -38,12 +38,12 @@ export default function ActivityFeed({ projectId, limit, recent = false }: { pro
       </div>
     );
   }
-  if (state.entries.length === 0) return <p>No activity yet.</p>;
+  if (state.entries.length === 0) return <p className={styles.feedEmpty}>No activity yet.</p>;
   return (
     <>
       <Entries entries={state.entries} label={label} />
       {!recent && state.nextCursor !== null ? (
-        <p>
+        <p className={styles.feedMore}>
           {state.moreFailed ? <span role="status">Couldn't load older activity. </span> : null}
           <button type="button" disabled={state.loadingMore} onClick={more}>{state.loadingMore ? 'Loading…' : 'Show older activity'}</button>
         </p>
