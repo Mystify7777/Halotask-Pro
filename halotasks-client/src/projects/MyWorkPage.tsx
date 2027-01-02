@@ -4,6 +4,7 @@ import { formatDayKey, dueDayKey } from '../utils/deadline';
 import { bucketWork, todayKey } from './myWorkBuckets';
 import { type WorkItem } from './myWorkReads';
 import { useMyWork } from './useMyWork';
+import LoadingLine from './LoadingLine';
 import styles from './projects.module.css';
 
 /** How often the page checks whether the day has turned (a task due today moves to Overdue when it does, and not before). */
@@ -71,7 +72,7 @@ export default function MyWorkPage() {
       {!online ? (
         <p className={styles.notice} role="status">My Work needs a connection. It isn't saved on this device.</p>
       ) : state.kind === 'idle' || state.kind === 'loading' ? (
-        <p role="status">Loading…</p>
+        <LoadingLine />
       ) : state.kind === 'unavailable' ? (
         <p role="status">Projects aren't available on this server.</p>
       ) : state.kind === 'error' ? (

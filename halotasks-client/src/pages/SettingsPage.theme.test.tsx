@@ -19,7 +19,7 @@ vi.mock('../offline/cache', () => ({
 }));
 
 import { useAuthStore } from '../store/authStore';
-import { STORAGE_KEY_MODE, STORAGE_KEY_TIME_BASED } from '../theme';
+import { STORAGE_KEY_MODE, STORAGE_KEY_PALETTE, STORAGE_KEY_TIME_BASED } from '../theme';
 import SettingsPage from './SettingsPage';
 
 let osDark = false;
@@ -184,5 +184,66 @@ describe('account and session startup', () => {
     expect(timeBased().checked).toBe(true);
     expect(radio('Dark Monochrome').checked).toBe(true);
     expect(applied()).toBe('midday');
+  });
+
+  describe('picking a palette by hand while Time-based is on', () => {
+    const palette = (name: string) => screen.getByRole('radio', { name: new RegExp(`^${name}`) }) as HTMLInputElement;
+
+    it('offers Automatic and the four palettes only while Time-based is on, Automatic selected', async () => {
+      const user = userEvent.setup();
+      render(<SettingsPage />);
+      expect(screen.queryByRole('group', { name: 'Palette' })).toBeNull();
+      await user.click(timeBased());
+      const group = screen.getByRole('group', { name: 'Palette' });
+      expect(within(group).getAllByRole('radio').map((r) => r.closest('label')?.querySelector('.theme-card-label')?.textContent)).toEqual(['Automatic', 'Sunrise', 'Midday', 'Sunset', 'Night']);
+      expect(palette('Automatic').checked).toBe(true);
+    });
+
+    it('a picked palette applies at once, is saved, and stays while the clock moves on', async () => {
+      const user = userEvent.setup();
+      render(<SettingsPage />);
+      await user.click(timeBased());
+      await user.click(palette('Night'));
+      expect(applied()).toBe('night');
+      expect(localStorage.getItem(STORAGE_KEY_PALETTE)).toBe('night');
+      expect(screen.getByRole('status')).toHaveTextContent('using Night because you picked it');
+      await act(async () => { vi.setSystemTime(new Date(2026, 11, 20, 17, 0, 0)); document.dispatchEvent(new Event('visibilitychange')); });
+      expect(applied()).toBe('night');
+    });
+
+    it('Automatic goes back to the clock and forgets the pick', async () => {
+      const user = userEvent.setup();
+      render(<SettingsPage />);
+      await user.click(timeBased());
+      await user.click(palette('Sunrise'));
+      await user.click(palette('Automatic'));
+      expect(applied()).toBe('midday');
+      expect(localStorage.getItem(STORAGE_KEY_PALETTE)).toBeNull();
+    });
+
+    it('turning Time-based off and on again starts on Automatic, not on the old pick', async () => {
+      const user = userEvent.setup();
+      render(<SettingsPage />);
+      await user.click(timeBased());
+      await user.click(palette('Night'));
+      await user.click(timeBased());
+      expect(applied()).toBe('light-mono');
+      expect(localStorage.getItem(STORAGE_KEY_PALETTE)).toBeNull();
+      await user.click(timeBased());
+      expect(applied()).toBe('midday');
+      expect(palette('Automatic').checked).toBe(true);
+    });
+
+    it('a pick saved on the device is applied on load, and switching modes does not disturb it', async () => {
+      localStorage.setItem(STORAGE_KEY_MODE, 'system');
+      localStorage.setItem(STORAGE_KEY_TIME_BASED, 'true');
+      localStorage.setItem(STORAGE_KEY_PALETTE, 'sunset');
+      const user = userEvent.setup();
+      render(<SettingsPage />);
+      expect(applied()).toBe('sunset');
+      expect(palette('Sunset').checked).toBe(true);
+      await user.click(radio('Dark Monochrome'));
+      expect(applied()).toBe('sunset');
+    });
   });
 });

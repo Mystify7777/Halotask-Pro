@@ -1715,6 +1715,18 @@ Client slice of the assignment push notifications (the server slice is P8b). Set
 
 ### December 2026
 
+#### Time-based theme: pick a palette by hand, kept until Automatic
+
+**2027-01-02 · Enhancement · completed · Priority: medium**
+
+With Time-based on, Settings > Appearance now shows Palette: Automatic (follow the clock) and Sunrise, Midday, Sunset and Night. A hand-picked palette is applied at once and saved on the device; it stays while the clock moves on, and is cleared by choosing Automatic or by switching Time-based off or on again (so turning Time-based on always starts on Automatic). It is never applied while Time-based is off, and the first-paint script in index.html reads it, so there is no flash. Tests: full client suite 3867 passing (190 files, with the Projects loading-spinner patch also applied), tsc clean; new tests for the model, the hook (including storage sync between tabs), the Settings controls and the startup script. Not run: the live app or a visual check of the new Palette cards.
+
+#### Projects: a small spinner replaces the bare "Loading..." line
+
+**2027-01-02 · Enhancement · completed · Priority: low**
+
+Switching between the Projects tabs showed plain "Loading..." text while the page asked the server again. All Projects loading states (project reads, My Work, Activity, closed tasks) now use one LoadingLine: a small spinner and the same word. It fades in after 0.2s so a fast answer shows nothing, and the spinner stands still for people who prefer reduced motion. The loading itself is unchanged: each tab still asks the server, and a saved copy is still shown only when the server cannot answer. Tests: 1250 Projects tests passing (53 files), tsc clean; the full suite was not rerun because only Projects files changed. Not run: the live app or a visual check.
+
 #### Header Projects button matches the theme; Projects list date test no longer depends on the year
 
 **2027-01-02 · Fix · completed · Priority: low**

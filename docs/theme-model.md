@@ -9,14 +9,18 @@ Code: `halotasks-client/src/theme.ts`, `halotasks-client/index.html` (pre-paint 
 | Mode | `system`, `light`, `dark` | `system` | Settings > Appearance > Theme |
 | Time-based | on / off | off | Settings > Appearance > Time-based theme |
 
+A third, optional value exists only while Time-based is on: a **palette picked by hand** (Settings > Appearance > Palette). `null` means Automatic.
+
 Mode picks the monochrome look (`light-mono` or `dark-mono`); System follows the device (`prefers-color-scheme`).
 Time-based, when on, uses the four coloured palettes by local hour.
 
 ## Precedence (first match wins)
 
 1. Session-only preview (Home page palette dots). Never saved; cleared when leaving the page.
-2. Time-based on: sunrise 05-10, midday 10-16, sunset 16-21, night 21-05.
+2. Time-based on: the palette picked by hand if there is one, else by the clock: sunrise 05-10, midday 10-16, sunset 16-21, night 21-05.
 3. Mode: `light` gives `light-mono`, `dark` gives `dark-mono`, `system` gives whichever the device reports.
+
+A hand-picked palette stays (across reloads, on this device) until the person chooses Automatic, or switches Time-based off, or switches it on again: both switches clear it, so turning Time-based on always starts on Automatic. It is ignored and never applied while Time-based is off.
 
 While Time-based is on, the saved mode is kept but has no effect. Turning Time-based off brings it back.
 
@@ -32,6 +36,7 @@ Without JavaScript the page falls back to `light-mono`.
 | --- | --- |
 | `halotasks:theme_mode` | `system`, `light` or `dark` |
 | `halotasks:theme_time_based` | `'true'` or `'false'` |
+| `halotasks:theme_palette` | `sunrise`, `midday`, `sunset` or `night`; absent means Automatic. Read only while Time-based is on, removed by Automatic and by every Time-based switch |
 | `halotasks:theme_override` | legacy, read only for migration |
 | `halotasks:theme_adaptive` | legacy, read only for migration |
 

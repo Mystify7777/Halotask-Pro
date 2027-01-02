@@ -213,3 +213,10 @@ button.chipBtn { padding: var(--space-1) var(--space-2); border: 1px solid var(-
 .workMeta { font-size: var(--text-sm); color: var(--color-text-secondary); }
 .workOverdue { color: var(--color-danger); }
 .workIntro { margin: 0; font-size: var(--text-sm); color: var(--color-text-secondary); }
+
+/* Loading state: a small spinner and the word, shown only if the answer takes longer than a moment. */
+.loading { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-4) 0; color: var(--color-text-secondary); opacity: 0; animation: prLoadingIn 0.15s ease-out 0.2s forwards; }
+.spinner { width: 1em; height: 1em; box-sizing: border-box; border: 2px solid var(--color-border); border-top-color: var(--pr-control-border); border-radius: 50%; animation: prSpin 0.8s linear infinite; }
+@keyframes prSpin { to { transform: rotate(360deg); } }
+@keyframes prLoadingIn { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }

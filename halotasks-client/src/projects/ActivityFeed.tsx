@@ -2,6 +2,7 @@ import { activityText } from './activityText';
 import { formatActivityTime } from './projectDates';
 import type { ActivityEntry } from './types';
 import { useProjectActivity } from './useProjectActivity';
+import LoadingLine from './LoadingLine';
 import styles from './projects.module.css';
 
 function Entries({ entries, label }: { entries: ActivityEntry[]; label: string }) {
@@ -27,7 +28,7 @@ export default function ActivityFeed({ projectId, limit, recent = false }: { pro
   const { state, more, retry, online } = useProjectActivity(projectId, limit);
   const label = recent ? 'Recent activity' : 'Activity';
   if (!online) return <p className={styles.notice} role="status">Activity needs a connection. It isn't saved on this device.</p>;
-  if (state.kind === 'idle' || state.kind === 'loading') return <p role="status">Loading…</p>;
+  if (state.kind === 'idle' || state.kind === 'loading') return <LoadingLine />;
   if (state.kind === 'not-found') return <p role="status">This project doesn't exist, or you're not a member of it.</p>;
   if (state.kind === 'unavailable') return <p role="status">Projects aren't available on this server.</p>;
   if (state.kind === 'error') {

@@ -6,6 +6,7 @@ import {
   readStoredThemePreference,
   resolveTheme,
   STORAGE_KEY_MODE,
+  STORAGE_KEY_PALETTE,
   STORAGE_KEY_TIME_BASED,
   THEMES,
   type ThemeMode,
@@ -64,59 +65,76 @@ describe('time-of-day palettes', () => {
 
 describe('readStoredThemePreference', () => {
   it('a new user (nothing saved) gets System with Time-based OFF', () => {
-    expect(readStoredThemePreference(store({}))).toEqual({ mode: 'system', timeBased: false });
+    expect(readStoredThemePreference(store({}))).toEqual({ mode: 'system', timeBased: false, palette: null });
   });
 
   it('saved choices are returned as saved', () => {
-    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'dark', [STORAGE_KEY_TIME_BASED]: 'true' }))).toEqual({ mode: 'dark', timeBased: true });
-    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'light', [STORAGE_KEY_TIME_BASED]: 'false' }))).toEqual({ mode: 'light', timeBased: false });
+    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'dark', [STORAGE_KEY_TIME_BASED]: 'true' }))).toEqual({ mode: 'dark', timeBased: true, palette: null });
+    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'light', [STORAGE_KEY_TIME_BASED]: 'false' }))).toEqual({ mode: 'light', timeBased: false, palette: null });
   });
 
   it('an unknown or half-saved value falls back safely', () => {
-    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'purple' }))).toEqual({ mode: 'system', timeBased: false });
-    expect(readStoredThemePreference(store({ [STORAGE_KEY_TIME_BASED]: 'true' }))).toEqual({ mode: 'system', timeBased: true });
-    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'dark' }))).toEqual({ mode: 'dark', timeBased: false });
+    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'purple' }))).toEqual({ mode: 'system', timeBased: false, palette: null });
+    expect(readStoredThemePreference(store({ [STORAGE_KEY_TIME_BASED]: 'true' }))).toEqual({ mode: 'system', timeBased: true, palette: null });
+    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'dark' }))).toEqual({ mode: 'dark', timeBased: false, palette: null });
   });
 
   describe('returning users (legacy keys, no new keys)', () => {
     it.each([
-      ['night', { mode: 'dark', timeBased: false }],
-      ['sunrise', { mode: 'light', timeBased: false }],
-      ['midday', { mode: 'light', timeBased: false }],
-      ['sunset', { mode: 'light', timeBased: false }],
+      ['night', { mode: 'dark', timeBased: false, palette: null }],
+      ['sunrise', { mode: 'light', timeBased: false, palette: null }],
+      ['midday', { mode: 'light', timeBased: false, palette: null }],
+      ['sunset', { mode: 'light', timeBased: false, palette: null }],
     ])('pinned %s -> %j', (pinned, expected) => {
       expect(readStoredThemePreference(store({ [LEGACY_KEY_OVERRIDE]: pinned }))).toEqual(expected);
     });
 
     it('a pin wins over an explicit adaptive=true, as it always did', () => {
-      expect(readStoredThemePreference(store({ [LEGACY_KEY_OVERRIDE]: 'night', [LEGACY_KEY_ADAPTIVE]: 'true' }))).toEqual({ mode: 'dark', timeBased: false });
+      expect(readStoredThemePreference(store({ [LEGACY_KEY_OVERRIDE]: 'night', [LEGACY_KEY_ADAPTIVE]: 'true' }))).toEqual({ mode: 'dark', timeBased: false, palette: null });
     });
 
     it('never touched Settings (no keys) -> System, not silently time-based', () => {
-      expect(readStoredThemePreference(store({}))).toEqual({ mode: 'system', timeBased: false });
+      expect(readStoredThemePreference(store({}))).toEqual({ mode: 'system', timeBased: false, palette: null });
     });
 
     it('explicit adaptive=true (they switched it on themselves) -> Time-based stays on', () => {
-      expect(readStoredThemePreference(store({ [LEGACY_KEY_ADAPTIVE]: 'true' }))).toEqual({ mode: 'system', timeBased: true });
+      expect(readStoredThemePreference(store({ [LEGACY_KEY_ADAPTIVE]: 'true' }))).toEqual({ mode: 'system', timeBased: true, palette: null });
     });
 
     it('adaptive=false without a pin -> System, Time-based off', () => {
-      expect(readStoredThemePreference(store({ [LEGACY_KEY_ADAPTIVE]: 'false' }))).toEqual({ mode: 'system', timeBased: false });
+      expect(readStoredThemePreference(store({ [LEGACY_KEY_ADAPTIVE]: 'false' }))).toEqual({ mode: 'system', timeBased: false, palette: null });
     });
 
     it('an unknown pinned value is ignored', () => {
-      expect(readStoredThemePreference(store({ [LEGACY_KEY_OVERRIDE]: 'day' }))).toEqual({ mode: 'system', timeBased: false });
+      expect(readStoredThemePreference(store({ [LEGACY_KEY_OVERRIDE]: 'day' }))).toEqual({ mode: 'system', timeBased: false, palette: null });
     });
 
     it('new keys take priority over legacy ones', () => {
       expect(
         readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'light', [STORAGE_KEY_TIME_BASED]: 'false', [LEGACY_KEY_OVERRIDE]: 'night' })),
-      ).toEqual({ mode: 'light', timeBased: false });
+      ).toEqual({ mode: 'light', timeBased: false, palette: null });
     });
   });
 
   it('survives storage that throws', () => {
     const broken = { getItem: () => { throw new Error('denied'); } };
-    expect(readStoredThemePreference(broken)).toEqual({ mode: 'system', timeBased: false });
+    expect(readStoredThemePreference(broken)).toEqual({ mode: 'system', timeBased: false, palette: null });
+  });
+});
+
+describe('a palette picked by hand (Time-based only)', () => {
+  it('beats the clock while Time-based is on, and never applies while it is off', () => {
+    expect(resolveTheme({ mode: 'system', timeBased: true, systemDark: false, hour: 12, palette: 'night' })).toBe('night');
+    expect(resolveTheme({ mode: 'system', timeBased: true, systemDark: false, hour: 12, palette: null })).toBe('midday');
+    expect(resolveTheme({ mode: 'dark', timeBased: false, systemDark: false, hour: 12, palette: 'night' })).toBe('dark-mono');
+  });
+
+  const store = (values: Record<string, string>) => ({ getItem: (key: string) => values[key] ?? null });
+
+  it('is read only with Time-based on and only if it names a real palette', () => {
+    const on = { [STORAGE_KEY_MODE]: 'system', [STORAGE_KEY_TIME_BASED]: 'true' };
+    expect(readStoredThemePreference(store({ ...on, [STORAGE_KEY_PALETTE]: 'sunset' })).palette).toBe('sunset');
+    expect(readStoredThemePreference(store({ ...on, [STORAGE_KEY_PALETTE]: 'purple' })).palette).toBeNull();
+    expect(readStoredThemePreference(store({ [STORAGE_KEY_MODE]: 'system', [STORAGE_KEY_TIME_BASED]: 'false', [STORAGE_KEY_PALETTE]: 'sunset' })).palette).toBeNull();
   });
 });

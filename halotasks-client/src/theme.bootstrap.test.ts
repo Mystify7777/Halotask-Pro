@@ -6,6 +6,7 @@ import {
   readStoredThemePreference,
   resolveTheme,
   STORAGE_KEY_MODE,
+  STORAGE_KEY_PALETTE,
   STORAGE_KEY_TIME_BASED,
 } from './theme';
 
@@ -36,6 +37,10 @@ const savedStates: Record<string, string>[] = [
   { [STORAGE_KEY_MODE]: 'dark', [STORAGE_KEY_TIME_BASED]: 'false' },
   { [STORAGE_KEY_MODE]: 'system', [STORAGE_KEY_TIME_BASED]: 'true' },
   { [STORAGE_KEY_MODE]: 'dark', [STORAGE_KEY_TIME_BASED]: 'true' },
+  { [STORAGE_KEY_MODE]: 'system', [STORAGE_KEY_TIME_BASED]: 'true', [STORAGE_KEY_PALETTE]: 'night' },
+  { [STORAGE_KEY_MODE]: 'dark', [STORAGE_KEY_TIME_BASED]: 'true', [STORAGE_KEY_PALETTE]: 'sunrise' },
+  { [STORAGE_KEY_MODE]: 'system', [STORAGE_KEY_TIME_BASED]: 'true', [STORAGE_KEY_PALETTE]: 'purple' },
+  { [STORAGE_KEY_MODE]: 'light', [STORAGE_KEY_TIME_BASED]: 'false', [STORAGE_KEY_PALETTE]: 'night' },
   { [STORAGE_KEY_MODE]: 'bogus' },
   { [STORAGE_KEY_TIME_BASED]: 'true' },
   { [LEGACY_KEY_OVERRIDE]: 'night' },

@@ -1,4 +1,5 @@
 import type { ReadState } from './useProjectRead';
+import LoadingLine from './LoadingLine';
 import styles from './projects.module.css';
 
 const when = (iso: string): string => {
@@ -18,7 +19,7 @@ export function CachedNotice({ state }: { state: ReadState<unknown> }) {
 
 /** What replaces the page when there is nothing to show. */
 export function ReadProblem({ state, what, onRetry }: { state: ReadState<unknown>; what: string; onRetry: () => void }) {
-  if (state.kind === 'loading') return <p role="status">Loading…</p>;
+  if (state.kind === 'loading') return <LoadingLine />;
   if (state.kind === 'unavailable') return <p role="status">Projects aren't available on this server.</p>;
   if (state.kind === 'not-found') return <p role="status">This project doesn't exist, or you're not a member of it.</p>;
   if (state.kind === 'error') {

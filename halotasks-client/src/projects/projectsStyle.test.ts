@@ -98,3 +98,13 @@ describe('the My Work page', () => {
     for (const selector of ['.workMeta', '.workIntro']) expect(rule(css, selector)).not.toMatch(/--color-text-tertiary/);
   });
 });
+
+describe('the loading state', () => {
+  it('fades in after a delay (no flash on fast answers), spins with a round border only, and stands still for reduced motion', async () => {
+    const css = await read();
+    expect(rule(css, '.loading')).toMatch(/opacity: 0/);
+    expect(rule(css, '.loading')).toMatch(/animation: prLoadingIn [^;]*0\.2s forwards/);
+    expect(rule(css, '.spinner')).toMatch(/border-radius: 50%/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{ \.spinner \{ animation: none; \} \}/);
+  });
+});

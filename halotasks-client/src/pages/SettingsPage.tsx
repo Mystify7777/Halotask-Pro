@@ -14,7 +14,7 @@ const MODE_OPTIONS: readonly { mode: ThemeMode; label: string; detail: string; d
 ];
 
 export default function SettingsPage() {
-  const { theme, mode, timeBased, systemDark, setMode, setTimeBased, themes } = useTheme();
+  const { theme, mode, timeBased, palette, systemDark, setMode, setTimeBased, setPalette, themes } = useTheme();
   const user = useAuthStore((s) => s.user);
   // Passive read: AppLayout asks the server once per session; this page never starts that request itself.
   const generation = useAuthStore((s) => s.sessionGeneration);
@@ -70,8 +70,8 @@ export default function SettingsPage() {
               Time-based theme
             </label>
             <span id="time-based-theme-desc" className="setting-desc">
-              Off by default. When on, HaloTask uses its Sunrise, Midday, Sunset and Night colours by your local time and
-              ignores the choice above until you turn it off.
+              Off by default. When on, HaloTask uses its Sunrise, Midday, Sunset and Night colours by your local time, and you
+              can pick one by hand. It ignores the choice above until you turn it off.
             </span>
           </div>
           <label className="toggle-switch">
@@ -88,18 +88,53 @@ export default function SettingsPage() {
           </label>
         </div>
 
-        <ul className="theme-time-legend" aria-label="Time-based theme schedule">
-          {themes.map((themeConfig) => (
+        {timeBased ? (
+          <fieldset className="theme-mode-fieldset">
+            <legend className="setting-label">Palette</legend>
+            <span id="theme-palette-desc" className="setting-desc">
+              Automatic follows the time of day. Pick a palette to keep it until you choose Automatic or switch Time-based off and on again.
+            </span>
+            <div className="theme-card-grid theme-card-grid--modes">
+              {[{ name: null, label: 'Automatic', time: `By your local time (now ${appliedConfig?.label ?? 'the current palette'})`, dot: '#8F8F8F' }, ...themes.map((t) => ({ name: t.name, label: t.label, time: t.timeRange, dot: t.dotColor }))].map((option) => {
+                const selected = palette === option.name;
+                return (
+                  <label
+                    key={option.label}
+                    className={`theme-card theme-card--mode${selected ? ' theme-card--active' : ''}`}
+                    style={{ '--theme-dot-color': option.dot } as CSSProperties}
+                  >
+                    <input
+                      type="radio"
+                      name="theme-palette"
+                      className="visually-hidden"
+                      checked={selected}
+                      onChange={() => setPalette(option.name)}
+                      aria-describedby="theme-palette-desc"
+                    />
+                    <span className="theme-card-dot" aria-hidden="true" />
+                    <span className="theme-card-label">{option.label}</span>
+                    <span className="theme-card-time">{option.time}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+        ) : (
+          <ul className="theme-time-legend" aria-label="Time-based theme schedule">
+            {themes.map((themeConfig) => (
             <li key={themeConfig.name} style={{ '--theme-dot-color': themeConfig.dotColor } as CSSProperties}>
               <span className="theme-card-dot" aria-hidden="true" />
               {themeConfig.label} <span className="theme-legend-range">{themeConfig.timeRange}</span>
             </li>
           ))}
         </ul>
+        )}
 
         <p className="setting-status" role="status">
           {timeBased
-            ? `Time-based theme is on: using ${appliedConfig?.label ?? 'the current'} colours for this time of day. Your ${modeLabel} choice applies again when you turn it off.`
+            ? palette
+              ? `Time-based theme is on: using ${appliedConfig?.label ?? palette} because you picked it. Choose Automatic to follow the clock again. Your ${modeLabel} choice applies again when you turn Time-based off.`
+              : `Time-based theme is on: using ${appliedConfig?.label ?? 'the current'} colours for this time of day. Your ${modeLabel} choice applies again when you turn it off.`
             : mode === 'system'
               ? `Using ${appliedLabel}, because your device is set to ${systemDark ? 'dark' : 'light'}.`
               : `Using ${appliedLabel}.`}

@@ -325,3 +325,24 @@ describe('theme changes leave the rest of the app alone', () => {
     expect(screen.getByTestId('greeting').textContent).toBe('Good night');
   });
 });
+
+describe('the hand-picked palette', () => {
+  it('setPalette does nothing while Time-based is off: nothing applied, nothing saved', () => {
+    const { result } = hook();
+    act(() => result.current.setPalette('night'));
+    expect(result.current.palette).toBeNull();
+    expect(applied()).toBe('light-mono');
+    expect(localStorage.getItem('halotasks:theme_palette')).toBeNull();
+  });
+
+  it('another tab choosing a palette is followed through the storage event', () => {
+    localStorage.setItem(STORAGE_KEY_MODE, 'system');
+    localStorage.setItem(STORAGE_KEY_TIME_BASED, 'true');
+    const { result } = hook();
+    expect(applied()).toBe('midday');
+    localStorage.setItem('halotasks:theme_palette', 'sunset');
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'halotasks:theme_palette' })); });
+    expect(result.current.palette).toBe('sunset');
+    expect(applied()).toBe('sunset');
+  });
+});

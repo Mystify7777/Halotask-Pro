@@ -18,6 +18,42 @@
   "entries": [
     {
       "date": "2027-01-02",
+      "category": "Enhancement",
+      "title": "Time-based theme: pick a palette by hand, kept until Automatic",
+      "description": "With Time-based on, Settings > Appearance now shows Palette: Automatic (follow the clock) and Sunrise, Midday, Sunset and Night. A hand-picked palette is applied at once and saved on the device; it stays while the clock moves on, and is cleared by choosing Automatic or by switching Time-based off or on again (so turning Time-based on always starts on Automatic). It is never applied while Time-based is off, and the first-paint script in index.html reads it, so there is no flash. Tests: full client suite 3867 passing (190 files, with the Projects loading-spinner patch also applied), tsc clean; new tests for the model, the hook (including storage sync between tabs), the Settings controls and the startup script. Not run: the live app or a visual check of the new Palette cards.",
+      "files": [
+        "halotasks-client/src/theme.ts",
+        "halotasks-client/index.html",
+        "halotasks-client/src/pages/SettingsPage.tsx",
+        "halotasks-client/src/theme.test.ts",
+        "halotasks-client/src/theme.hook.test.tsx",
+        "halotasks-client/src/theme.bootstrap.test.ts",
+        "halotasks-client/src/pages/SettingsPage.theme.test.tsx",
+        "docs/theme-model.md"
+      ],
+      "priority": "medium",
+      "status": "completed"
+    },
+    {
+      "date": "2027-01-02",
+      "category": "Enhancement",
+      "title": "Projects: a small spinner replaces the bare \"Loading...\" line",
+      "description": "Switching between the Projects tabs showed plain \"Loading...\" text while the page asked the server again. All Projects loading states (project reads, My Work, Activity, closed tasks) now use one LoadingLine: a small spinner and the same word. It fades in after 0.2s so a fast answer shows nothing, and the spinner stands still for people who prefer reduced motion. The loading itself is unchanged: each tab still asks the server, and a saved copy is still shown only when the server cannot answer. Tests: 1250 Projects tests passing (53 files), tsc clean; the full suite was not rerun because only Projects files changed. Not run: the live app or a visual check.",
+      "files": [
+        "halotasks-client/src/projects/LoadingLine.tsx",
+        "halotasks-client/src/projects/LoadingLine.test.tsx",
+        "halotasks-client/src/projects/ReadNotice.tsx",
+        "halotasks-client/src/projects/MyWorkPage.tsx",
+        "halotasks-client/src/projects/ActivityFeed.tsx",
+        "halotasks-client/src/projects/ProjectTasksPage.tsx",
+        "halotasks-client/src/projects/projects.module.css",
+        "halotasks-client/src/projects/projectsStyle.test.ts"
+      ],
+      "priority": "low",
+      "status": "completed"
+    },
+    {
+      "date": "2027-01-02",
       "category": "Fix",
       "title": "Header Projects button matches the theme; Projects list date test no longer depends on the year",
       "description": "The Projects button in the personal header used the plain global button style and stood out from the themed Sign out button next to it. It now uses the same header button class, guarded by a source test. Separately, a Projects list test expected \"2 Nov\" without pinning the clock, so it began failing when the year turned to 2027 (the app hides the year only for the current year); the test now pins Date.now. Tests: 3855 client tests passing (189 files), tsc clean. Not run: the live app or a visual check of the header in each theme.",
@@ -3410,5 +3446,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2027-01-02T10:47:25.221Z"
+  "lastUpdated": "2027-01-02T13:06:46.536Z"
 }

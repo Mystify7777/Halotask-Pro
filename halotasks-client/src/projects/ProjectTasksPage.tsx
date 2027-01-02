@@ -19,6 +19,7 @@ import { useProjectRead } from './useProjectRead';
 import { useProjectTasks } from './useProjectTasks';
 import { useProjectWrite, type WriteOp } from './useProjectWrite';
 import { writePhaseText } from './writeText';
+import LoadingLine from './LoadingLine';
 import styles from './projects.module.css';
 
 export const FORMER_MEMBER = 'Former member';
@@ -425,7 +426,7 @@ export default function ProjectTasksPage() {
       ) : (
         <>
           {!closed.online ? <p className={styles.notice} role="status">Closed tasks need a connection. They aren't saved on this device.</p> : null}
-          {closed.online && closed.state.kind === 'loading' ? <p role="status">Loading…</p> : null}
+          {closed.online && closed.state.kind === 'loading' ? <LoadingLine /> : null}
           {closed.state.kind === 'not-found' ? <p role="status">This project doesn't exist, or you're not a member of it.</p> : null}
           {closed.state.kind === 'unavailable' ? <p role="status">Projects aren't available on this server.</p> : null}
           {closed.online && closed.state.kind === 'error' ? (

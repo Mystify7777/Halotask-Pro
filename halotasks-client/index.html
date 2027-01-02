@@ -40,8 +40,9 @@
           }
           var theme;
           if (timed === 'true') {
+            var picked = get('halotasks:theme_palette');
             var h = new Date().getHours();
-            theme = h >= 5 && h < 10 ? 'sunrise' : h >= 10 && h < 16 ? 'midday' : h >= 16 && h < 21 ? 'sunset' : 'night';
+            theme = picked === 'sunrise' || picked === 'midday' || picked === 'sunset' || picked === 'night' ? picked : h >= 5 && h < 10 ? 'sunrise' : h >= 10 && h < 16 ? 'midday' : h >= 16 && h < 21 ? 'sunset' : 'night';
           } else if (mode === 'light') {
             theme = 'light-mono';
           } else if (mode === 'dark') {

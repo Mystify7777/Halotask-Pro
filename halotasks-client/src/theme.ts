@@ -5,7 +5,11 @@ import { useCallback, useEffect, useState } from 'react';
 // Two independent persisted choices:
 //   mode       'system' | 'light' | 'dark'   which fixed look to use (System follows the OS)
 //   timeBased  boolean                       opt in to the time-of-day palettes (default OFF)
-// Precedence, highest first: a session-only preview (landing page), then timeBased, then mode.
+// Plus one optional pick that only exists while timeBased is on:
+//   palette    ThemeName | null              a palette chosen by hand instead of by the clock (null = Automatic)
+// Precedence, highest first: a session-only preview (landing page), then timeBased (the pick, else the clock), then mode.
+// The pick is cleared when Automatic is chosen and whenever timeBased is switched on or off, so leaving Time-based and
+// coming back always starts on Automatic.
 // The theme never reads or feeds the greeting (utils/greeting.ts uses the clock only).
 
 /** The four time-of-day palettes. They are only ever shown by Time-based mode (or the landing-page preview). */
@@ -28,10 +32,14 @@ export interface UseAdaptiveThemeReturn {
   theme: AppliedTheme;
   mode: ThemeMode;
   timeBased: boolean;
+  /** The palette chosen by hand while Time-based is on, or null for Automatic (by the clock). */
+  palette: ThemeName | null;
   /** True when the OS currently prefers dark (meaningful in System mode). */
   systemDark: boolean;
   setMode: (mode: ThemeMode) => void;
   setTimeBased: (enabled: boolean) => void;
+  /** Picks a palette by hand (only while Time-based is on; ignored otherwise); null goes back to Automatic. */
+  setPalette: (palette: ThemeName | null) => void;
   /** Session-only look for the landing page; never persisted. null clears it. */
   previewTheme: ThemeName | null;
   setPreviewTheme: (theme: ThemeName | null) => void;
@@ -75,6 +83,7 @@ export const THEMES: readonly ThemeConfig[] = [
 
 export const STORAGE_KEY_MODE = 'halotasks:theme_mode';
 export const STORAGE_KEY_TIME_BASED = 'halotasks:theme_time_based';
+export const STORAGE_KEY_PALETTE = 'halotasks:theme_palette';
 // Read only to migrate returning users; never written any more.
 export const LEGACY_KEY_OVERRIDE = 'halotasks:theme_override';
 export const LEGACY_KEY_ADAPTIVE = 'halotasks:theme_adaptive';
@@ -110,8 +119,9 @@ export function resolveTheme(input: {
   timeBased: boolean;
   systemDark: boolean;
   hour: number;
+  palette?: ThemeName | null;
 }): AppliedTheme {
-  if (input.timeBased) return getThemeForHour(input.hour);
+  if (input.timeBased) return input.palette ?? getThemeForHour(input.hour);
   if (input.mode === 'light') return 'light-mono';
   if (input.mode === 'dark') return 'dark-mono';
   return input.systemDark ? 'dark-mono' : 'light-mono';
@@ -120,7 +130,11 @@ export function resolveTheme(input: {
 export interface StoredThemePreference {
   mode: ThemeMode;
   timeBased: boolean;
+  /** Only ever set while timeBased is true. */
+  palette: ThemeName | null;
 }
+
+const isPalette = (value: string | null): value is ThemeName => THEMES.some((theme) => theme.name === value);
 
 const isMode = (value: string | null): value is ThemeMode => value === 'system' || value === 'light' || value === 'dark';
 
@@ -144,12 +158,15 @@ export function readStoredThemePreference(storage: Pick<Storage, 'getItem'>): St
   const rawTimeBased = read(STORAGE_KEY_TIME_BASED);
   if (rawMode === null && rawTimeBased === null) {
     const override = read(LEGACY_KEY_OVERRIDE);
-    if (override === 'night') return { mode: 'dark', timeBased: false };
-    if (override === 'sunrise' || override === 'midday' || override === 'sunset') return { mode: 'light', timeBased: false };
-    return { mode: 'system', timeBased: read(LEGACY_KEY_ADAPTIVE) === 'true' };
+    if (override === 'night') return { mode: 'dark', timeBased: false, palette: null };
+    if (override === 'sunrise' || override === 'midday' || override === 'sunset') return { mode: 'light', timeBased: false, palette: null };
+    return { mode: 'system', timeBased: read(LEGACY_KEY_ADAPTIVE) === 'true', palette: null };
   }
 
-  return { mode: isMode(rawMode) ? rawMode : 'system', timeBased: rawTimeBased === 'true' };
+  const timeBased = rawTimeBased === 'true';
+  const rawPalette = read(STORAGE_KEY_PALETTE);
+  // A saved pick counts only while Time-based is on and only if it names a real palette.
+  return { mode: isMode(rawMode) ? rawMode : 'system', timeBased, palette: timeBased && isPalette(rawPalette) ? rawPalette : null };
 }
 
 export function applyThemeToDocument(theme: AppliedTheme): void {
@@ -196,6 +213,7 @@ export function useAdaptiveTheme(): UseAdaptiveThemeReturn {
 
   const [mode, setModeState] = useState<ThemeMode>(stored.mode);
   const [timeBased, setTimeBasedState] = useState<boolean>(stored.timeBased);
+  const [palette, setPaletteState] = useState<ThemeName | null>(stored.palette);
   const [systemDark, setSystemDark] = useState<boolean>(prefersDark);
   const [hour, setHour] = useState<number>(() => new Date().getHours());
   const [previewTheme, setPreviewTheme] = useState<ThemeName | null>(null);
@@ -234,16 +252,17 @@ export function useAdaptiveTheme(): UseAdaptiveThemeReturn {
   // Another tab changed the saved choice: follow it, so two open tabs never disagree.
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== null && event.key !== STORAGE_KEY_MODE && event.key !== STORAGE_KEY_TIME_BASED) return;
+      if (event.key !== null && event.key !== STORAGE_KEY_MODE && event.key !== STORAGE_KEY_TIME_BASED && event.key !== STORAGE_KEY_PALETTE) return;
       const next = readStoredThemePreference(localStorage);
       setModeState(next.mode);
       setTimeBasedState(next.timeBased);
+      setPaletteState(next.palette);
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  const resolved = resolveTheme({ mode, timeBased, systemDark, hour });
+  const resolved = resolveTheme({ mode, timeBased, systemDark, hour, palette });
   const activeTheme: AppliedTheme = previewTheme ?? resolved;
 
   useEffect(() => {
@@ -261,18 +280,37 @@ export function useAdaptiveTheme(): UseAdaptiveThemeReturn {
 
   const setTimeBased = useCallback((enabled: boolean) => {
     setTimeBasedState(enabled);
+    setPaletteState(null); // switching Time-based on or off always starts (or ends) on Automatic
     if (enabled) setHour(new Date().getHours()); // the palette for right now, not for the last tick
     try {
       localStorage.setItem(STORAGE_KEY_TIME_BASED, enabled ? 'true' : 'false');
+      localStorage.removeItem(STORAGE_KEY_PALETTE);
     } catch {
       // ignore storage errors
     }
   }, []);
 
+  const setPalette = useCallback(
+    (next: ThemeName | null) => {
+      if (!timeBased) return;
+      setPaletteState(next);
+      if (next === null) setHour(new Date().getHours());
+      try {
+        if (next === null) localStorage.removeItem(STORAGE_KEY_PALETTE);
+        else localStorage.setItem(STORAGE_KEY_PALETTE, next);
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [timeBased],
+  );
+
   return {
     theme: activeTheme,
     mode,
     timeBased,
+    palette,
+    setPalette,
     systemDark,
     setMode,
     setTimeBased,
