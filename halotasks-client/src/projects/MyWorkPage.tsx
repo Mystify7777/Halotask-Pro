@@ -34,19 +34,21 @@ const dueText = (item: WorkItem): string => {
   return item.dueTime ? `${formatDayKey(day)}, ${item.dueTime}` : formatDayKey(day);
 };
 
-function Group({ title, items }: { title: string; items: WorkItem[] }) {
+function Group({ title, items, overdue = false }: { title: string; items: WorkItem[]; overdue?: boolean }) {
   if (items.length === 0) return null;
   return (
-    <div className={styles.section}>
+    <div className={styles.workGroup}>
       <h2>{title}</h2>
-      <ul className={styles.list} aria-label={title}>
+      <ul className={styles.workList} aria-label={title}>
         {items.map((item) => (
           <li key={item.taskId}>
-            <Link to={`/projects/${item.projectId}/tasks`} className={styles.card}>
-              <strong>{item.title}</strong>
-              <span className={styles.badge}>{item.myStatus}</span>
-              <span className={styles.badge}>{item.priority}</span>
-              <div className={styles.meta}>{item.projectName} · {dueText(item)}</div>
+            <Link to={`/projects/${item.projectId}/tasks`} className={styles.workCard}>
+              <span className={styles.workHead}>
+                <strong className={styles.taskTitle}>{item.title}</strong>
+                <span className={styles.priorityBadge}>{item.myStatus}</span>
+                <span className={item.priority === 'high' ? `${styles.priorityBadge} ${styles.priorityHigh}` : styles.priorityBadge}>{item.priority}</span>
+              </span>
+              <span className={overdue ? `${styles.workMeta} ${styles.workOverdue}` : styles.workMeta}>{item.projectName} · {dueText(item)}</span>
             </Link>
           </li>
         ))}
@@ -85,15 +87,15 @@ export default function MyWorkPage() {
             </p>
           ) : null}
           {state.work.length === 0 ? (
-            <p>Nothing is assigned to you.</p>
+            <p className={styles.feedEmpty}>Nothing is assigned to you.</p>
           ) : (
             <>
-              <p className={styles.meta}>Times are shown as entered, not converted. A task due today stays in Today until the day ends.</p>
+              <p className={styles.workIntro}>Times are shown as entered, not converted. A task due today stays in Today until the day ends.</p>
               {(() => {
                 const buckets = bucketWork(state.work, today);
                 return (
                   <>
-                    <Group title="Overdue" items={buckets.overdue} />
+                    <Group title="Overdue" items={buckets.overdue} overdue />
                     <Group title="Today" items={buckets.today} />
                     <Group title="Upcoming" items={buckets.upcoming} />
                     <Group title="No date" items={buckets.none} />

@@ -17,6 +17,20 @@
   ],
   "entries": [
     {
+      "date": "2026-12-31",
+      "category": "Enhancement",
+      "title": "Projects: My Work page as task cards (Issue #84, step 7)",
+      "description": "My Work used the old shared cards and badges. Each assigned task is now a bordered card linking to its project in the tasks-page card style, with status and priority badges (high priority in the warning colours), the project and due date in secondary text, the due date in the danger colour under Overdue, and a visible focus ring. Styling only: the read side and the bucketing are unchanged. Tests: 3854 client tests passing (188 files), tsc clean; a style-contract test added. Not run: the live app, other themes, narrow widths, screen readers.",
+      "files": [
+        "halotasks-client/src/projects/MyWorkPage.tsx",
+        "halotasks-client/src/projects/projects.module.css",
+        "halotasks-client/src/projects/projectsStyle.test.ts",
+        "docs/context.md"
+      ],
+      "priority": "low",
+      "status": "completed"
+    },
+    {
       "date": "2026-12-30",
       "category": "Enhancement",
       "title": "Projects: Activity page in the shared activity card (Issue #84, step 6)",
@@ -3383,5 +3397,5 @@
       "status": "completed"
     }
   ],
-  "lastUpdated": "2026-12-30T18:43:55.456Z"
+  "lastUpdated": "2027-01-02T10:27:57.452Z"
 }

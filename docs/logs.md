@@ -1715,6 +1715,12 @@ Client slice of the assignment push notifications (the server slice is P8b). Set
 
 ### December 2026
 
+#### Projects: My Work page as task cards (Issue #84, step 7)
+
+**2026-12-31 · Enhancement · completed · Priority: low**
+
+My Work used the old shared cards and badges. Each assigned task is now a bordered card linking to its project in the tasks-page card style, with status and priority badges (high priority in the warning colours), the project and due date in secondary text, the due date in the danger colour under Overdue, and a visible focus ring. Styling only: the read side and the bucketing are unchanged. Tests: 3854 client tests passing (188 files), tsc clean; a style-contract test added. Not run: the live app, other themes, narrow widths, screen readers.
+
 #### Projects: Activity page in the shared activity card (Issue #84, step 6)
 
 **2026-12-30 · Enhancement · completed · Priority: low**

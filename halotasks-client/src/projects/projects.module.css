@@ -201,3 +201,15 @@ button.chipBtn { padding: var(--space-1) var(--space-2); border: 1px solid var(-
 .feedEmpty { margin: 0; color: var(--color-text-secondary); }
 .feedMore { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
 .feedMore button { border: 1px solid var(--pr-control-border); background: transparent; color: var(--color-text-primary); font-size: var(--text-sm); padding: var(--space-1) var(--space-3); }
+
+/* My Work (Issue #84, step 7): one group per bucket, each task a linked card in the tasks-page card style. */
+.workGroup { margin-top: var(--space-5); }
+.workGroup h2 { margin: 0 0 var(--space-2); font-size: var(--text-lg); font-weight: var(--weight-bold); color: var(--color-text-primary); }
+.workList { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.workCard { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-4); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--pr-radius); color: var(--color-text-primary); text-decoration: none; }
+.workCard:hover { border-color: var(--pr-control-border); }
+.workCard:focus-visible { outline: 2px solid var(--color-input-border-focus); outline-offset: 2px; }
+.workHead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.workMeta { font-size: var(--text-sm); color: var(--color-text-secondary); }
+.workOverdue { color: var(--color-danger); }
+.workIntro { margin: 0; font-size: var(--text-sm); color: var(--color-text-secondary); }

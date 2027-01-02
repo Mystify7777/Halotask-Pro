@@ -87,3 +87,14 @@ describe('the Activity page', () => {
     expect(rule(css, '.activityCard')).toMatch(/border: 1px solid var\(--color-border\)/);
   });
 });
+
+describe('the My Work page', () => {
+  it('task cards are bordered links with the shared radius, a visible focus ring and no tertiary text; overdue uses the danger colour', async () => {
+    const css = await read();
+    expect(rule(css, '.workCard')).toMatch(/border: 1px solid var\(--color-border\)/);
+    expect(rule(css, '.workCard')).toMatch(/border-radius: var\(--pr-radius\)/);
+    expect(rule(css, '.workCard:focus-visible')).toMatch(/outline: 2px solid/);
+    expect(rule(css, '.workOverdue')).toMatch(/--color-danger/);
+    for (const selector of ['.workMeta', '.workIntro']) expect(rule(css, selector)).not.toMatch(/--color-text-tertiary/);
+  });
+});

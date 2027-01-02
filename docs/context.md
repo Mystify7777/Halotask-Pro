@@ -2205,6 +2205,10 @@ Layout and styling only; no safety logic changed. Members are one hairline-separ
 
 Layout and styling only; the read side is unchanged (online only, never saved, no writes). The full feed now sits in the same `activityCard` as the Overview's recent activity, so the two views match. "Show older activity" gets a hairline above it and an outlined control button, and the empty state is a muted secondary-text line.
 
+## Projects My Work Page (Issue #84, step 7)
+
+Layout and styling only; the read side (online only, never saved, nothing written) and the bucketing (Overdue, Today, Upcoming, No date, with due times shown as entered) are unchanged. Each task is a bordered card that links to its project's tasks page, in the same card style as the tasks page: title, status and priority badges (high priority uses the warning colours, as on the tasks page), then the project name and due date in secondary text, with the due text in the danger colour in the Overdue group. Cards have a hover border and a visible keyboard focus ring.
+
 ## Invitation Acceptance, Client (Team/Projects P4b)
 
 The page the invitation e-mail opens. Client only; the P3 API is unchanged (`POST /api/invitations/accept`, token in the body). Not in P4b: a project preview (the server has none, D11), invite/resend/revoke/remove/leave/transfer or other administration (P4c), project tasks.
