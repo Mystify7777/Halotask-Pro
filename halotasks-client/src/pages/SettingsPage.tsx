@@ -5,6 +5,7 @@ import type { CSSProperties } from 'react';
 import TimeZoneSetting from '../components/settings/TimeZoneSetting';
 import ChangePasswordForm from '../components/settings/ChangePasswordForm';
 import ProjectNotificationSettings from '../components/settings/ProjectNotificationSettings';
+import { useFloatingControls } from '../hooks/useFloatingControls';
 import { featureStatusFor, useFeatureStore } from '../projects/projectsFeature';
 
 const MODE_OPTIONS: readonly { mode: ThemeMode; label: string; detail: string; dot: string }[] = [
@@ -19,6 +20,10 @@ export default function SettingsPage() {
   // Passive read: AppLayout asks the server once per session; this page never starts that request itself.
   const generation = useAuthStore((s) => s.sessionGeneration);
   const projectsEnabled = useFeatureStore((s) => featureStatusFor(s, generation)) === 'enabled';
+  const { controls, setHidden, resetPositions, restoreAll } = useFloatingControls();
+  const hasCustomPositions =
+    controls['growth-orb'].position !== null || controls['quick-add'].position !== null;
+  const hasHiddenControls = controls['growth-orb'].hidden || controls['quick-add'].hidden;
 
   const appliedConfig = themes.find((t) => t.name === theme);
   const modeLabel = MODE_OPTIONS.find((option) => option.mode === mode)?.label ?? 'System';
@@ -104,6 +109,66 @@ export default function SettingsPage() {
               ? `Using ${appliedLabel}, because your device is set to ${systemDark ? 'dark' : 'light'}.`
               : `Using ${appliedLabel}.`}
         </p>
+
+        <hr className="setting-divider" />
+
+        <h3 className="setting-label">Floating controls</h3>
+
+        <div className="setting-row">
+          <div className="setting-info">
+            <label htmlFor="toggle-growth-orb" className="setting-label" style={{ cursor: 'pointer' }}>
+              Show Growth Tree button
+            </label>
+            <span className="setting-desc">Draggable XP &amp; tree progress orb</span>
+          </div>
+          <label className="toggle-switch">
+            <input
+              id="toggle-growth-orb"
+              type="checkbox"
+              checked={!controls['growth-orb'].hidden}
+              onChange={(e) => setHidden('growth-orb', !e.target.checked)}
+            />
+            <span className="toggle-track">
+              <span className="toggle-thumb" />
+            </span>
+          </label>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-info">
+            <label htmlFor="toggle-quick-add" className="setting-label" style={{ cursor: 'pointer' }}>
+              Show Quick Add button
+            </label>
+            <span className="setting-desc">Floating (+) button for creating tasks</span>
+          </div>
+          <label className="toggle-switch">
+            <input
+              id="toggle-quick-add"
+              type="checkbox"
+              checked={!controls['quick-add'].hidden}
+              onChange={(e) => setHidden('quick-add', !e.target.checked)}
+            />
+            <span className="toggle-track">
+              <span className="toggle-thumb" />
+            </span>
+          </label>
+        </div>
+
+        <div className="setting-actions-row">
+          {hasHiddenControls && (
+            <button type="button" className="ghost-btn btn-sm" onClick={restoreAll}>
+              Show all floating controls
+            </button>
+          )}
+          <button
+            type="button"
+            className="ghost-btn btn-sm"
+            onClick={resetPositions}
+            disabled={!hasCustomPositions}
+          >
+            Reset floating control positions
+          </button>
+        </div>
       </section>
 
       <TimeZoneSetting />
