@@ -140,7 +140,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
 
         <div className="user-actions">
           {projectsEnabled ? (
-            <button type="button" onClick={() => navigate('/projects')}>
+            <button type="button" className={styles.logoutBtn} onClick={() => navigate('/projects')}>
               Projects
             </button>
           ) : null}

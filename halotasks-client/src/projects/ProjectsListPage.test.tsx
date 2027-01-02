@@ -152,9 +152,12 @@ describe('what the collapse must never hide', () => {
 
 describe('project cards', () => {
   it('show the name, your role, the description and when it was last updated', async () => {
+    // The year is shown only when it is not the current one, so the clock is pinned to the year of the fixture.
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-30T00:00:00Z'));
     svc.list.mockResolvedValue([apollo]);
     renderPage();
     const card = await screen.findByRole('link', { name: /Apollo/ });
+    now.mockRestore();
     expect(card.getAttribute('href')).toBe(`/projects/${'a'.repeat(24)}`);
     expect(within(card).getByText('Apollo')).toBeTruthy();
     expect(within(card).getByText('owner')).toBeTruthy();

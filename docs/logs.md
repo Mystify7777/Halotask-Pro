@@ -1715,6 +1715,12 @@ Client slice of the assignment push notifications (the server slice is P8b). Set
 
 ### December 2026
 
+#### Header Projects button matches the theme; Projects list date test no longer depends on the year
+
+**2027-01-02 · Fix · completed · Priority: low**
+
+The Projects button in the personal header used the plain global button style and stood out from the themed Sign out button next to it. It now uses the same header button class, guarded by a source test. Separately, a Projects list test expected "2 Nov" without pinning the clock, so it began failing when the year turned to 2027 (the app hides the year only for the current year); the test now pins Date.now. Tests: 3855 client tests passing (189 files), tsc clean. Not run: the live app or a visual check of the header in each theme.
+
 #### Projects: My Work page as task cards (Issue #84, step 7)
 
 **2026-12-31 · Enhancement · completed · Priority: low**
